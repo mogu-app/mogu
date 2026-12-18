@@ -96,11 +96,67 @@ impl Field {
     }
 }
 
+struct RowFocus {
+    id: String,
+    handle: FocusHandle,
+}
+
 struct Menu {
     epoch: u64,
     field: Field,
-    rows: Vec<FocusHandle>,
+    rows: Vec<RowFocus>,
     scroll: ScrollHandle,
+}
+
+impl Menu {
+    // The element IDs are positional, but a response may move a focused option.
+    fn sync_rows(
+        &mut self,
+        items: &[Named],
+        done: &FocusHandle,
+        window: &mut Window,
+        cx: &mut Context<MonthView>,
+    ) {
+        if self
+            .rows
+            .iter()
+            .map(|r| &r.id)
+            .eq(items.iter().map(|item| &item.id))
+        {
+            return;
+        }
+        let mut previous: BTreeMap<_, _> = self.rows.drain(..).map(|r| (r.id, r.handle)).collect();
+        for item in items {
+            let handle = previous
+                .remove(&item.id)
+                .unwrap_or_else(|| cx.focus_handle());
+            if handle.is_focused(window) {
+                self.scroll.scroll_to_item(self.rows.len());
+            }
+            self.rows.push(RowFocus {
+                id: item.id.clone(),
+                handle,
+            });
+        }
+        if previous.values().any(|handle| handle.is_focused(window)) {
+            window.focus(done, cx);
+        }
+    }
+
+    fn focus_at(
+        &self,
+        index: usize,
+        done: &FocusHandle,
+        window: &mut Window,
+        cx: &mut Context<MonthView>,
+    ) {
+        if let Some(row) = self.rows.get(index) {
+            window.focus(&row.handle, cx);
+            self.scroll.scroll_to_item(index);
+        } else {
+            window.focus(done, cx);
+        }
+    }
 }
 
 pub(super) struct FilterBar {
@@ -139,7 +195,7 @@ impl FilterBar {
         let current = menu
             .rows
             .iter()
-            .position(|row| row.is_focused(window))
+            .position(|row| row.handle.is_focused(window))
             .unwrap_or(len);
         let next = match stroke.key.as_str() {
             "escape" => {
@@ -163,10 +219,7 @@ impl FilterBar {
             _ => return,
         };
         cx.stop_propagation();
-        window.focus(menu.rows.get(next).unwrap_or(&self.done), cx);
-        if next < len {
-            menu.scroll.scroll_to_item(next);
-        }
+        menu.focus_at(next, &self.done, window, cx);
         cx.notify();
     }
 }
@@ -207,7 +260,7 @@ impl MonthView {
             m.epoch != self.board.epoch()
                 || !(self.filters.done.is_focused(window)
                     || self.filters.triggers[m.field as usize].is_focused(window)
-                    || m.rows.iter().any(|row| row.is_focused(window)))
+                    || m.rows.iter().any(|row| row.handle.is_focused(window)))
         }) {
             self.filters.menu = None;
         }
@@ -230,6 +283,11 @@ impl MonthView {
                     .map(|(i, (id, label, selected))| {
                         control(id, label, &self.filters.scope[i], colors)
                             .aria_selected(selected)
+                            .aria_toggled(if selected {
+                                Toggled::True
+                            } else {
+                                Toggled::False
+                            })
                             .rounded(px(12.))
                             .hover(|s| s.bg(colors.subtle))
                             .on_click(cx.listener(move |view, _, window, cx| {
@@ -335,14 +393,14 @@ impl MonthView {
                 .iter()
                 .position(|r| field.selected(view.board.filters()).contains(&r.id))
                 .unwrap_or(0);
-            let menu = Menu {
+            let mut menu = Menu {
                 epoch: view.board.epoch(),
                 field,
-                rows: items.iter().map(|_| cx.focus_handle()).collect(),
+                rows: Vec::new(),
                 scroll: ScrollHandle::new(),
             };
-            window.focus(menu.rows.get(first).unwrap_or(&view.filters.done), cx);
-            menu.scroll.scroll_to_item(first);
+            menu.sync_rows(&items, &view.filters.done, window, cx);
+            menu.focus_at(first, &view.filters.done, window, cx);
             view.filters.menu = Some(menu);
             cx.notify();
         }))
@@ -391,16 +449,7 @@ impl MonthView {
         let menu = self.filters.menu.as_mut().unwrap();
         let field = menu.field;
         let epoch = menu.epoch;
-        // Removing an out-of-range filter can remove its own control.
-        if menu
-            .rows
-            .iter()
-            .skip(rows.len())
-            .any(|row| row.is_focused(window))
-        {
-            window.focus(&self.filters.done, cx);
-        }
-        menu.rows.resize_with(rows.len(), || cx.focus_handle());
+        menu.sync_rows(&rows, &self.filters.done, window, cx);
         let selected = field.selected(self.board.filters());
         let list = div()
             .id("filter-list")
@@ -419,30 +468,29 @@ impl MonthView {
             })
             .children(rows.into_iter().enumerate().map(|(index, row)| {
                 let checked = selected.contains(&row.id);
+                let focus = menu.rows[index].handle.clone();
                 let name: SharedString = row.name.into();
                 let tip = name.clone();
-                control(
-                    ("filter-option", index),
-                    name.clone(),
-                    &menu.rows[index],
-                    colors,
-                )
-                .aria_selected(checked)
-                .rounded(px(10.))
-                .hover(|s| s.bg(colors.subtle))
-                .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-                .on_click(cx.listener(move |view, _, window, cx| {
-                    if view.board.epoch() != epoch {
-                        return;
-                    }
-                    let mut filters = view.board.filters().clone();
-                    field.toggle(&mut filters, &row.id);
-                    view.apply_filters(filters, window, cx);
-                    if let Some(menu) = &view.filters.menu {
-                        window.focus(&menu.rows[index], cx);
-                    }
-                }))
-                .child(face(name, checked, colors).rounded(px(6.)))
+                control(("filter-option", index), name.clone(), &focus, colors)
+                    .aria_selected(checked)
+                    .aria_toggled(if checked {
+                        Toggled::True
+                    } else {
+                        Toggled::False
+                    })
+                    .rounded(px(10.))
+                    .hover(|s| s.bg(colors.subtle))
+                    .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                    .on_click(cx.listener(move |view, _, window, cx| {
+                        if view.board.epoch() != epoch {
+                            return;
+                        }
+                        let mut filters = view.board.filters().clone();
+                        field.toggle(&mut filters, &row.id);
+                        view.apply_filters(filters, window, cx);
+                        window.focus(&focus, cx);
+                    }))
+                    .child(face(name, checked, colors).rounded(px(6.)))
             }));
         let done = tr("완료", "Done");
         div()

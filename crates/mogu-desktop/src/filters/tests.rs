@@ -271,3 +271,85 @@ fn selected_row_keeps_focus_and_accent_across_themes(cx: &mut TestAppContext) {
     })
     .unwrap();
 }
+
+#[gpui_kit::test]
+fn first_response_keeps_unassigned_focused_and_visible(cx: &mut TestAppContext) {
+    let (handle, view) = open(cx);
+    cx.update_window(handle, |_, w, cx| {
+        let key = view.update(cx, |v, _| {
+            let epoch = v.board.begin_session();
+            assert!(v.board.attach(epoch, demo::identity(), None));
+            v.board.request(v.calendar.month.range()).unwrap()
+        });
+        w.render_frame(cx);
+        w.click("filter-project", cx);
+        assert_eq!(w.find(option(0)).focused(), Some(true));
+        assert_eq!(w.find(option(0)).label().unwrap(), "미지정");
+        view.update(cx, |v, cx| v.receive(key, Ok(demo::issues()), w, cx));
+        w.render_frame(cx);
+        assert_eq!(w.find(option(2)).focused(), Some(true));
+        w.press("space", cx);
+        let projects = &view.read(cx).board.filters().projects;
+        assert!(projects.len() == 1 && projects.contains(UNASSIGNED));
+
+        view.update(cx, |v, cx| {
+            let mut issues = demo::issues();
+            for i in 0..10 {
+                let mut issue = issues[0].clone();
+                issue.id = format!("extra-{i}");
+                issue.project = Some(mogu_core::Named {
+                    id: issue.id.clone(),
+                    name: issue.id.clone(),
+                });
+                issues.push(issue);
+            }
+            let key = v.board.request(v.calendar.month.range()).unwrap();
+            v.receive(key, Ok(issues), w, cx);
+        });
+        w.render_frame(cx);
+        let last = w.find(option(12));
+        assert_eq!(last.focused(), Some(true));
+        assert!(last.bounds().bottom() <= w.find("filter-list").bounds().bottom());
+        w.press("up", cx);
+        assert_eq!(w.find(option(11)).focused(), Some(true));
+        // A different option now occupies the same index.
+        view.update(cx, |v, cx| {
+            let mut issues = v.board.issues().to_vec();
+            let replaced = issues
+                .iter_mut()
+                .find(|issue| issue.id == "extra-9")
+                .unwrap();
+            replaced.project = Some(mogu_core::Named {
+                id: "replacement".into(),
+                name: "Replacement".into(),
+            });
+            let key = v.board.request(v.calendar.month.range()).unwrap();
+            v.receive(key, Ok(issues), w, cx);
+        });
+        w.render_frame(cx);
+        assert_eq!(w.find(option(11)).label().unwrap(), "Replacement");
+        assert_eq!(w.find("filter-done").focused(), Some(true));
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn scope_and_options_publish_toggle_state(cx: &mut TestAppContext) {
+    let (handle, _view) = open(cx);
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        assert_eq!(w.find("mine").checked(), Some(true));
+        assert_eq!(w.find("all").checked(), Some(false));
+        w.click("filter-assignee", cx);
+        assert_eq!(w.find(option(0)).checked(), Some(true));
+        assert_eq!(w.find(option(1)).checked(), Some(false));
+        w.press("space", cx);
+        assert_eq!(w.find(option(0)).checked(), Some(false));
+        assert_eq!(w.find("mine").checked(), Some(false));
+        assert_eq!(w.find("all").checked(), Some(true));
+        w.click(option(1), cx);
+        assert_eq!(w.find(option(1)).checked(), Some(true));
+        assert_eq!(w.find("all").checked(), Some(false));
+    })
+    .unwrap();
+}
