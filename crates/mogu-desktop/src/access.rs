@@ -1,11 +1,15 @@
 use super::connection::{Failure, connect};
-use super::credentials::{StorageError, SystemVault, parse_key, remove_key};
+use super::credentials::{StorageError, parse_key};
+#[cfg(not(test))]
+use super::credentials::{SystemVault, remove_key};
 use super::*;
 use gpui_kit::component::input::{Input, InputContentType, InputEvent, InputState};
 use mogu_core::LoadError;
 use mogu_linear::LinearClient;
 use std::sync::Arc;
 
+#[cfg(test)]
+mod scenarios;
 mod settings;
 
 pub(super) fn tr(ko: &'static str, en: &'static str) -> &'static str {
@@ -24,6 +28,8 @@ enum Step {
 }
 
 pub(super) struct Access {
+    #[cfg(test)]
+    fixture: scenarios::Fixture,
     settings: settings::Settings,
     key: Entity<InputState>,
     step: Step,
@@ -62,6 +68,8 @@ impl Access {
         })
         .detach();
         Self {
+            #[cfg(test)]
+            fixture: scenarios::Fixture::default(),
             settings: settings::Settings::new(window, cx),
             key,
             step: Step::Form,
@@ -185,11 +193,20 @@ impl MonthView {
         self.access.step = Step::Checking;
         let epoch = self.board.begin_session();
         let executor = cx.background_executor().clone();
+        #[cfg(test)]
+        let fixture = self.access.fixture.clone();
         cx.spawn_in(window, async move |view, cx| {
-            let result = connect(&SystemVault::new(cx), entered, async move |key| {
+            #[cfg(not(test))]
+            let vault = SystemVault::new(cx);
+            #[cfg(test)]
+            let vault = fixture.clone();
+            let result = connect(&vault, entered, async move |key| {
                 executor
                     .spawn(async move {
+                        #[cfg(not(test))]
                         let client = Arc::new(LinearClient::new(key));
+                        #[cfg(test)]
+                        let client = Arc::new(fixture.client(key));
                         let identity = client.identity()?;
                         Ok((client, identity))
                     })
@@ -261,7 +278,10 @@ impl MonthView {
         self.access.step = Step::Deleting;
         self.access.error = None;
         self.access.clear(window, cx);
+        #[cfg(not(test))]
         let removal = remove_key(cx);
+        #[cfg(test)]
+        let removal = self.access.fixture.remove();
         cx.spawn_in(window, async move |view, cx| {
             let result = removal.await;
             let _ = view.update_in(cx, |view, window, cx| {

@@ -5,6 +5,7 @@ use zeroize::Zeroizing;
 
 pub type Key = Zeroizing<String>;
 const ACCOUNT: &str = "personal-key";
+#[cfg(not(test))]
 const TARGET: &str = "app.mogu.linear.personal-key.v1";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -24,6 +25,7 @@ pub struct SystemVault<'a> {
     target: &'a str,
 }
 
+#[cfg(not(test))]
 impl<'a> SystemVault<'a> {
     pub fn new(app: &'a AsyncApp) -> Self {
         Self {
@@ -95,6 +97,7 @@ fn remove(cx: &App, target: &str) -> Task<Result<(), StorageError>> {
     })
 }
 
+#[cfg(not(test))]
 pub fn remove_key(cx: &App) -> Task<Result<(), StorageError>> {
     remove(cx, TARGET)
 }
