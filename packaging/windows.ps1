@@ -71,8 +71,41 @@ function Invoke-MoguInstaller([string]$Operation) {
     Write-MoguProgress "Finished msiexec $Operation"
 }
 
+function Test-MoguStartup([string]$Path) {
+    foreach ($attempt in 1, 2) {
+        $process = Start-Process -FilePath $Path -PassThru
+        try {
+            $timer = [System.Diagnostics.Stopwatch]::StartNew()
+            while (-not $process.HasExited -and $process.MainWindowHandle -eq 0 -and
+                   $timer.Elapsed.TotalSeconds -lt 25) {
+                Start-Sleep -Milliseconds 100
+                $process.Refresh()
+            }
+            Start-Sleep -Seconds 1
+            $process.Refresh()
+            if ($process.HasExited -or $process.MainWindowHandle -eq 0 -or
+                $process.MainWindowTitle -ne 'Mogu' -or -not $process.CloseMainWindow()) {
+                throw "Installed Mogu did not open its window or accept close"
+            }
+            if (-not $process.WaitForExit(15000) -or $process.ExitCode -ne 0) {
+                throw "Installed Mogu did not exit normally"
+            }
+            Write-MoguProgress "Mogu normal launch $attempt showed a window and quit"
+        } finally {
+            if (-not $process.HasExited) {
+                $process.Kill()
+                $null = $process.WaitForExit(5000)
+            }
+            $process.Dispose()
+        }
+    }
+}
+
 $exe = Join-Path $env:ProgramFiles 'Mogu\mogu.exe'
+$programs = [Environment]::GetFolderPath('CommonPrograms')
+$shortcut = Join-Path $programs 'Mogu.lnk'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or
+    (Test-Path -LiteralPath $shortcut) -or
     (Test-Path -LiteralPath (Split-Path -Parent $exe))) {
     throw "MSI verification requires a clean GitHub runner"
 }
@@ -90,14 +123,21 @@ if ([Mogu.Installer]::MsiEnumRelatedProducts($upgrade, 0, 0, $product) -ne 259) 
 }
 Invoke-MoguInstaller '/i'
 try {
+    if (-not (Test-Path -LiteralPath $shortcut -PathType Leaf) -or
+        @(Get-ChildItem -LiteralPath (Split-Path -Parent $exe) -Force).Count -ne 1) {
+        throw "Unexpected Start Menu shortcut or installation contents"
+    }
     Write-MoguProgress 'Checking installed version, architecture and icon'
     Test-MoguExecutable $exe
     Write-MoguProgress 'Resources verified. Launching installed Mogu twice'
     & $Python "$PSScriptRoot\..\tools\smoke.py" $exe
     if ($LASTEXITCODE -ne 0) { throw "Installed app failed smoke test ($LASTEXITCODE)" }
     Write-MoguProgress 'Both installed launches passed'
+    Test-MoguStartup $exe
 } finally {
     Invoke-MoguInstaller '/x'
 }
-if (Test-Path -LiteralPath $exe) { throw "Mogu still exists after removal" }
+if ((Test-Path -LiteralPath $exe) -or (Test-Path -LiteralPath $shortcut)) {
+    throw "Mogu or its shortcut still exists after removal"
+}
 Write-MoguProgress 'Removal verified'

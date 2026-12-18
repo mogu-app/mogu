@@ -27,6 +27,12 @@ def info(version):
 
 def inspect(app, version):
     contents = app / "Contents"
+    allowed = {"Contents/Info.plist", "Contents/MacOS/mogu",
+               "Contents/Resources/Mogu.icns", "Contents/_CodeSignature/CodeResources"}
+    entries = list(app.rglob("*"))
+    if (any(p.is_symlink() for p in entries)
+            or {p.relative_to(app).as_posix() for p in entries if not p.is_dir()} != allowed):
+        raise ValueError("Unexpected app bundle contents")
     exe = contents / "MacOS/mogu"
     icon = contents / "Resources/Mogu.icns"
     if plistlib.loads((contents / "Info.plist").read_bytes()) != info(version):
@@ -72,6 +78,8 @@ def install(image, version, tmp):
     app.parent.mkdir()
     run("hdiutil", "attach", "-readonly", "-nobrowse", "-mountpoint", mount, image)
     try:
+        if (mount / "Applications").readlink() != Path("/Applications"):
+            raise ValueError("Invalid Applications shortcut")
         run("ditto", mount / "Mogu.app", app)
     finally:
         run("hdiutil", "detach", mount)

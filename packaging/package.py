@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -48,6 +49,11 @@ def main():
             else:
                 exe = macos.install(installer, version, tmp)
                 subprocess.run([sys.executable, "tools/smoke.py", exe], check=True)
+                if os.environ.get("GITHUB_ACTIONS") == "true":
+                    if os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
+                        raise RuntimeError("Normal startup requires a fresh GitHub-hosted runner")
+                    subprocess.run(["xcrun", "swift", HERE / "launch.swift", exe],
+                                   cwd=tmp, timeout=140, check=True)
         else:
             subprocess.run(["pwsh", "-NoProfile", "-File", HERE / "windows.ps1",
                             args.action, version, installer, target / "mogu.exe",
