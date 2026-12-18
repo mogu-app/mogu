@@ -1,4 +1,4 @@
-use super::{Accent, BUTTON, DAY, Date, Datelike, Mode, MonthView, today};
+use super::{Accent, BUTTON, DAY, Date, Datelike, Mode, MonthView, month_heading, today};
 use gpui_kit::StatefulInteractiveElement;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{
@@ -17,6 +17,7 @@ const ACCENTS: [Accent; 6] = [
 fn open(cx: &mut TestAppContext, date: Date) -> (AnyWindowHandle, Entity<MonthView>) {
     cx.update(|cx| {
         gpui_kit::init(cx);
+        super::set_locale("ko");
         gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
             cx.new(|cx| MonthView::new(date, window, cx))
         })
@@ -42,6 +43,45 @@ fn select_day_and_navigate_with_month_buttons(cx: &mut TestAppContext) {
         assert!(view.read(cx).calendar.month.contains(date));
         window.click("today", cx);
         assert!(view.read(cx).calendar.month.contains(today()));
+    })
+    .unwrap();
+}
+
+#[test]
+fn month_heading_has_one_visual_format_and_localized_accessible_names() {
+    for (year, month, title, ko, en) in [
+        (2026, 9, "2026. 09", "2026년 9월", "September 2026"),
+        (2026, 10, "2026. 10", "2026년 10월", "October 2026"),
+        (2026, 12, "2026. 12", "2026년 12월", "December 2026"),
+        (2027, 1, "2027. 01", "2027년 1월", "January 2027"),
+    ] {
+        let date = Date::from_ymd_opt(year, month, 1).unwrap();
+        for (language, label) in [("ko", ko), ("en", en), ("ko-KR", ko), ("en-US", en)] {
+            let (text, spoken) = month_heading(date, language);
+            assert_eq!(text, title);
+            assert_eq!(spoken, label);
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn month_buttons_stay_in_place_across_month_and_year_changes(cx: &mut TestAppContext) {
+    let (handle, view) = open(cx, Date::from_ymd_opt(2026, 1, 1).unwrap());
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let buttons = ["month-heading", "previous", "today", "next"];
+        let initial = buttons.map(|id| window.find(id).bounds());
+        for _ in 0..12 {
+            window.click("next", cx);
+            window.render_frame(cx);
+            let month = view.read(cx).calendar.month.first();
+            assert_eq!(
+                buttons.map(|id| window.find(id).bounds()),
+                initial,
+                "{month}"
+            );
+        }
+        assert_eq!(view.read(cx).calendar.month.first().year(), 2027);
     })
     .unwrap();
 }

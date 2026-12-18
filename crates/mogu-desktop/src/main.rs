@@ -3,7 +3,7 @@
 
 mod theme;
 
-use gpui_kit::component::{Icon, IconName, Theme};
+use gpui_kit::component::{Icon, IconName, Theme, locale, set_locale};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use mogu_calendar::{Date, Datelike};
@@ -19,6 +19,20 @@ struct MonthView {
     accent: Accent,
     navigation_focus: [FocusHandle; 3],
     day_focus: [FocusHandle; 42],
+}
+
+fn is_english(language: &str) -> bool {
+    language.split(['-', '_']).next() == Some("en")
+}
+
+fn month_heading(date: Date, language: &str) -> (String, String) {
+    let title = date.format("%Y. %m").to_string();
+    let label = if is_english(language) {
+        date.format("%B %Y").to_string()
+    } else {
+        format!("{}년 {}월", date.year(), date.month())
+    };
+    (title, label)
 }
 
 // Reserve the outline and its gap even when focus is hidden. The inner
@@ -193,7 +207,8 @@ impl MonthView {
 impl Render for MonthView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = self.mode.resolve(window.appearance(), self.accent);
-        let first = self.calendar.month.first();
+        let language = locale();
+        let (title, label) = month_heading(self.calendar.month.first(), &language);
         let dates: Vec<_> = self.calendar.month.visible_dates().collect();
         let local_date = today();
         let toolbar = div()
@@ -203,19 +218,23 @@ impl Render for MonthView {
             .py(px(12.))
             .child(
                 svg()
-                    .data(include_bytes!(
-                        "../../../logo/svg/mogu-logo-horizontal-black.svg"
-                    ))
+                    .data(include_bytes!("../../../logo/svg/mogu-symbol-black.svg"))
                     .text_color(colors.logo)
-                    .w(px(90.))
-                    .h(px(29.)),
+                    .size(px(28.)),
             )
             .child(
                 Type::Month
                     .apply(div())
-                    .ml(px(24.))
+                    .id("month-heading")
+                    .role(Role::Heading)
+                    .test_support()
+                    .aria_label(label)
+                    .flex_none()
+                    .whitespace_nowrap()
+                    .min_w(px(116.))
+                    .ml(px(16.))
                     .mr(px(GAP))
-                    .child(format!("{}년 {}월", first.year(), first.month())),
+                    .child(title),
             )
             .children(
                 [Navigation::Previous, Navigation::Today, Navigation::Next]
@@ -281,6 +300,8 @@ fn main() {
         .with_quit_mode(QuitMode::LastWindowClosed)
         .run(|cx| {
             gpui_kit::init(cx);
+            // Match the current UI until the language preference is loaded.
+            set_locale("ko");
             Theme::sync_system_appearance(None, cx);
             cx.on_action(|_: &Quit, cx| cx.quit());
             #[cfg(target_os = "macos")]

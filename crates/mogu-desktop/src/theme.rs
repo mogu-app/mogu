@@ -1,4 +1,7 @@
-use gpui_kit::{Font, FontFallbacks, FontWeight, Rgba, Styled, WindowAppearance, font, px, rgb};
+use gpui_kit::{
+    Font, FontFallbacks, FontFeatures, FontWeight, Rgba, Styled, WindowAppearance, font, px, rgb,
+};
+use std::sync::LazyLock;
 
 #[derive(Clone, Copy, Default)]
 #[allow(dead_code)] // Explicit choices become user-selectable in Settings.
@@ -109,6 +112,13 @@ pub enum Type {
 
 impl Type {
     pub fn apply<T: Styled>(self, element: T) -> T {
+        let element = if matches!(self, Self::Month) {
+            static TABULAR: LazyLock<FontFeatures> =
+                LazyLock::new(|| FontFeatures(vec![("tnum".into(), 1)].into()));
+            element.font_features(TABULAR.clone())
+        } else {
+            element
+        };
         let (size, line, weight) = match self {
             Self::Month => (26., 34., FontWeight::BOLD),
             Self::Body => (14., 20., FontWeight::NORMAL),
