@@ -200,6 +200,29 @@ class LocalWorkflowTests(unittest.TestCase):
         self.assertTrue(self.dest.exists())
         self.assertTrue(duplicate.exists())
 
+    def test_finish_preserves_files_masked_by_index_flags(self):
+        pr = self.merged_pr()
+        feature = self.dest / "feature"
+        for flag in ("assume-unchanged", "skip-worktree"):
+            with self.subTest(flag=flag):
+                wf.git("-C", str(self.dest), "update-index", "--" + flag, "feature")
+                feature.write_text("local change", encoding="utf-8")
+                self.assertEqual(wf.git("-C", str(self.dest), "status", "--porcelain"), "")
+                with self.assertRaises(SystemExit):
+                    wf.finish(pr, self.primary)
+                self.assertEqual(feature.read_text(encoding="utf-8"), "local change")
+                wf.git("-C", str(self.dest), "update-index", "--no-" + flag, "feature")
+                wf.git("-C", str(self.dest), "restore", "feature")
+
+    def test_finish_rejects_case_only_branch_rename(self):
+        pr = self.merged_pr()
+        wf.git("-C", str(self.dest), "branch", "-m", "temporary")
+        wf.git("-C", str(self.dest), "branch", "-m", "ISSUE/17")
+        with self.assertRaises(SystemExit):
+            wf.finish(pr, self.primary)
+        self.assertEqual(wf.git("-C", str(self.dest), "symbolic-ref", "HEAD"), "refs/heads/ISSUE/17")
+        self.assertEqual(wf.git("-C", str(self.dest), "rev-parse", "HEAD"), pr["headRefOid"])
+
     def test_finish_preserves_branch_in_detached_bisect(self):
         wf.git("commit", "--allow-empty", "-qm", "first")
         pr = self.merged_pr()

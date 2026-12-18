@@ -190,7 +190,7 @@ def merge(repo, pr, reviewed):
 
 def checkout_for(ref, head):
     checkout = None
-    names = (ref, ref.removeprefix("refs/heads/"))
+    names = (ref.casefold(), ref.removeprefix("refs/heads/").casefold())
     for record in git("worktree", "list", "--porcelain", "-z").split("\0\0"):
         fields = record.split("\0")
         path = Path(fields[0].removeprefix("worktree ")).resolve()
@@ -200,11 +200,13 @@ def checkout_for(ref, head):
             for name in ("rebase-merge/head-name", "rebase-apply/head-name",
                          "rebase-merge/update-refs", "BISECT_START"):
                 state = directory / name
-                if state.is_file() and any(line in names for line in state.read_text().splitlines()):
+                if state.is_file() and any(line.casefold() in names
+                                           for line in state.read_text().splitlines()):
                     raise SystemExit("Branch in use by a detached worktree.")
-        if "branch " + ref not in fields:
+        current = next((field[7:] for field in fields if field.startswith("branch ")), "")
+        if current.casefold() != ref.casefold():
             continue
-        if (checkout or "HEAD " + head not in fields or not path.is_dir()
+        if (current != ref or checkout or "HEAD " + head not in fields or not path.is_dir()
                 or any(f.split(" ", 1)[0] in ("locked", "prunable") for f in fields)):
             raise SystemExit("Expected at most one unlocked worktree at the merged PR head.")
         checkout = path
@@ -226,11 +228,17 @@ def finish(pr, primary):
     if subprocess.run(["git", "merge-base", "--is-ancestor", result,
                        "refs/remotes/" + BASE]).returncode:
         raise SystemExit("PR merge commit is not in origin/main.")
-    if (git("show-ref", "--verify", "--hash", ref) != head
-            or git("for-each-ref", "--format=%(symref)", ref)):
+    # A case-insensitive filesystem can resolve a renamed branch under its former spelling.
+    local = git("for-each-ref", "--ignore-case",
+                "--format=%(refname)%09%(objectname)%09%(symref)", ref)
+    if local != f"{ref}\t{head}\t":
         raise SystemExit("Local branch has changed since the merge.")
     path = checkout_for(ref, head)
     if path:
+        # Both status and worktree remove can overlook edits hidden by index flags.
+        entries = git("-C", str(path), "ls-files", "-v", "-z").split("\0")
+        if any(e and (e[0].islower() or e[0] == "S") for e in entries):
+            raise SystemExit("Preserve the worktree. Check assume-unchanged and skip-worktree entries.")
         if (path == primary or git("-C", str(path), "symbolic-ref", "HEAD") != ref
                 or git("-C", str(path), "status", "--porcelain", "--ignored",
                        "--ignore-submodules=none", "--untracked-files=all")):
