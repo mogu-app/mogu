@@ -19,7 +19,11 @@ fn open(cx: &mut TestAppContext, date: Date) -> (AnyWindowHandle, Entity<MonthVi
         gpui_kit::init(cx);
         super::set_locale("ko");
         gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-            cx.new(|cx| MonthView::new(date, window, cx))
+            cx.new(|cx| {
+                let mut view = MonthView::new(date, window, cx);
+                view.access.show_test_calendar();
+                view
+            })
         })
         .unwrap()
     })
@@ -177,6 +181,12 @@ fn keyboard_navigation_and_adjacent_day(cx: &mut TestAppContext) {
         assert_eq!(window.find("next").focused(), Some(true));
         window.press("space", cx);
         assert_eq!(view.read(cx).calendar.month.first(), date);
+        window.press("tab", cx);
+        assert_eq!(window.find("account").focused(), Some(true));
+        window.press("enter", cx);
+        assert_eq!(window.find("cancel").focused(), Some(true));
+        window.press("escape", cx);
+        assert_eq!(window.find("account").focused(), Some(true));
         window.press("tab", cx);
         let first = view.read(cx).calendar.month.visible_dates().next().unwrap();
         assert_eq!(window.find(first.num_days_from_ce()).focused(), Some(true));
