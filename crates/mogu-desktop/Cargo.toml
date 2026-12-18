@@ -1,0 +1,18 @@
+[package]
+name = "mogu-desktop"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "mogu"
+path = "src/main.rs"
+
+[dependencies]
+gpui-kit.workspace = true
+mogu-calendar.workspace = true
+mogu-core.workspace = true
+mogu-platform.workspace = true
+
+[dev-dependencies]
+gpui-kit = { workspace = true, features = ["test-support"] }
