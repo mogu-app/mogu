@@ -48,9 +48,27 @@ if ($Action -eq 'build') {
     exit 0
 }
 
+function Write-MoguProgress([string]$Message) {
+    Write-Host "$([DateTime]::UtcNow.ToString('o')) $Message"
+}
+
 function Invoke-MoguInstaller([string]$Operation) {
-    $process = Start-Process msiexec.exe -ArgumentList "$Operation `"$Msi`" /qn /norestart" -Wait -PassThru
-    if ($process.ExitCode -ne 0) { throw "msiexec $Operation failed ($($process.ExitCode))" }
+    Write-MoguProgress "Starting msiexec $Operation"
+    # Wait for the installer client, without waiting on descendant services.
+    $start = [System.Diagnostics.ProcessStartInfo]::new('msiexec.exe')
+    foreach ($arg in $Operation, $Msi, '/qn', '/norestart') {
+        $start.ArgumentList.Add($arg)
+    }
+    $process = [System.Diagnostics.Process]::Start($start)
+    try {
+        if (-not $process.WaitForExit(120000)) {
+            throw "msiexec $Operation exceeded 120 seconds"
+        }
+        if ($process.ExitCode -ne 0) { throw "msiexec $Operation failed ($($process.ExitCode))" }
+    } finally {
+        $process.Dispose()
+    }
+    Write-MoguProgress "Finished msiexec $Operation"
 }
 
 $exe = Join-Path $env:ProgramFiles 'Mogu\mogu.exe'
@@ -72,10 +90,14 @@ if ([Mogu.Installer]::MsiEnumRelatedProducts($upgrade, 0, 0, $product) -ne 259) 
 }
 Invoke-MoguInstaller '/i'
 try {
+    Write-MoguProgress 'Checking installed version, architecture and icon'
     Test-MoguExecutable $exe
+    Write-MoguProgress 'Resources verified. Launching installed Mogu twice'
     & $Python "$PSScriptRoot\..\tools\smoke.py" $exe
     if ($LASTEXITCODE -ne 0) { throw "Installed app failed smoke test ($LASTEXITCODE)" }
+    Write-MoguProgress 'Both installed launches passed'
 } finally {
     Invoke-MoguInstaller '/x'
 }
 if (Test-Path -LiteralPath $exe) { throw "Mogu still exists after removal" }
+Write-MoguProgress 'Removal verified'

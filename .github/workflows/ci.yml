@@ -70,4 +70,5 @@ jobs:
 
       - name: Install, launch twice and remove the debug MSI
         if: runner.os == 'Windows'
+        timeout-minutes: 7
         run: python packaging/package.py verify --debug
