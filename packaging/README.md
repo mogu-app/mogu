@@ -24,7 +24,9 @@ python3 packaging/package.py verify --debug
 - 결과는 `.scratch/debug` 또는 `.scratch/release`에 있다. 버전과 대상 디렉터리는 Cargo metadata로 읽는다. macOS arm64에서는 Xcode 도구, sips와 iconutil로 앱을 구성한다. DMG 체크섬을 확인하고 읽기 전용으로 마운트한 뒤 공백이 있는 임시 경로에 복사하고 분리한다. 실행 전 앱의 Info.plist, ICNS, 0755 권한, 아키텍처와 ad hoc 서명을 다시 검사한다.
 - Windows x64에서는 MSVC, PowerShell 7과 WiX 3의 `WIX` 환경 변수가 필요하다. `cargo build --locked -p mogu-desktop` 다음에 `python packaging/package.py build --debug`를 실행한다. AMD64와 버전 정보, candle과 light의 주 버전을 확인한다. EXE의 아이콘 그룹 ID 1에서 해상도별 데이터를 읽어 원본 ICO와 바이트 단위로 대조하고 [LoadImageW](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-loadimagew)로 16·32px 아이콘을 각각 불러온다.
 - Windows CI는 디버그 MSI의 생성과 설치를 검사한다. 설치 검사는 [GitHub 호스팅 환경](https://docs.github.com/en/actions/reference/workflows-and-actions/variables)의 새 러너에서만 실행한다. Program Files의 대상 폴더와 동일 UpgradeCode의 기존 제품이 모두 없어야 한다. 설치된 EXE를 다시 검사하고 실행 검사 실패 시에도 제거를 시도한다. 설치와 제거 모두 종료 코드 0이 필요하다. 최종 릴리즈 MSI는 별도의 새 러너에서 다시 검증한다.
-- 두 OS는 설치된 실행 파일로 `python tools/smoke.py <경로>`를 호출해 첫 프레임 표시와 정상 종료를 두 번 확인한다. 실제 배포 전에는 별도 기기에서 Finder와 시작 메뉴의 아이콘, 일반 실행과 종료, 재실행, 삭제도 점검한다. 실제 계정이나 키를 사용하지 않는다.
+- 두 OS에서 디버그 설치본과 릴리즈 설치본을 각각 검사한다. 설치된 파일로 `python tools/smoke.py <경로>`를 호출해 오프라인 창 표시와 정상 종료를 두 번 확인한다. macOS 앱의 파일 목록과 Applications 링크, Windows 설치 폴더의 파일 수와 시작 메뉴 바로 가기 생성·제거도 검사한다.
+- 새 GitHub 호스팅 러너에서는 사용자 키나 저장된 설정이 없는 상태에서 설치된 앱을 옵션 없이 두 번 더 실행한다. 실행한 프로세스의 일반 창을 찾고 운영체제의 종료 요청을 보낸 뒤 정상 종료를 확인한다. macOS의 로컬 검사는 오프라인으로만 실행한다. 실제 계정의 최초 인증, Finder와 시작 메뉴에서의 아이콘 모양, 다운로드 후 OS 보안 경고는 별도 점검 대상이다.
+- 설치본 확인 단계에는 7분, Windows 설치 및 제거에는 각각 120초 제한이 있다. 실패 시 Actions 로그에서 체크섬, 설치 리소스, 오프라인 검사, 일반 실행, 제거 중 어느 단계에서 중단됐는지 확인한다.
 - 원본은 [밝은 앱 아이콘](../logo/png/mogu-app-icon-light-1024.png)이다. 변경 시 macOS에서 `python3 packaging/icon.py`로 Windows용 ICO를 다시 만들어 함께 검토한다. macOS의 앱 식별자는 `io.github.mogu-app.mogu`다. 기존 설치와의 연속성을 위해 WiX UpgradeCode와 식별자 변경에 유의한다.
 
 ## 제한과 유지보수
