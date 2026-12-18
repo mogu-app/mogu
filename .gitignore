@@ -4,6 +4,7 @@
 
 # Local development
 .DS_Store
+__pycache__/
 /target/
 .env
 .env.*

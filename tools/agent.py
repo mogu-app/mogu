@@ -1,4 +1,4 @@
-"""Local worktree context and common checks for Mogu. Python 3.9+, Git."""
+"""Mogu development workflow. Python 3.9+, Git and gh for GitHub operations."""
 import argparse
 import os
 from pathlib import Path
@@ -6,9 +6,9 @@ import shutil
 import subprocess
 import sys
 
-
-def git(*args):
-    return subprocess.check_output(["git", *args], text=True).rstrip("\n")
+sys.dont_write_bytecode = True
+import workflow
+from workflow import git
 
 
 def main_root():
@@ -20,15 +20,25 @@ def main_root():
     return Path(first[len("worktree "):]).resolve()
 
 
-def check():
+def check(offline=False):
+    branch = git("branch", "--show-current")
+    if branch and branch != "main":
+        number = workflow.branch_issue(branch)
+        if not offline:
+            workflow.open_issue(workflow.repository(), number)
     private = git("ls-files", "--", "docs/local", ".scratch")
     if private:
         raise SystemExit("Private paths in Git index:\n" + private)
     for path in ("docs/local/PRD.md", ".scratch/report.md"):
         subprocess.run(["git", "check-ignore", "-q", "--", path], check=True)
     commands = [["git", "diff", "--check"], ["git", "diff", "--cached", "--check"]]
-    if subprocess.run(["git", "show-ref", "--verify", "--quiet", "refs/heads/main"]).returncode == 0:
-        commands.append(["git", "diff", "--check", "refs/heads/main...HEAD"])
+    for ref in ["refs/remotes/origin/main", "refs/heads/main"]:
+        if subprocess.run(["git", "show-ref", "--verify", "--quiet", ref]).returncode == 0:
+            commands.append(["git", "diff", "--check", ref + "...HEAD"])
+            if git("rev-list", "-1", ref + "..HEAD", "--", "docs/local", ".scratch"):
+                raise SystemExit("Private paths found in branch history.")
+            break
+    commands.append([sys.executable, "-B", "-m", "unittest", "discover", "-s", "tools"])
     if Path("Cargo.toml").is_file():
         # A standalone rustup install may not expose the Cargo and Clippy proxies.
         if not shutil.which("cargo") and shutil.which("rustup"):
@@ -52,15 +62,24 @@ def run():
     actions = parser.add_subparsers(dest="action", required=True)
     actions.add_parser("context")
     actions.add_parser("read").add_argument("document", choices=["PRD", "ROADMAP"])
-    actions.add_parser("check")
+    actions.add_parser("check").add_argument("--offline", action="store_true",
+                                            help="Skip the GitHub issue lookup")
+    workflow.commands(actions)
     args = parser.parse_args()
+    if getattr(args, "body_file", None) and str(args.body_file) != "-":
+        args.body_file = args.body_file.resolve()
+    if getattr(args, "path", None):
+        args.path = args.path.resolve()
 
     root = Path(git("rev-parse", "--show-toplevel")).resolve()
     os.chdir(root)
     if args.action == "check":
-        check()
+        check(args.offline)
         return
     primary = main_root()
+    if args.action not in ("context", "read"):
+        workflow.run(args, primary, check)
+        return
     local = primary / "docs" / "local"
     if args.action == "context":
         print("Worktree:", root, "(primary)" if root == primary else "(linked)")
