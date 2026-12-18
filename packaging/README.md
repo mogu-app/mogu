@@ -1,0 +1,33 @@
+# 알파 설치본 빌드와 확인
+
+## 수동 실행
+
+1. `tools/smoke.py`와 앱의 `--smoke-test` 지원(#23)을 통합하고 main의 Rust CI 결과를 확인한다. 루트 Cargo.toml의 `workspace.package.version`은 데스크톱이 상속한다. MSI가 구분할 수 있도록 게시할 때마다 세 숫자 중 하나를 올린다(최대 255.255.65535).
+2. GitHub Actions → **Package alpha** → **Run workflow**에서 main을 고르고 해당 커밋의 소문자 40자리 SHA를 입력한다. [수동 실행 이벤트](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_dispatch)의 ref와 SHA가 일치해야 빌드를 시작한다. 빌드 중 main이 바뀌어도 checkout은 실행 시점의 커밋을 사용한다.
+3. 두 빌드와 두 새 러너의 설치 검사가 모두 통과한 실행에서만 `verified-<sha>`를 받는다(3일). `transfer-*`는 빌드에서 검증 러너로 보내는 임시 파일이다(1일). 중간 파일 만료 시 전체를 다시 실행한다. 컴파일 캐시, 계정, 설정, 로그와 서명 키는 전달하지 않는다.
+4. 압축을 풀고 macOS에서 `shasum -a 256 -c *.sha256`으로 두 파일을 대조한다. Windows에서는 `Get-FileHash -Algorithm SHA256 *.msi,*.dmg` 결과를 각 파일의 `.sha256`과 대조한다. 담당자가 SHA와 버전을 재확인한 뒤 DMG, MSI와 각 체크섬만 수동 게시한다. 워크플로는 태그와 릴리스를 생성하지 않는다.
+
+## 로컬 검사
+
+저장소 루트에서 Python 3.9 이상과 stable Rust를 사용한다. macOS에서는 아래 순서로 디버그 패키지를 확인한다. 릴리즈는 `cargo build --release --locked -p mogu-desktop` 후 패키징 명령에서 `--debug`를 뺀다. 같은 이름의 DMG가 있으면 별도로 보관한 뒤 실행한다.
+
+```sh
+python3 tools/agent.py check
+go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 .github/workflows/package.yml
+cargo build --locked -p mogu-desktop
+export TMPDIR="$PWD/.scratch" PYTHONDONTWRITEBYTECODE=1
+mkdir -p "$TMPDIR"
+python3 packaging/package.py build --debug
+python3 packaging/package.py verify --debug
+```
+
+- 결과는 `.scratch/debug` 또는 `.scratch/release`에 있다. 버전과 대상 디렉터리는 Cargo metadata로 읽는다. macOS arm64에서는 Xcode 도구, sips와 iconutil로 앱을 구성한다. DMG 체크섬을 확인하고 읽기 전용으로 마운트한 뒤 공백이 있는 임시 경로에 복사하고 분리한다. 실행 전 앱의 Info.plist, ICNS, 0755 권한, 아키텍처와 ad hoc 서명을 다시 검사한다.
+- Windows x64에서는 MSVC, PowerShell 7과 WiX 3의 `WIX` 환경 변수가 필요하다. `cargo build --locked -p mogu-desktop` 다음에 `python packaging/package.py build --debug`를 실행한다. 빌드 시 AMD64, EXE의 버전과 아이콘 ID 1, candle과 light의 주 버전을 확인한다. MSI 설치 검사는 새 GitHub 러너에서만 실행한다. 모든 사용자용 Program Files에 설치하고 실행 파일을 재검사한 뒤, 실행 검사 실패 시에도 제거를 시도한다. 설치와 제거 모두 종료 코드 0이 필요하다.
+- 두 OS는 설치된 실행 파일로 `python tools/smoke.py <경로>`를 호출해 첫 프레임 표시와 정상 종료를 두 번 확인한다. 실제 배포 전에는 별도 기기에서 Finder와 시작 메뉴의 아이콘, 일반 실행과 종료, 재실행, 삭제도 점검한다. 실제 계정이나 키를 사용하지 않는다.
+- 원본은 [밝은 앱 아이콘](../logo/png/mogu-app-icon-light-1024.png)이다. 변경 시 macOS에서 `python3 packaging/icon.py`로 Windows용 ICO를 다시 만들어 함께 검토한다. macOS의 앱 식별자는 `io.github.mogu-app.mogu`다. 기존 설치와의 연속성을 위해 WiX UpgradeCode와 식별자 변경에 유의한다.
+
+## 제한과 유지보수
+
+macOS 앱은 ad hoc 서명만 적용하며 Developer ID 서명과 공증은 없다. Windows EXE와 MSI에도 배포자 서명이 없다. 다운로드한 설치본은 Gatekeeper 또는 SmartScreen에서 차단되거나 경고가 표시될 수 있다. SHA-256은 파일 손상 검사에 쓰며 배포자의 신원을 보증하지 않는다.
+
+[러너 사양](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)과 [macOS 15](https://github.com/actions/runner-images/blob/main/images/macos/macos-15-Readme.md), [Windows 2025](https://github.com/actions/runner-images/blob/main/images/windows/Windows2025-Readme.md)의 도구 목록을 확인한다. 빌드는 OS별 120분, 검증은 20분으로 제한하며 증분 빌드와 설치본 재압축을 끈다. 액션 갱신 시 [GitHub 보안 지침](https://docs.github.com/en/actions/reference/security/secure-use)에 따라 [checkout](https://github.com/actions/checkout/releases/latest), [upload-artifact](https://github.com/actions/upload-artifact/releases/latest), [download-artifact](https://github.com/actions/download-artifact/releases/latest)의 공식 태그와 커밋을 대조하고 전체 SHA와 버전 주석을 함께 수정한다.
