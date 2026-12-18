@@ -79,7 +79,7 @@ class GuardTests(unittest.TestCase):
                 wf.check_merge(dict(pr, **change), head)
         with patch.object(wf, "open_issue"), patch.object(wf, "gh") as gh, redirect_stdout(StringIO()):
             wf.merge("example/project", pr, head)
-            gh.assert_called_once_with("example/project", "pr", "merge", "123", "--merge",
+            gh.assert_called_once_with("example/project", "pr", "merge", "123", "--squash",
                                        "--match-head-commit", head)
 
     @unittest.skipUnless(shutil.which("sh"), "Requires a POSIX shell")
@@ -149,16 +149,101 @@ class LocalWorkflowTests(unittest.TestCase):
             wf.publish(args, lambda: None)
             self.assertEqual([c.args[2] for c in gh.call_args_list], ["list", "view"])
 
-    def test_finish_requires_merger_and_preserves_ignored_content(self):
+    def merged_pr(self, squash=True):
+        Path("feature").write_text("feature", encoding="utf-8")
+        wf.git("add", "feature")
+        wf.git("commit", "-qm", "change")
+        head = wf.git("rev-parse", "HEAD")
         os.chdir(self.primary)
-        pr = dict(ready(), headRefOid=self.base)
+        if squash:
+            wf.git("merge", "--squash", "issue/17")
+            wf.git("commit", "-qm", "squash")
+        else:
+            wf.git("merge", "--no-ff", "-qm", "merge", "issue/17")
+        wf.git("push", "-q", "origin", "main")
+        return dict(ready(), headRefOid=head, state="MERGED",
+                    mergeCommit={"oid": wf.git("rev-parse", "HEAD")})
+
+    def test_finish_after_squash_removes_exact_ref_and_its_config(self):
+        pr = self.merged_pr()
+        self.assertIn(pr["headRefOid"], wf.git("rev-list", "origin/main..issue/17"))
+        wf.git("config", "branch.issue/17.remote", "origin")
+        wf.git("config", "branch.issue/170.remote", "origin")
+        wf.finish(pr, self.primary)
+        self.assertFalse(self.dest.exists())
+        self.assertEqual(wf.git("branch", "--list", "issue/17"), "")
+        self.assertNotIn("branch.issue/17.remote", wf.git("config", "--local", "--name-only", "-l"))
+        self.assertEqual(wf.git("config", "branch.issue/170.remote"), "origin")
+        self.assertEqual(Path("pending").read_text(encoding="utf-8"), "untouched")
+
+    def test_finish_requires_verified_result_and_unchanged_branch(self):
+        pr = self.merged_pr()
+        for bad in (None, {}, {"oid": "HEAD"}, {"oid": pr["headRefOid"]}):
+            with self.subTest(result=bad), self.assertRaises(SystemExit):
+                wf.finish(dict(pr, mergeCommit=bad), self.primary)
+        wf.git("-C", str(self.dest), "commit", "--allow-empty", "-qm", "later")
         with self.assertRaises(SystemExit):
             wf.finish(pr, self.primary)
-        pr["state"] = "MERGED"
+        self.assertTrue(self.dest.exists())
+        self.assertEqual(wf.git("log", "-1", "--format=%s", "issue/17"), "later")
+
+    def test_finish_keeps_locked_or_duplicate_checkouts(self):
+        pr = self.merged_pr()
+        wf.git("worktree", "lock", str(self.dest))
+        with self.assertRaises(SystemExit):
+            wf.finish(pr, self.primary)
+        wf.git("worktree", "unlock", str(self.dest))
+        duplicate = self.primary.parent / "duplicate"
+        wf.git("worktree", "add", "--force", str(duplicate), "issue/17")
+        with self.assertRaises(SystemExit):
+            wf.finish(pr, self.primary)
+        self.assertTrue(self.dest.exists())
+        self.assertTrue(duplicate.exists())
+
+    def test_finish_preserves_branch_in_detached_bisect(self):
+        wf.git("commit", "--allow-empty", "-qm", "first")
+        pr = self.merged_pr()
+        wf.git("-C", str(self.dest), "bisect", "start", "HEAD", self.base)
+        self.assertEqual(wf.git("-C", str(self.dest), "branch", "--show-current"), "")
+        with self.assertRaises(SystemExit):
+            wf.finish(pr, self.primary)
+        self.assertEqual(wf.git("rev-parse", "issue/17"), pr["headRefOid"])
+
+    def test_finish_preserves_late_commit_after_worktree_removal(self):
+        pr = self.merged_pr()
+        wf.git("worktree", "remove", str(self.dest))
+        wf.git("commit", "--allow-empty", "-qm", "later")
+        later = wf.git("rev-parse", "HEAD")
+        git = wf.git
+
+        def advance_before_delete(*args):
+            if args[0] == "update-ref":
+                git("update-ref", "refs/heads/issue/17", later)
+            return git(*args)
+
+        with patch.object(wf, "git", side_effect=advance_before_delete):
+            with self.assertRaises(subprocess.CalledProcessError):
+                wf.finish(pr, self.primary)
+        self.assertEqual(wf.git("rev-parse", "issue/17"), later)
+
+    def test_finish_requires_merger_and_preserves_local_content(self):
+        pr = self.merged_pr(squash=False)
+        with self.assertRaises(SystemExit):
+            wf.finish(dict(pr, state="OPEN"), self.primary)
+        wf.git("config", "status.showUntrackedFiles", "no")
+        for name in ("untracked", "feature"):
+            path = self.dest / name
+            path.write_text("preserve", encoding="utf-8")
+            with self.assertRaises(SystemExit):
+                wf.finish(pr, self.primary)
+            self.assertEqual(path.read_text(encoding="utf-8"), "preserve")
+            if name == "feature":
+                wf.git("-C", str(self.dest), "restore", "feature")
+            else:
+                path.unlink()
         note = self.dest / ".scratch" / "note"
         note.parent.mkdir()
         note.touch()
-        wf.git("config", "status.showUntrackedFiles", "no")
         with self.assertRaises(SystemExit):
             wf.finish(pr, self.primary)
         self.assertTrue(note.exists())

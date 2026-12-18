@@ -12,7 +12,7 @@ JOBS = {"Rust (macos-latest)", "Rust (windows-latest)"}
 PR_FIELDS = (
     "number,url,state,isDraft,headRefName,headRefOid,baseRefName,isCrossRepository,"
     "mergeStateStatus,reviewDecision,reviewRequests,latestReviews,statusCheckRollup,"
-    "closingIssuesReferences"
+    "closingIssuesReferences,mergeCommit"
 )
 
 
@@ -184,8 +184,31 @@ def check_merge(pr, reviewed):
 
 def merge(repo, pr, reviewed):
     open_issue(repo, check_merge(pr, reviewed))
-    print(gh(repo, "pr", "merge", str(pr["number"]), "--merge",
+    print(gh(repo, "pr", "merge", str(pr["number"]), "--squash",
              "--match-head-commit", reviewed))
+
+
+def checkout_for(ref, head):
+    checkout = None
+    names = (ref, ref.removeprefix("refs/heads/"))
+    for record in git("worktree", "list", "--porcelain", "-z").split("\0\0"):
+        fields = record.split("\0")
+        path = Path(fields[0].removeprefix("worktree ")).resolve()
+        if "detached" in fields and path.is_dir():
+            # Rebase and bisect can temporarily detach HEAD from a branch still in use.
+            directory = Path(git("-C", str(path), "rev-parse", "--absolute-git-dir"))
+            for name in ("rebase-merge/head-name", "rebase-apply/head-name",
+                         "rebase-merge/update-refs", "BISECT_START"):
+                state = directory / name
+                if state.is_file() and any(line in names for line in state.read_text().splitlines()):
+                    raise SystemExit("Branch in use by a detached worktree.")
+        if "branch " + ref not in fields:
+            continue
+        if (checkout or "HEAD " + head not in fields or not path.is_dir()
+                or any(f.split(" ", 1)[0] in ("locked", "prunable") for f in fields)):
+            raise SystemExit("Expected at most one unlocked worktree at the merged PR head.")
+        checkout = path
+    return checkout
 
 
 def finish(pr, primary):
@@ -194,22 +217,33 @@ def finish(pr, primary):
     linked_issue(pr)
     branch = pr["headRefName"]
     ref = "refs/heads/" + branch
-    if git("rev-parse", ref) != pr["headRefOid"]:
-        raise SystemExit("Local branch has changed since the merge.")
+    head = pr["headRefOid"]
+    result = (pr.get("mergeCommit") or {}).get("oid")
+    if not all(isinstance(oid, str) and re.fullmatch("[0-9a-f]{40}", oid) for oid in (head, result)):
+        raise SystemExit("Expected full PR head and merge commit SHAs.")
     fetch_main()
-    subprocess.run(["git", "merge-base", "--is-ancestor", pr["headRefOid"], BASE], check=True)
-    for record in git("worktree", "list", "--porcelain", "-z").split("\0\0"):
-        fields = record.split("\0")
-        if "branch " + ref not in fields:
-            continue
-        path = Path(fields[0].removeprefix("worktree ")).resolve()
-        if (path == primary or not path.is_dir()
+    # A squash leaves the PR head outside main. Verify the two identities separately.
+    if subprocess.run(["git", "merge-base", "--is-ancestor", result,
+                       "refs/remotes/" + BASE]).returncode:
+        raise SystemExit("PR merge commit is not in origin/main.")
+    if (git("show-ref", "--verify", "--hash", ref) != head
+            or git("for-each-ref", "--format=%(symref)", ref)):
+        raise SystemExit("Local branch has changed since the merge.")
+    path = checkout_for(ref, head)
+    if path:
+        if (path == primary or git("-C", str(path), "symbolic-ref", "HEAD") != ref
                 or git("-C", str(path), "status", "--porcelain", "--ignored",
-                       "--untracked-files=all")):
+                       "--ignore-submodules=none", "--untracked-files=all")):
             raise SystemExit("Preserve the worktree. Check for local or ignored files.")
         subprocess.run(["git", "worktree", "remove", str(path)], check=True)
-        break
-    subprocess.run(["git", "branch", "-d", branch], check=True)
+    if checkout_for(ref, head):
+        raise SystemExit("Branch is still checked out.")
+    # Compare and delete atomically. An unconditional branch -D could lose a late commit.
+    git("update-ref", "--no-deref", "-d", ref, head)
+    section = "branch." + branch
+    keys = git("config", "--local", "--name-only", "--list", "-z").split("\0")
+    if any(key.rpartition(".")[0] == section for key in keys):
+        git("config", "--local", "--remove-section", section)
 
 
 def number(value):
