@@ -58,5 +58,5 @@ jobs:
       - name: Build
         run: cargo build --workspace --locked
 
-      - name: Render, close the last window and reopen
-        run: python tools/smoke.py
+      - name: Render, probe temporary system credentials, close and reopen
+        run: python tools/smoke.py --probe-credentials
