@@ -1,0 +1,265 @@
+use super::{Accent, BUTTON, DAY, Date, Datelike, Mode, MonthView, today};
+use gpui_kit::StatefulInteractiveElement;
+use gpui_kit::test::TestWindowExt;
+use gpui_kit::{
+    AnyWindowHandle, AppContext, Entity, Quad, TestAppContext, WindowOptions, px, size,
+};
+
+const ACCENTS: [Accent; 6] = [
+    Accent::ButterYellow,
+    Accent::TangerineOrange,
+    Accent::CoralPink,
+    Accent::Lime,
+    Accent::Lavender,
+    Accent::Monochrome,
+];
+
+fn open(cx: &mut TestAppContext, date: Date) -> (AnyWindowHandle, Entity<MonthView>) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+            cx.new(|cx| MonthView::new(date, window, cx))
+        })
+        .unwrap()
+    })
+}
+
+#[gpui_kit::test]
+fn select_day_and_navigate_with_month_buttons(cx: &mut TestAppContext) {
+    let date = Date::from_ymd_opt(2026, 12, 24).unwrap();
+    let (handle, view) = open(cx, date);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click(date.num_days_from_ce(), cx);
+        assert_eq!(view.read(cx).calendar.selected, Some(date));
+        window.click("next", cx);
+        assert_eq!(
+            view.read(cx).calendar.month.first().to_string(),
+            "2027-01-01"
+        );
+        assert_eq!(view.read(cx).calendar.selected, None);
+        window.click("previous", cx);
+        assert!(view.read(cx).calendar.month.contains(date));
+        window.click("today", cx);
+        assert!(view.read(cx).calendar.month.contains(today()));
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn keyboard_navigation_and_adjacent_day(cx: &mut TestAppContext) {
+    let date = Date::from_ymd_opt(2026, 12, 1).unwrap();
+    let (handle, view) = open(cx, date);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("tab", cx);
+        assert_eq!(window.find("previous").focused(), Some(true));
+        window.press("enter", cx);
+        assert_eq!(view.read(cx).calendar.month.first().month(), 11);
+        window.press("tab", cx);
+        window.press("tab", cx);
+        assert_eq!(window.find("next").focused(), Some(true));
+        window.press("space", cx);
+        assert_eq!(view.read(cx).calendar.month.first(), date);
+        window.press("tab", cx);
+        let first = view.read(cx).calendar.month.visible_dates().next().unwrap();
+        assert_eq!(window.find(first.num_days_from_ce()).focused(), Some(true));
+        window.press("space", cx);
+        assert_eq!(view.read(cx).calendar.selected, Some(first));
+        assert_eq!(view.read(cx).calendar.month.first(), date);
+        for key in ["right", "right", "down", "up"] {
+            window.press(key, cx);
+        }
+        assert_eq!(window.find(date.num_days_from_ce()).focused(), Some(true));
+        assert_eq!(view.read(cx).calendar.selected, Some(first));
+        window.press("enter", cx);
+        assert_eq!(view.read(cx).calendar.selected, Some(date));
+        window.press("shift-tab", cx);
+        assert_eq!(
+            window
+                .find(date.pred_opt().unwrap().num_days_from_ce())
+                .focused(),
+            Some(true)
+        );
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn today_selection_and_keyboard_ring_survive_theme_changes(cx: &mut TestAppContext) {
+    let date = today();
+    let (handle, view) = open(cx, date);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let id = date.num_days_from_ce();
+        window.click(id, cx);
+        window.press("enter", cx);
+        for mode in [Mode::Light, Mode::Dark] {
+            for accent in ACCENTS {
+                view.update(cx, |view, cx| {
+                    view.mode = mode;
+                    view.accent = accent;
+                    cx.notify();
+                });
+                window.render_frame(cx);
+                let colors = mode.resolve(window.appearance(), accent);
+                let day = window.find(id);
+                assert_eq!(day.focused(), Some(true));
+                assert_eq!(day.selected(), Some(true));
+                assert!(day.label().unwrap().contains("오늘"));
+                let scale = window.scale_factor();
+                let cell = day.bounds().scale(scale);
+                let button = window.find("today").bounds().scale(scale);
+                let quads = window.painted_quads();
+                let filled = |q: &Quad| q.background.as_solid() == Some(colors.accent.fill.into());
+                assert!(quads.iter().any(|q| filled(q)
+                    && button.contains(&q.bounds.center())
+                    && q.bounds.size.height == px(BUTTON).scale(scale)));
+                let circle = quads
+                    .iter()
+                    .find(|q| {
+                        filled(q)
+                            && cell.contains(&q.bounds.center())
+                            && q.corner_radii.top_left >= px(DAY / 2.).scale(scale)
+                    })
+                    .expect("today's circle must be visible inside the selected day");
+                assert_eq!(circle.bounds.size, size(px(DAY), px(DAY)).scale(scale));
+                // Leave a visible gap after the focus outline, gap and selection border.
+                let inside = cell.inset(px(8.).scale(scale));
+                assert!(inside.contains(&circle.bounds.origin));
+                assert!(inside.contains(&circle.bounds.bottom_right()));
+                assert!(
+                    quads
+                        .iter()
+                        .any(|q| q.border_color == colors.accent.stroke.into()
+                            && q.bounds == cell.inset(px(4.).scale(scale))
+                            && q.content_mask.bounds.size.height == px(2.).scale(scale))
+                );
+                assert!(quads.iter().any(|q| q.border_color == colors.focus.into()
+                    && q.bounds == cell
+                    && q.content_mask.bounds.size.height == px(2.).scale(scale)));
+            }
+        }
+    })
+    .unwrap();
+}
+
+#[test]
+fn system_follows_os_while_explicit_modes_and_accents_stay_fixed() {
+    use gpui_kit::WindowAppearance::*;
+    assert_eq!(
+        Mode::default()
+            .resolve(Light, Accent::default())
+            .accent
+            .fill,
+        gpui_kit::rgb(0xffd84d)
+    );
+    for accent in ACCENTS {
+        let light = Mode::Light.resolve(Dark, accent);
+        let dark = Mode::Dark.resolve(Light, accent);
+        assert_ne!(light.surface, dark.surface);
+        assert_eq!(Mode::Light.resolve(Light, accent), light);
+        assert_eq!(Mode::Dark.resolve(Dark, accent), dark);
+        for appearance in [Light, VibrantLight] {
+            assert_eq!(Mode::System.resolve(appearance, accent), light);
+        }
+        for appearance in [Dark, VibrantDark] {
+            assert_eq!(Mode::System.resolve(appearance, accent), dark);
+        }
+    }
+}
+
+#[test]
+fn contrast_and_non_accent_roles_are_preserved() {
+    use gpui_kit::{Rgba, WindowAppearance};
+    fn luminance(rgb: Rgba) -> f32 {
+        let linear = |v: f32| {
+            if v <= 0.04045 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * linear(rgb.r) + 0.7152 * linear(rgb.g) + 0.0722 * linear(rgb.b)
+    }
+    let contrast = |a, b| {
+        let (a, b) = (luminance(a), luminance(b));
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    };
+    for system in [WindowAppearance::Light, WindowAppearance::Dark] {
+        let base = Mode::System.resolve(system, Accent::default());
+        for accent in ACCENTS {
+            let p = Mode::System.resolve(system, accent);
+            assert_eq!(
+                super::Palette {
+                    accent: base.accent,
+                    ..p
+                },
+                base
+            );
+            assert!(contrast(p.accent.fill, p.accent.foreground) >= 4.5);
+            for bg in [p.surface, p.subtle] {
+                assert!(contrast(p.accent.stroke, bg) >= 3.);
+                assert!(contrast(p.focus, bg) >= 3.);
+                for fg in [p.text, p.muted, p.warning, p.error] {
+                    assert!(contrast(fg, bg) >= 4.5);
+                }
+            }
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn long_labels_fit_the_shared_button(cx: &mut TestAppContext) {
+    use gpui_kit::{
+        Context, InteractiveElement, IntoElement, ParentElement, Render, Styled, TestSupportExt,
+        Window, div,
+    };
+    const LABELS: [&str; 2] = [
+        "다음 달에 마감되는 모든 프로젝트의 작업 확인하기",
+        "Show all tasks due next month across every project",
+    ];
+    struct Samples(Mode);
+    impl Render for Samples {
+        fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let colors = self.0.resolve(window.appearance(), Accent::default());
+            div()
+                .font(super::theme::system_font())
+                .bg(colors.surface)
+                .w(px(640.))
+                .flex()
+                .flex_col()
+                .items_start()
+                .children(LABELS.map(|label| {
+                    super::button_face(label, None, colors)
+                        .id(label)
+                        .test_support()
+                        .aria_label(label)
+                }))
+        }
+    }
+    let (handle, samples) = cx.update(|cx| {
+        gpui_kit::init(cx);
+        gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| {
+            cx.new(|_| Samples(Mode::Light))
+        })
+        .unwrap()
+    });
+    cx.update_window(handle, |_, window, cx| {
+        for mode in [Mode::Light, Mode::Dark] {
+            samples.update(cx, |samples, cx| {
+                samples.0 = mode;
+                cx.notify();
+            });
+            window.render_frame(cx);
+            for label in LABELS {
+                let button = window.find(label);
+                assert_eq!(button.label(), Some(label));
+                let size = button.bounds().size;
+                assert_eq!(size.height, px(BUTTON));
+                assert!(size.width > px(200.) && size.width < px(640.));
+            }
+        }
+    })
+    .unwrap();
+}

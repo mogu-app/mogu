@@ -1,173 +1,283 @@
 #![forbid(unsafe_code)]
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
-use gpui_kit::component::{ActiveTheme, Theme, button::Button};
+mod theme;
+
+use gpui_kit::component::{Icon, IconName, Theme};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use mogu_calendar::{Date, Datelike};
 use mogu_core::{Calendar, Navigation};
 use mogu_platform::today;
+use theme::{Accent, BUTTON, DAY, GAP, INSET, Mode, Palette, Type};
 
 gpui_kit::actions!(mogu, [Quit]);
 
 struct MonthView {
     calendar: Calendar,
+    mode: Mode,
+    accent: Accent,
+    navigation_focus: [FocusHandle; 3],
+    day_focus: [FocusHandle; 42],
+}
+
+// Reserve the outline and its gap even when focus is hidden. The inner
+// control keeps its own border, including when today is selected.
+fn control<I: Into<ElementId>, N: Into<SharedString>>(
+    id: I,
+    name: N,
+    focus: &FocusHandle,
+    colors: Palette,
+) -> impl StatefulInteractiveElement + Styled + ParentElement + IntoElement + use<I, N> {
+    div()
+        .id(id)
+        .role(Role::Button)
+        .test_support()
+        .aria_label(name)
+        .track_focus(focus)
+        .cursor_pointer()
+        .border_2()
+        .border_color(transparent_black())
+        .p(px(INSET))
+        .focus_visible(|s| s.border_color(colors.focus))
+        .hover(|s| s.bg(colors.subtle))
+        .active(|s| s.bg(colors.divider))
+}
+
+fn button_face(label: &'static str, icon: Option<IconName>, colors: Palette) -> Div {
+    let face = Type::Button
+        .apply(div())
+        .flex()
+        .items_center()
+        .justify_center()
+        .h(px(BUTTON))
+        .min_w(px(BUTTON))
+        .rounded(px(GAP))
+        .border_1();
+    match icon {
+        Some(icon) => face
+            .border_color(colors.divider)
+            .child(Icon::new(icon).size(px(16.))),
+        None => face
+            .bg(colors.accent.fill)
+            .border_color(colors.accent.stroke)
+            .text_color(colors.accent.foreground)
+            .px(px(12.))
+            .child(label),
+    }
 }
 
 impl MonthView {
-    fn new() -> Self {
+    fn new(date: Date, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        cx.observe_window_appearance(window, |view, window, cx| {
+            if matches!(view.mode, Mode::System) {
+                Theme::sync_system_appearance(Some(window), cx);
+                cx.notify();
+            }
+        })
+        .detach();
         Self {
-            calendar: Calendar::new(today()).expect("system date must fit a calendar grid"),
+            calendar: Calendar::new(date).expect("system date must fit a calendar grid"),
+            mode: Mode::default(),
+            accent: Accent::default(),
+            navigation_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
+            day_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
         }
     }
 
     fn navigation(
-        cx: &mut Context<Self>,
-        id: &'static str,
-        label: &'static str,
+        &self,
         action: Navigation,
-    ) -> Button {
-        Button::new(id)
-            .label(label)
+        colors: Palette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let (index, id, label, icon) = match action {
+            Navigation::Previous => (0, "previous", "이전 달", Some(IconName::ChevronLeft)),
+            Navigation::Today => (1, "today", "오늘", None),
+            Navigation::Next => (2, "next", "다음 달", Some(IconName::ChevronRight)),
+        };
+        control(id, label, &self.navigation_focus[index], colors)
+            .rounded(px(12.))
+            .flex_none()
             .on_click(cx.listener(move |view, _, _, cx| {
                 view.calendar.navigate(action, today());
                 cx.notify();
             }))
+            .child(button_face(label, icon, colors))
     }
 
     fn cell(
         &self,
+        index: usize,
         date: Date,
         local_date: Date,
+        colors: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let current = self.calendar.month.contains(date);
-        let dark = cx.theme().is_dark();
-        let stroke = rgb(if dark { 0xffd84d } else { 0x886700 });
-        let text = if current {
-            date.day().to_string()
+        let selected = self.calendar.selected == Some(date);
+        let is_today = date == local_date;
+        let name = if is_today {
+            format!("오늘 {date}")
         } else {
-            format!("{}/{}", date.month(), date.day())
+            date.to_string()
         };
-
-        div()
-            .id(date.num_days_from_ce())
-            .role(Role::Button)
-            .test_support()
-            .aria_label(date.to_string())
-            .flex_1()
-            .h_full()
-            .p(px(6.))
-            .border_1()
-            .border_color(cx.theme().border)
-            .when(!current, |cell| {
-                cell.bg(cx.theme().muted)
-                    .text_color(cx.theme().muted_foreground)
+        let number = div()
+            .flex()
+            .items_center()
+            .justify_center()
+            .h(px(DAY))
+            .when(current || is_today, |s| s.w(px(DAY)))
+            .when(is_today, |s| {
+                s.rounded_full()
+                    .bg(colors.accent.fill)
+                    .text_color(colors.accent.foreground)
+                    .border_1()
+                    .border_color(colors.accent.stroke)
             })
-            .when(self.calendar.selected == Some(date), |cell| {
-                cell.border_2().border_color(stroke).p(px(5.))
+            .child(date.day().to_string());
+        let face = Type::Date
+            .apply(div())
+            .size_full()
+            .p(px(theme::DAY_PADDING))
+            .border_2()
+            .border_color(if selected {
+                colors.accent.stroke
+            } else {
+                transparent_black().into()
             })
-            .cursor_pointer()
-            .on_click(cx.listener(move |view, _, _, cx| {
-                view.calendar.selected = Some(date);
-                cx.notify();
-            }))
+            .when(!current, |s| s.text_color(colors.muted))
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .justify_center()
-                    .w(px(if current { 28. } else { 48. }))
-                    .h(px(28.))
-                    .rounded_full()
-                    .when(date == local_date, |label| {
-                        label
-                            .bg(rgb(0xffd84d))
-                            .text_color(rgb(0x161616))
-                            .border_1()
-                            .border_color(stroke)
-                    })
-                    .child(text),
-            )
+                    .when(!current, |s| s.child(format!("{}/", date.month())))
+                    .child(number),
+            );
+        control(
+            date.num_days_from_ce(),
+            name,
+            &self.day_focus[index],
+            colors,
+        )
+        .aria_selected(selected)
+        .flex_1()
+        .h_full()
+        .min_w_0()
+        .on_key_down(cx.listener(move |view, event: &KeyDownEvent, window, cx| {
+            if event.keystroke.modifiers.modified() {
+                return;
+            }
+            let delta = match event.keystroke.key.as_str() {
+                "left" => -1,
+                "right" => 1,
+                "up" => -7,
+                "down" => 7,
+                _ => return,
+            };
+            if let Some(next) = index.checked_add_signed(delta)
+                && next < view.calendar.month.visible_dates().count()
+            {
+                window.focus(&view.day_focus[next], cx);
+                cx.stop_propagation();
+            }
+        }))
+        .on_click(cx.listener(move |view, _, _, cx| {
+            view.calendar.selected = Some(date);
+            cx.notify();
+        }))
+        .child(face)
     }
 }
 
 impl Render for MonthView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let colors = self.mode.resolve(window.appearance(), self.accent);
         let first = self.calendar.month.first();
         let dates: Vec<_> = self.calendar.month.visible_dates().collect();
         let local_date = today();
         let toolbar = div()
             .flex()
             .items_center()
-            .gap_2()
-            .p_4()
+            .px(px(24.))
+            .py(px(12.))
             .child(
                 svg()
                     .data(include_bytes!(
                         "../../../logo/svg/mogu-logo-horizontal-black.svg"
                     ))
-                    .text_color(rgb(if cx.theme().is_dark() {
-                        0xffffff
-                    } else {
-                        0x000000
-                    }))
+                    .text_color(colors.logo)
                     .w(px(90.))
                     .h(px(29.)),
             )
             .child(
-                div()
-                    .ml_4()
-                    .mr_2()
-                    .text_xl()
-                    .font_weight(FontWeight::BOLD)
+                Type::Month
+                    .apply(div())
+                    .ml(px(24.))
+                    .mr(px(GAP))
                     .child(format!("{}년 {}월", first.year(), first.month())),
             )
-            .child(Self::navigation(
-                cx,
-                "previous",
-                "이전 달",
-                Navigation::Previous,
-            ))
-            .child(Self::navigation(cx, "today", "오늘", Navigation::Today))
-            .child(Self::navigation(cx, "next", "다음 달", Navigation::Next))
+            .children(
+                [Navigation::Previous, Navigation::Today, Navigation::Next]
+                    .map(|action| self.navigation(action, colors, cx)),
+            )
             .child(div().flex_1())
             .child(
-                div()
-                    .text_sm()
-                    .text_color(cx.theme().muted_foreground)
+                Type::Caption
+                    .apply(div())
+                    .text_color(colors.muted)
                     .child("Linear 미연결"),
             );
 
-        let weekdays = div()
+        let weekdays = Type::Caption
+            .apply(div())
             .flex()
-            .py_2()
-            .text_color(cx.theme().muted_foreground)
+            .py(px(GAP))
+            .bg(colors.subtle)
+            .text_color(colors.muted)
             .children(
                 ["일", "월", "화", "수", "목", "금", "토"]
                     .map(|name| div().flex_1().text_center().child(name)),
             );
 
-        div()
+        Type::Body
+            .apply(div().font(theme::system_font()))
             .flex()
             .flex_col()
             .size_full()
-            .bg(cx.theme().background)
-            .text_color(cx.theme().foreground)
-            .text_sm()
+            .bg(colors.surface)
+            .text_color(colors.text)
             .child(toolbar)
             .child(weekdays)
-            .children(dates.chunks(7).map(|week| {
+            .child(
                 div()
                     .flex()
+                    .flex_col()
                     .flex_1()
-                    .children(week.iter().map(|&day| self.cell(day, local_date, cx)))
-            }))
+                    .gap(px(1.))
+                    .pt(px(1.))
+                    .bg(colors.divider)
+                    .children(dates.chunks(7).enumerate().map(|(row, week)| {
+                        div()
+                            .flex()
+                            .flex_1()
+                            .gap(px(1.))
+                            .children(week.iter().enumerate().map(|(col, &day)| {
+                                div()
+                                    .flex()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .bg(colors.surface)
+                                    .child(self.cell(row * 7 + col, day, local_date, colors, cx))
+                            }))
+                    })),
+            )
     }
 }
 
 fn main() {
     gpui_kit::application()
+        .with_assets(gpui_kit::assets::Assets)
         .with_quit_mode(QuitMode::LastWindowClosed)
         .run(|cx| {
             gpui_kit::init(cx);
@@ -191,7 +301,9 @@ fn main() {
                 window_min_size: Some(size(px(640.), px(440.))),
                 ..Default::default()
             };
-            match gpui_kit::open_window(options, cx, |_, cx| cx.new(|_| MonthView::new())) {
+            match gpui_kit::open_window(options, cx, |window, cx| {
+                cx.new(|cx| MonthView::new(today(), window, cx))
+            }) {
                 Ok(_) => cx.activate(true),
                 Err(error) => {
                     eprintln!("Could not open Mogu: {error}");
@@ -202,38 +314,4 @@ fn main() {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{Calendar, Date, Datelike, MonthView, today};
-    use gpui_kit::test::TestWindowExt;
-    use gpui_kit::{AppContext, TestAppContext, WindowOptions};
-
-    #[gpui_kit::test]
-    fn select_day_and_navigate_with_month_buttons(cx: &mut TestAppContext) {
-        let date = Date::from_ymd_opt(2026, 12, 24).unwrap();
-        let (handle, view) = cx.update(|cx| {
-            gpui_kit::init(cx);
-            gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| {
-                cx.new(|_| MonthView {
-                    calendar: Calendar::new(date).unwrap(),
-                })
-            })
-            .unwrap()
-        });
-        cx.update_window(handle, |_, window, cx| {
-            window.render_frame(cx);
-            window.click(date.num_days_from_ce(), cx);
-            assert_eq!(view.read(cx).calendar.selected, Some(date));
-            window.click("next", cx);
-            assert_eq!(
-                view.read(cx).calendar.month.first().to_string(),
-                "2027-01-01"
-            );
-            assert_eq!(view.read(cx).calendar.selected, None);
-            window.click("previous", cx);
-            assert!(view.read(cx).calendar.month.contains(date));
-            window.click("today", cx);
-            assert!(view.read(cx).calendar.month.contains(today()));
-        })
-        .unwrap();
-    }
-}
+mod tests;
