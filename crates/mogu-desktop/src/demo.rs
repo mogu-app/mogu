@@ -1,0 +1,205 @@
+//! Offline sample for debug builds and GPUI integration tests.
+use super::{Calendar, Context, Date, MonthView, Window};
+use mogu_core::{Identity, Issue, Named};
+
+fn named(id: &str, name: &str) -> Named {
+    Named {
+        id: id.into(),
+        name: name.into(),
+    }
+}
+
+pub fn identity() -> Identity {
+    Identity {
+        viewer: named("viewer", "유나"),
+        workspace: named("demo", "Mogu Demo"),
+    }
+}
+
+pub fn issues() -> Vec<Issue> {
+    let rows = [
+        (
+            "APP-1",
+            "월간 화면 키보드 탐색",
+            24,
+            "In Progress",
+            "viewer",
+            "Atlas",
+        ),
+        (
+            "APP-2",
+            "Prototype the new onboarding experience",
+            24,
+            "Todo",
+            "viewer",
+            "Boreal",
+        ),
+        (
+            "APP-3",
+            "사용자 환경설정 동기화",
+            24,
+            "Done",
+            "alex",
+            "Atlas",
+        ),
+        (
+            "API-1",
+            "마감일 조회 범위 확인",
+            24,
+            "Canceled",
+            "viewer",
+            "Atlas",
+        ),
+        ("API-2", "Review year-end reports", 31, "Backlog", "", ""),
+        ("APP-5", "새해 일정 확인", 32, "Todo", "viewer", "Atlas"),
+    ];
+    let first = Date::from_ymd_opt(2026, 12, 1).unwrap();
+    rows.into_iter()
+        .map(|(id, title, day, state, user, project)| Issue {
+            id: id.into(),
+            identifier: id.into(),
+            title: title.into(),
+            state: state.into(),
+            due_date: first.iter_days().nth(day - 1).unwrap(),
+            team: if id.starts_with("API") {
+                named("server", "Server")
+            } else {
+                named("app", "앱")
+            },
+            assignee: match user {
+                "" => None,
+                "viewer" => Some(identity().viewer),
+                _ => Some(named(user, "Alex")),
+            },
+            project: (!project.is_empty()).then(|| named(project, project)),
+            url: format!("https://linear.app/demo/issue/{id}"),
+        })
+        .collect()
+}
+
+impl MonthView {
+    pub(super) fn start_demo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.demo = true;
+        let epoch = self.board.begin_session();
+        self.board.attach(epoch, identity(), None);
+        self.access.show_test_calendar();
+        self.calendar = Calendar::new(Date::from_ymd_opt(2026, 12, 24).unwrap()).unwrap();
+        self.refresh(window, cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui_kit::test::TestWindowExt;
+    use gpui_kit::{AnyWindowHandle, AppContext, Entity, TestAppContext, WindowOptions};
+    use mogu_core::LoadError;
+
+    fn open(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<MonthView>) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            gpui_kit::component::set_locale("ko");
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| {
+                    let mut view =
+                        MonthView::new(Date::from_ymd_opt(2026, 12, 24).unwrap(), window, cx);
+                    view.start_demo(window, cx);
+                    view
+                })
+            })
+            .unwrap()
+        })
+    }
+
+    #[gpui_kit::test]
+    fn switching_scope_keeps_the_month_and_saves_an_explicit_all(cx: &mut TestAppContext) {
+        let (handle, view) = open(cx);
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            let month = view.read(cx).calendar.month;
+            assert_eq!(view.read(cx).board.count(month), 3);
+            assert_eq!(window.find("mine").selected(), Some(true));
+            let initial = view.read(cx).board.last_success();
+            window.click("all", cx);
+            assert_eq!(window.find("all").selected(), Some(true));
+            assert_eq!(view.read(cx).board.count(month), 5);
+            assert_eq!(view.read(cx).board.last_success(), initial);
+            assert!(
+                view.read(cx)
+                    .local
+                    .prefs
+                    .filters(&identity())
+                    .is_some_and(|f| f.is_all())
+            );
+            window.click("next", cx);
+            let january = view.read(cx).calendar.month;
+            assert_eq!(view.read(cx).board.count(january), 1);
+            assert_eq!(
+                view.read(cx)
+                    .board
+                    .on_day(Date::from_ymd_opt(2026, 12, 31).unwrap())
+                    .len(),
+                1
+            );
+            window.click("previous", cx);
+            assert_eq!(view.read(cx).calendar.month, month);
+            assert_eq!(view.read(cx).board.count(month), 5);
+            window.click("mine", cx);
+            assert_eq!(view.read(cx).board.count(month), 3);
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn only_the_latest_failure_may_clear_the_session(cx: &mut TestAppContext) {
+        let (handle, view) = open(cx);
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            let month = view.read(cx).calendar.month;
+            let saved = view.read(cx).board.last_success();
+            view.update(cx, |view, cx| {
+                let old = view.board.request(month.range()).unwrap();
+                let current = view.board.request(month.range()).unwrap();
+                view.receive(old, Err(LoadError::Unauthorized), window, cx);
+                assert!(view.board.loading() && view.access.connected());
+                view.receive(current, Err(LoadError::Network), window, cx);
+            });
+            window.render_frame(cx);
+            assert_eq!(view.read(cx).board.count(month), 3);
+            assert_eq!(view.read(cx).board.last_success(), saved);
+            window.click("recover", cx);
+            assert!(view.read(cx).board.error().is_none());
+            view.update(cx, |view, cx| {
+                let active = view.board.request(month.range()).unwrap();
+                view.receive(active, Err(LoadError::Unauthorized), window, cx);
+            });
+            assert!(view.read(cx).board.issues().is_empty());
+            assert!(view.read(cx).board.identity().is_none());
+            assert!(!view.read(cx).access.connected());
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn no_deadlines_for_me_offers_the_wider_scope(cx: &mut TestAppContext) {
+        let (handle, view) = open(cx);
+        cx.update_window(handle, |_, window, cx| {
+            view.update(cx, |view, cx| {
+                let range = view.calendar.month.range();
+                let key = view.board.request(range).unwrap();
+                let team_only = issues()
+                    .into_iter()
+                    .filter(|i| i.assignee.is_none())
+                    .collect();
+                view.receive(key, Ok(team_only), window, cx);
+            });
+            window.render_frame(cx);
+            assert!(window.find("notice").label().unwrap().contains("내 마감"));
+            window.click("recover", cx);
+            let state = view.read(cx);
+            assert!(state.board.filters().is_all());
+            assert_eq!(state.board.count(state.calendar.month), 1);
+        })
+        .unwrap();
+    }
+}

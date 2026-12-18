@@ -25,6 +25,8 @@ pub(super) struct Access {
     step: Step,
     error: Option<Failure>,
     retry_saved: bool,
+    saved_key: bool,
+    from_form: bool,
     submit: FocusHandle,
     secondary: FocusHandle,
     change_language: FocusHandle,
@@ -60,6 +62,8 @@ impl Access {
             step: Step::Form,
             error: None,
             retry_saved: false,
+            saved_key: false,
+            from_form: false,
             submit: cx.focus_handle().tab_stop(true),
             secondary: cx.focus_handle().tab_stop(true),
             change_language: cx.focus_handle().tab_stop(true),
@@ -71,7 +75,24 @@ impl Access {
         self.step == Step::Connected
     }
 
-    #[cfg(test)]
+    pub fn checking(&mut self) {
+        self.step = Step::Checking;
+    }
+
+    pub fn form(&mut self) {
+        self.step = Step::Form;
+    }
+
+    pub fn expire(&mut self, error: LoadError, window: &mut Window, cx: &mut Context<MonthView>) {
+        self.client = None;
+        self.step = Step::Form;
+        self.retry_saved = false;
+        self.clear(window, cx);
+        self.key.update(cx, |entry, cx| entry.focus(window, cx));
+        self.error = Some(Failure::Linear(error));
+    }
+
+    #[cfg(any(test, debug_assertions))]
     pub fn show_test_calendar(&mut self) {
         self.step = Step::Connected;
     }
@@ -84,7 +105,7 @@ impl Access {
     }
 }
 
-fn explanation(error: Failure) -> String {
+pub(super) fn explanation(error: Failure) -> String {
     use LoadError::*;
     match error {
         Failure::Credentials(StorageError::Read) => tr(
@@ -177,16 +198,20 @@ impl MonthView {
                 view.access.step = Step::Form;
                 match result {
                     Ok(Some((client, identity))) => {
+                        view.access.saved_key = true;
                         view.access.clear(window, cx);
-                        if view.board.attach(epoch, identity, None) {
+                        let saved = view.local.prefs.filters(&identity);
+                        if view.board.attach(epoch, identity, saved) {
                             view.access.client = Some(client);
                             view.access.step = Step::Connected;
                             view.calendar.navigate(Navigation::Today, today());
                             window.focus(&view.navigation_focus[1], cx);
+                            view.refresh(window, cx);
                         }
                     }
-                    Ok(None) => {}
+                    Ok(None) => view.access.saved_key = false,
                     Err(error) => {
+                        view.access.saved_key |= stored;
                         if matches!(
                             error,
                             Failure::Linear(LoadError::Unauthorized | LoadError::Forbidden)
@@ -215,8 +240,15 @@ impl MonthView {
         if !matches!(self.access.step, Step::Confirm | Step::DeleteFailed) {
             return;
         }
+        #[cfg(any(test, debug_assertions))]
+        if self.demo {
+            cx.quit();
+            return;
+        }
+        self.clear_account(cx);
         let epoch = self.board.begin_session();
         self.calendar.selected = None;
+        self.grid_changed(window, cx);
         self.access.client = None;
         self.access.step = Step::Deleting;
         self.access.error = None;
@@ -230,6 +262,9 @@ impl MonthView {
                 match result {
                     Ok(()) => {
                         view.access.step = Step::Form;
+                        view.access.saved_key = false;
+                        view.access.retry_saved = false;
+                        view.access.from_form = false;
                         view.access
                             .key
                             .update(cx, |input, cx| input.focus(window, cx));
@@ -249,6 +284,12 @@ impl MonthView {
 
     pub(super) fn account_control(&self, colors: Palette, cx: &mut Context<Self>) -> Div {
         let label = tr("연결 해제", "Disconnect");
+        #[cfg(any(test, debug_assertions))]
+        let label = if self.demo {
+            tr("데모 종료", "End demo")
+        } else {
+            label
+        };
         div()
             .flex()
             .items_center()
@@ -273,6 +314,12 @@ impl MonthView {
                     .rounded(px(GAP))
                     .hover(|s| s.bg(colors.subtle))
                     .on_click(cx.listener(|view, _, window, cx| {
+                        view.access.from_form = false;
+                        #[cfg(any(test, debug_assertions))]
+                        if view.demo {
+                            cx.quit();
+                            return;
+                        }
                         view.access.step = Step::Confirm;
                         window.focus(&view.access.secondary, cx);
                         cx.notify();
@@ -282,7 +329,11 @@ impl MonthView {
     }
 
     fn cancel_disconnect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.access.step = Step::Connected;
+        self.access.step = if self.access.from_form {
+            Step::Form
+        } else {
+            Step::Connected
+        };
         window.focus(&self.access.secondary, cx);
         cx.notify();
     }
@@ -315,6 +366,7 @@ impl MonthView {
             _ => tr("연결", "Connect"),
         };
         let cancel = tr("취소", "Cancel");
+        let remove = tr("저장한 키 삭제", "Remove saved key");
         let lang = tr("English", "한국어");
         let buttons = div()
             .flex()
@@ -325,11 +377,27 @@ impl MonthView {
                     control("language", lang, &self.access.change_language, colors)
                         .rounded(px(GAP))
                         .hover(|s| s.bg(colors.subtle))
-                        .on_click(cx.listener(|_, _, _, cx| {
+                        .on_click(cx.listener(|view, _, _, cx| {
                             set_locale(tr("en", "ko"));
+                            view.local.prefs.language = locale().to_string();
+                            view.persist(cx);
                             cx.notify();
                         }))
                         .child(Type::Button.apply(div()).p(px(GAP)).child(lang)),
+                )
+            })
+            .when(stage == Step::Form && self.access.saved_key, |bar| {
+                bar.child(
+                    control("remove-key", remove, &self.access.secondary, colors)
+                        .rounded(px(GAP))
+                        .hover(|s| s.bg(colors.subtle))
+                        .on_click(cx.listener(|view, _, window, cx| {
+                            view.access.from_form = true;
+                            view.access.step = Step::Confirm;
+                            window.focus(&view.access.secondary, cx);
+                            cx.notify();
+                        }))
+                        .child(Type::Button.apply(div()).p(px(GAP)).child(remove)),
                 )
             })
             .child(div().flex_1())
@@ -399,9 +467,18 @@ impl MonthView {
                                 .disabled(busy),
                         )
                     })
-                    .when_some(self.access.error, |s, error| {
-                        s.child(div().text_color(colors.error).child(explanation(error)))
+                    .when(self.local.warning, |s| {
+                        s.child(div().text_color(colors.warning).child(tr(
+                            "기기 설정을 읽거나 저장하지 못했습니다.",
+                            "Couldn’t read or save settings.",
+                        )))
                     })
+                    .when_some(
+                        self.access.error.filter(|_| stage != Step::Confirm),
+                        |s, error| {
+                            s.child(div().text_color(colors.error).child(explanation(error)))
+                        },
+                    )
                     .child(buttons),
             )
     }

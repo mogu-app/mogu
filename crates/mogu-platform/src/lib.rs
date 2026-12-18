@@ -11,3 +11,10 @@ pub use preferences::Preferences;
 pub fn today() -> chrono::NaiveDate {
     chrono::Local::now().date_naive()
 }
+
+/// Only synchronization timestamps represent instants.
+pub fn local_time(time: std::time::SystemTime) -> String {
+    chrono::DateTime::<chrono::Local>::from(time)
+        .format("%H:%M")
+        .to_string()
+}
