@@ -80,7 +80,10 @@ def body(path):
         value = sys.stdin.read()
     else:
         resolved = path.resolve()
-        if "docs/local" in resolved.as_posix() or ".env" in resolved.name:
+        parts = [part.casefold() for part in resolved.parts]
+        if ("docs", "local") in zip(parts, parts[1:]) or any(
+            p == ".env" or p.startswith(".env.") for p in parts
+        ):
             raise SystemExit("Use a separate public description.")
         value = resolved.read_text(encoding="utf-8")
     if not value.strip():
@@ -201,7 +204,8 @@ def finish(pr, primary):
             continue
         path = Path(fields[0].removeprefix("worktree ")).resolve()
         if (path == primary or not path.is_dir()
-                or git("-C", str(path), "status", "--porcelain", "--ignored")):
+                or git("-C", str(path), "status", "--porcelain", "--ignored",
+                       "--untracked-files=all")):
             raise SystemExit("Preserve the worktree. Check for local or ignored files.")
         subprocess.run(["git", "worktree", "remove", str(path)], check=True)
         break

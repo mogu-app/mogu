@@ -28,6 +28,11 @@ def ready():
 
 
 class GuardTests(unittest.TestCase):
+    def test_private_descriptions_are_rejected_before_reading(self):
+        for name in ("Docs/Local/plan.md", "docs/local/notes.md", ".ENV", ".Env.test"):
+            with self.subTest(name=name), self.assertRaises(SystemExit):
+                wf.body(Path(name))
+
     def test_branches_and_main_guard(self):
         for name in ("issue/17", "issue/17-tools", "dev/issue-17-workflow"):
             self.assertEqual(wf.branch_issue(name), 17)
@@ -153,6 +158,7 @@ class LocalWorkflowTests(unittest.TestCase):
         note = self.dest / ".scratch" / "note"
         note.parent.mkdir()
         note.touch()
+        wf.git("config", "status.showUntrackedFiles", "no")
         with self.assertRaises(SystemExit):
             wf.finish(pr, self.primary)
         self.assertTrue(note.exists())

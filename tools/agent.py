@@ -26,7 +26,9 @@ def check(offline=False):
         number = workflow.branch_issue(branch)
         if not offline:
             workflow.open_issue(workflow.repository(), number)
-    private = git("ls-files", "--", "docs/local", ".scratch")
+    protected = [":(icase)docs/local", ":(icase).scratch", ":(icase,glob)**/.env",
+                 ":(icase,glob)**/.env.*", ":(exclude,icase,glob)**/.env.example"]
+    private = git("ls-files", "--", *protected)
     if private:
         raise SystemExit("Private paths in Git index:\n" + private)
     for path in ("docs/local/PRD.md", ".scratch/report.md"):
@@ -35,7 +37,7 @@ def check(offline=False):
     for ref in ["refs/remotes/origin/main", "refs/heads/main"]:
         if subprocess.run(["git", "show-ref", "--verify", "--quiet", ref]).returncode == 0:
             commands.append(["git", "diff", "--check", ref + "...HEAD"])
-            if git("rev-list", "-1", ref + "..HEAD", "--", "docs/local", ".scratch"):
+            if git("rev-list", "-1", ref + "..HEAD", "--", *protected):
                 raise SystemExit("Private paths found in branch history.")
             break
     commands.append([sys.executable, "-B", "-m", "unittest", "discover", "-s", "tools"])
