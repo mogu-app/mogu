@@ -1,0 +1,121 @@
+use super::*;
+use mogu_core::Named;
+use std::fs;
+
+fn fixture() -> (tempfile::TempDir, PathBuf) {
+    let scratch = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.scratch");
+    fs::create_dir_all(&scratch).unwrap();
+    let dir = tempfile::tempdir_in(scratch).unwrap();
+    let path = dir.path().join("Mogu/preferences.json");
+    (dir, path)
+}
+
+fn identity(workspace: &str, viewer: &str) -> Identity {
+    let named = |id: &str| Named {
+        id: id.into(),
+        name: "never persist".into(),
+    };
+    Identity {
+        workspace: named(workspace),
+        viewer: named(viewer),
+    }
+}
+
+#[test]
+fn distinguishes_first_launch_from_read_failure_and_corruption() {
+    let (_dir, path) = fixture();
+    let prefs = Preferences::load_from(&path).unwrap();
+    assert_eq!(prefs.language, "ko");
+    assert_eq!(prefs.mode, "system");
+    assert_eq!(prefs.accent, "butter-yellow");
+    assert!(prefs.filters(&identity("ws", "me")).is_none());
+    fs::create_dir_all(&path).unwrap();
+    assert!(Preferences::load_from(&path).is_err());
+    assert!(prefs.save_to(&path).is_err());
+    fs::remove_dir(&path).unwrap();
+    for bad in ["{", r#"{"version":2}"#, "null"] {
+        fs::write(&path, bad).unwrap();
+        assert!(
+            matches!(Preferences::load_from(&path), Err(e) if e.kind() == ErrorKind::InvalidData)
+        );
+    }
+}
+
+#[test]
+fn isolates_accounts_and_removes_only_disconnected_record() {
+    let (_dir, path) = fixture();
+    let mut prefs = Preferences::default();
+    let me = identity("ws", "me");
+    let other = identity("ws", "other");
+    let elsewhere = identity("elsewhere", "me");
+    let selected = Filters {
+        teams: ["team-1".into()].into(),
+        assignees: ["me".into(), "__unassigned__".into()].into(),
+        projects: ["__unassigned__".into()].into(),
+    };
+    prefs.set_filters(&me, selected.clone());
+    assert!(prefs.filters(&other).is_none());
+    assert!(prefs.filters(&elsewhere).is_none());
+    prefs.set_filters(&other, Filters::default());
+    prefs.set_filters(&elsewhere, selected.clone());
+    prefs.save_to(&path).unwrap();
+    assert!(!fs::read_to_string(&path).unwrap().contains("never persist"));
+    let mut loaded = Preferences::load_from(&path).unwrap();
+    assert!(loaded.filters(&me) == Some(selected.clone()));
+    loaded.clear_filters(&me);
+    loaded.save_to(&path).unwrap();
+    let loaded = Preferences::load_from(&path).unwrap();
+    assert!(loaded.filters(&me).is_none());
+    assert!(loaded.filters(&other) == Some(Filters::default()));
+    assert!(loaded.filters(&elsewhere) == Some(selected));
+}
+
+#[test]
+fn recovers_fields_independently_without_broadening_bad_records() {
+    let (_dir, path) = fixture();
+    let mut prefs = Preferences {
+        language: "en".into(),
+        mode: "dark".into(),
+        accent: "lime".into(),
+        ..Preferences::default()
+    };
+    prefs.set_filters(&identity("ws", "ok"), Filters::default());
+    prefs.save_to(&path).unwrap();
+    let mut doc: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    doc["accounts"]["ws"]["array"] = json!([[], [], []]);
+    doc["accent"] = json!("pink");
+    doc["accounts"]["ws"]["missing"] = json!({"teams": [], "projects": []});
+    doc["accounts"]["ws"]["invalid"] = json!({"teams": [], "projects": [], "assignees": [" "]});
+    doc["accounts"]["ws"]["mixed"] = json!({"teams": [1,"t"], "projects": [], "assignees": []});
+    fs::write(&path, doc.to_string()).unwrap();
+    let loaded = Preferences::load_from(&path).unwrap();
+    assert_eq!(loaded.language, "en");
+    assert_eq!(loaded.mode, "dark");
+    assert_eq!(loaded.accent, "butter-yellow");
+    assert!(loaded.filters(&identity("ws", "ok")) == Some(Filters::default()));
+    for viewer in ["missing", "invalid", "mixed", "array"] {
+        assert!(loaded.filters(&identity("ws", viewer)).is_none());
+    }
+    doc["language"] = json!(1);
+    doc["mode"] = json!("auto");
+    doc["accent"] = json!("lavender");
+    fs::write(&path, doc.to_string()).unwrap();
+    let loaded = Preferences::load_from(&path).unwrap();
+    assert_eq!(loaded.language, "ko");
+    assert_eq!(loaded.mode, "system");
+    assert_eq!(loaded.accent, "lavender");
+}
+
+#[test]
+fn failed_write_preserves_previous_contents_and_cleans_up() {
+    let (_dir, path) = fixture();
+    Preferences::default().save_to(&path).unwrap();
+    let old = fs::read(&path).unwrap();
+    let result = replace(&path, |file| {
+        file.write_all(b"partial")?;
+        Err(io::Error::other("simulated failure"))
+    });
+    assert!(result.is_err());
+    assert_eq!(fs::read(&path).unwrap(), old);
+    assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
+}
