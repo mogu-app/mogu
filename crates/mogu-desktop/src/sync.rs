@@ -135,7 +135,6 @@ impl MonthView {
     }
 
     pub(super) fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        #[cfg(any(test, debug_assertions))]
         if self.demo {
             if let Some(key) = self.board.request(self.calendar.month.range()) {
                 self.receive(key, Ok(super::demo::issues()), window, cx);
@@ -186,7 +185,7 @@ impl MonthView {
         cx.notify();
     }
 
-    pub(super) fn sync_bar(&self, colors: Palette, cx: &mut Context<Self>) -> Div {
+    pub(super) fn sync_bar(&self, compact: bool, colors: Palette, cx: &mut Context<Self>) -> Div {
         let refresh = tr("새로고침", "Refresh");
         let previous = self.board.last_success();
         let progress = match (self.board.loading(), previous) {
@@ -214,17 +213,29 @@ impl MonthView {
             .flex()
             .items_center()
             .gap(px(GAP))
-            .min_w_0()
+            .flex_none()
             .text_color(colors.muted)
             .child(
                 div()
-                    .id("summary")
-                    .test_support()
-                    .aria_label(progress.clone())
-                    .truncate()
-                    .child(progress),
+                    .flex()
+                    .when(compact, |s| s.flex_col().items_end())
+                    .when(!compact, |s| s.items_center().gap(px(GAP)))
+                    .child(
+                        div()
+                            .id("summary")
+                            .test_support()
+                            .aria_label(progress.clone())
+                            .whitespace_nowrap()
+                            .child(progress),
+                    )
+                    .children(when.map(|time| {
+                        div()
+                            .id("updated")
+                            .test_support()
+                            .whitespace_nowrap()
+                            .child(time)
+                    })),
             )
-            .children(when.map(|time| div().truncate().child(time)))
             .child(
                 control("refresh", refresh, &self.refresh_focus, colors)
                     .rounded(px(12.))

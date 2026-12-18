@@ -1,4 +1,4 @@
-//! Offline sample for debug builds and GPUI integration tests.
+//! Offline sample for installation checks, debug previews and GPUI tests.
 use super::{Calendar, Context, Date, MonthView, Window};
 use mogu_core::{Identity, Issue, Named};
 

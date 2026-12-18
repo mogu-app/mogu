@@ -52,11 +52,35 @@ fn demo_choices_preserve_calendar_and_snapshot(cx: &mut TestAppContext) {
                 window.click(key, cx);
                 assert_eq!(window.find(key).label(), Some(ko));
                 assert_eq!(window.find(key).selected(), Some(true));
+                assert_eq!(window.find(key).checked(), Some(true));
                 assert_eq!(view.read(cx).accent, accent);
                 assert_eq!(view.read(cx).local.prefs.accent, key);
                 assert_eq!(
                     Theme::global(cx).primary,
                     mode.resolve(window.appearance(), accent).accent.fill.into()
+                );
+            }
+        }
+        window.click("lavender", cx);
+        for (id, light, dark) in [
+            ("light", false, false),
+            ("dark", true, true),
+            ("system", false, true),
+        ] {
+            window.click(id, cx);
+            use gpui_kit::WindowAppearance::{Dark, Light};
+            for (system, expected) in [(Dark, dark), (Light, light), (Dark, dark)] {
+                view.update(cx, |app, cx| app.appearance_changed(system, window, cx));
+                let kit = Theme::global(cx);
+                assert_eq!(kit.is_dark(), expected);
+                assert_eq!(
+                    kit.primary,
+                    view.read(cx)
+                        .mode
+                        .resolve(system, Accent::Lavender)
+                        .accent
+                        .fill
+                        .into()
                 );
             }
         }

@@ -4,6 +4,7 @@ use mogu_core::Issue;
 use std::collections::{HashMap, HashSet};
 
 mod panel;
+mod smoke;
 mod source;
 #[cfg(test)]
 mod tests;
@@ -305,9 +306,11 @@ impl MonthView {
             let x = cell * (index % 7) as f32;
             let y = px(34.) + week * (index / 7) as f32;
             let offset = self.grid.scroll.offset();
+            // Keep an already visible cell still between mouse-down (focus)
+            // and mouse-up (activation). Only reveal the clipped edge.
             self.grid.scroll.set_offset(point(
-                offset.x.max((viewport - x - cell).min(-x)).min(-x),
-                offset.y.max((area.height - y - week).min(-y)).min(-y),
+                offset.x.max(-x).min((viewport - x - cell).max(-x)),
+                offset.y.max(-y).min((area.height - y - week).max(-y)),
             ));
         }
         self.grid.last_cell = target;
