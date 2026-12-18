@@ -1,0 +1,116 @@
+# Mogu 첫 버전 기술 설계
+
+2026-12-18 · 설계 초안 · [화면 계약](../specs/SCREENS.md) · [시각 규격](../../DESIGN.md) · [실행 가능한 검증 예제](contracts.rs)
+
+하나의 데스크톱 프로세스가 Linear에서 마감일을 읽고, 선택한 월의 그리드를 직접 그린다. 월 이동과 필터 변경의 비용을 분리한다. 보이는 주 전체를 먼저 조회하고, 같은 범위에서 담당자·팀·프로젝트를 바꿀 때는 메모리의 완전한 결과를 다시 걸러낸다. 큰 워크스페이스에서 초기 조회 비용이 커질 수 있어 페이지 수와 첫 표시 시간을 측정한 뒤 이 선택을 재검토한다.
+
+## 코드 경계
+
+구현 시 Cargo workspace와 단일 앱 바이너리를 제안한다. 루트 매니페스트, 잠금 파일, 공용 계약은 메인 담당자가 관리한다. 아래 이름은 계획이며 아직 앱 프로젝트를 생성하지 않았다.
+
+| 단위 | 소유하는 타입과 동작 | 의존 방향 |
+| --- | --- | --- |
+| mogu-calendar | 달력 날짜, 월, 시작·끝 포함 범위, 칸별 수용량, 패널 배치 | chrono와 표준 라이브러리만. 이슈와 UI를 모른다. |
+| mogu-core | 사용자·이슈·필터, 조회 상태 전이, 정렬과 선택 복원, 입출력 인터페이스 | calendar |
+| mogu-linear | 조회 전용 GraphQL 문서, 응답 검증, 페이지 순회, 오류 변환 | core, HTTP·JSON 어댑터 |
+| mogu-platform | 자격 증명, 설정 파일, 현지 날짜, OS 모양, 링크 열기 | core, OS별 어댑터 |
+| mogu-desktop | 실행 진입점과 의존성 조립, GPUI 상태, 포커스, 글자 폭 측정, 그리드 렌더링 | 위 네 단위, GPUI Kit |
+
+GPUI Kit 하나를 UI 진입점으로 쓴다. [Kit 0.12.0 기능 목록](https://github.com/longbridge/gpui-kit/blob/7fa360ad951364126c9d76b4842e2765b054c19f/crates/kit/Cargo.toml#L18-L34)과 [워크스페이스 의존성](https://github.com/longbridge/gpui-kit/blob/7fa360ad951364126c9d76b4842e2765b054c19f/Cargo.toml#L49-L72)을 기준으로 gpui-pre, component, assets를 선택했다. 별도 버전의 gpui를 직접 넣으면 UI 타입이 중복될 수 있다. 버튼·입력·오버레이에는 Kit을 사용하고 7열 달력은 자체 구현한다. 첫 빌드의 후보 버전은 아래 검증 예제에 남겼다.
+
+## 공용 데이터와 상태 전이
+
+| 계약 | 필드와 불변 조건 |
+| --- | --- |
+| DateRange | first, last는 시간대 없는 달력 날짜. 표시 월 1일 직전 또는 당일 일요일부터 말일 직후 또는 당일 토요일까지 28·35·42일이다. |
+| Session | workspace_id, viewer_id, epoch. 재연결마다 epoch를 새로 발급한다. 키는 세션 표시 모델에 넣지 않는다. |
+| Issue | 고유 id, identifier, title, due_date, state, team_id, 선택적 assignee_id·project_id, url. 표시 이름은 별도 속성이다. |
+| Filters | 세 항목의 ID 집합. 빈 집합은 제한 없음, 미지정은 명시적인 별도 값이다. 같은 항목은 OR, 항목 간 AND다. |
+| RequestKey | epoch, range, generation. 월 이동·재시도·새로고침 시 세대를 바꾼다. 같은 월로 되돌아와도 이전 세대는 폐기한다. |
+| Snapshot | 요청 키, ID별 이슈, 마지막 성공 시각. 모든 페이지 검증 후 한 번에 교체한다. 다른 연결이나 범위의 결과로 대체하지 않는다. |
+| Selection | 날짜, 선택한 이슈 ID, 진입 버튼과 목록 위치. 새 결과에서 ID가 사라지면 상세를 닫고, 이동했으면 새 날짜를 표시한다. |
+
+1. **연결** — 자격 증명 어댑터에서 키를 가져오거나 가려진 입력을 받는다. 워크스페이스와 본인 ID를 확보한 뒤 같은 계정의 마지막 필터를 복원한다. 저장 기록이 없으면 본인 ID만 선택한다. 본인 확인 전에는 전체 이슈를 잠깐이라도 표시하지 않는다.
+2. **조회** — 상태를 최초 조회 또는 수동 갱신으로 바꾸고 작업을 백그라운드에 보낸다. 네트워크, JSON 해석, 중복 제거, 설정 파일 및 자격 증명 접근은 렌더 경로에서 기다리지 않는다. 비동기 HTTP 실행기가 필요한 경우 전용 실행기에서 수행하고 완료 메시지만 UI로 전달한다.
+3. **수신** — 요청 키가 다르면 성공·실패·진행 메시지를 모두 무시한다. 취소는 비용 절감용이고 세대 검사는 필수다. 현재 요청은 페이지를 임시 맵에 모으고 마지막 페이지에서만 게시한다. UI가 닫혔으면 결과를 버린다.
+4. **표시** — 최신 필터로 선별한 뒤 날짜별로 묶고 식별자의 팀 접두어·번호·고유 ID 순으로 안정적으로 정렬한다. 완료·취소도 포함한다. 인접 달은 흐리게 그리고 월 집계는 해당 월만 센다. 필터 메뉴의 후보는 필터 적용 전 범위에서 구해 이미 선택한 항목을 잃지 않는다. 필터, 테마, 크기 조정은 네트워크 요청을 만들지 않는다.
+5. **재배치** — GPUI에서 측정한 최소 칸 폭과 실제 높이를 calendar로 전달한다. [배치식](../../DESIGN.md#레이아웃-계산)으로 패널 위치와 숨긴 수를 계산한다. 초과 목록에는 전체 항목을 제공한다. 창 크기 변경으로 버튼이 없어지면 같은 날짜로 포커스를 복구한다.
+
+## Linear 읽기 경로
+
+- [GraphQL 시작 안내](https://linear.app/developers/graphql)에 따라 개인 키는 전송 계층에서만 사용한다. 공개 인터페이스는 본인 확인과 범위 조회로 한정한다. 앱에서 mutation과 임의 쿼리 실행 경로는 제공하지 않는다.
+- [필터](https://linear.app/developers/filtering) 후보는 dueDate의 gte와 lte에 표시 범위 양끝의 날짜 문자열을 넣는 방식이다. 날짜를 UTC 시각으로 바꾸지 않는다. 마감일 누락은 제외한다. 실서버 스키마와 날짜 양끝의 포함 여부는 연동 테스트에서 대조한다. 완료·취소와 보관 여부는 별개로 취급하고 보관 이슈 포함은 미결정으로 둔다.
+- [페이지 처리](https://linear.app/developers/pagination)는 first와 after로 직렬 요청한다. hasNextPage가 참인데 endCursor가 없거나 반복되면 중단한다. 중복 ID는 한 번만 표시한다. 페이지 사이에 변경이 발생하면 조회 전체의 시점 일관성은 보장할 수 없어 수동 갱신으로 다시 읽는다.
+- HTTP 200이어도 GraphQL errors가 있거나 필수 필드가 빠지면 완전한 성공으로 게시하지 않는다. [호출 제한](https://linear.app/developers/rate-limiting)은 재시도 가능 시각이 있으면 안내하고 반복 호출하지 않는다. 인증 무효, 권한 부족, 통신 실패, 형식 오류를 분리한다. 마지막 성공 시각은 실패 시 그대로 둔다.
+
+## OS와 정책 경계
+
+| 입력 또는 상황 | 설계안 |
+| --- | --- |
+| 키와 설정 | macOS Keychain과 Windows Credential Manager를 어댑터로 감싼다. 실패 시 표시하고 평문으로 저장하지 않는다. 설정은 버전, 언어, 모양, 계정별 필터 ID만 별도 보관한다. 오류 보고에는 실제 이슈·키·인증 헤더·응답 본문을 남기지 않는다. |
+| 원본 열기 | 선택한 이슈의 HTTPS 원본 URL을 검증하고 OS에 전달한다. 실패 시 선택을 유지한다. |
+| 테마와 오늘 | 시스템 테마를 선택한 경우에만 OS 변경을 반영한다. 자정·절전 복귀·시간대 변경 시 현지 오늘을 다시 계산하고 기존 마감일은 이동시키지 않는다. |
+| 연결 해제 | 먼저 세대를 무효화하고 기존 목록·상세·임시 결과를 비운다. 단일 연결 및 해제 시 키와 필터 기록 삭제는 정책 제안이다. 키 삭제 실패는 성공으로 표시하지 않는다. |
+| 일시 장애 | 동일 세션·동일 범위의 완료 결과만 남기고 실패 표시와 재시도를 제공하는 안이다. 인증 무효 시 즉시 숨기고 재연결을 안내한다. 재실행 시 오프라인 복원은 범위 밖이다. |
+
+## 검증과 구현 순서
+
+[contracts.rs](contracts.rs)는 앱 구현과 독립된 설계 검증용 Rust 테스트다. 날짜, 배치, 단일 범위 페이지 게시 조건을 검증한다. 실제 네트워크나 OS 접근은 없다. 아래 명령은 저장소 루트에서 새 임시 경로를 사용한다. Windows에서는 동일한 파일 배치와 Cargo 명령을 사용한다.
+
+```sh
+cargo new --lib --edition 2024 --vcs none .scratch/mogu-contracts
+cp docs/architecture/contracts.rs .scratch/mogu-contracts/src/lib.rs
+cargo add --manifest-path .scratch/mogu-contracts/Cargo.toml chrono@=0.4.45 --no-default-features --features std
+cargo test --lib --manifest-path .scratch/mogu-contracts/Cargo.toml
+```
+
+GPUI 최소 예제는 별도 임시 바이너리의 Cargo.toml과 src/main.rs에 아래 내용을 사용한다. Rust 2024로 cargo check와 cargo build를 수행한다.
+
+```toml
+[package]
+name = "mogu-design-check"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+gpui-kit = { version = "=0.12.0", default-features = false, features = ["gpui-pre", "component", "assets"] }
+chrono = { version = "=0.4.45", default-features = false, features = ["std"] }
+
+[profile.dev]
+debug = 0
+```
+
+```rust
+use gpui_kit::{component::button::*, *};
+
+struct Month;
+
+impl Render for Month {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .flex()
+            .child(Button::new("mine").primary().label("내 이슈"))
+            .child(div().child("12월 • APP-10"))
+    }
+}
+
+fn main() {
+    gpui_kit::application().run(|cx| {
+        gpui_kit::init(cx);
+        gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| cx.new(|_| Month))
+            .expect("window");
+    });
+}
+```
+
+**2026-12-18 결과** · macOS arm64, Rust/Cargo 1.100.1, 로컬 캐시 사용. GPUI Kit 0.12.0과 gpui-pre 0.3.15로 최소 예제 검사와 빌드에 성공했다. 첫 빌드에서 rust-objcopy가 LLVM을 찾지 못해 해당 프로세스의 라이브러리 검색 경로에 Rust sysroot/lib를 추가하고 경고 없이 재검증했다. 테스트 6개가 통과했다. 2000~2399년 4,800개월, 연도 경계, 칸 높이, 패널 폭, 지연 응답과 페이지 실패·커서 반복을 다룬다.
+
+| 다음 검증 | 통과 조건 |
+| --- | --- |
+| 1. 양 OS 최소 창 | macOS와 Windows에서 실제 창 실행, 한글 조합·포커스·배율 전환, 닫기와 재실행을 확인한다. |
+| 2. 가상 데이터 월간 화면 | 4~6주, 폭 경계 전후, 한영 긴 식별자, 초과 목록과 복귀를 비교한다. 빈 달·밀집 달의 첫 표시 및 월 이동 시간을 양 OS에서 같은 데이터로 기록한다. |
+| 3. 어댑터 | 가상 응답으로 페이지 실패·재시도, 인증 만료, 연결 교체, 키 저장·삭제 실패를 자동화한다. 실제 API는 별도 연동 검증을 거친다. |
+| 4. 통합 | 루트 프로젝트 생성 후 양 OS에서 fmt, Clippy, 테스트와 잠금 파일 기반 빌드를 공통 검사에 연결한다. |
+
+실제 앱 실행과 Windows 빌드, 실서버 연결, OS 자격 증명 검증은 아직 수행하지 않았다.
