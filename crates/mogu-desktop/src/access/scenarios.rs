@@ -228,6 +228,50 @@ fn start(cx: &mut TestAppContext) -> (Fixture, Session) {
 }
 
 #[gpui_kit::test]
+fn filter_write_failure_keeps_disconnect_pending_after_key_removal(cx: &mut TestAppContext) {
+    let (device, app) = start(cx);
+    app.enter(cx, "fixture");
+    app.december(cx);
+    app.run(cx, |_, w, cx| w.click("all", cx));
+    assert!(
+        device
+            .0
+            .lock()
+            .unwrap()
+            .prefs
+            .filters(&demo::identity())
+            .is_some()
+    );
+    app.run(cx, |view, w, cx| {
+        view.update(cx, |v, cx| v.local.use_test_writer(cx, |_| false));
+        w.click("account", cx);
+        w.click("disconnect", cx);
+        w.click("continue", cx);
+    });
+    app.run(cx, |view, w, cx| {
+        assert!(view.read(cx).access.step == Step::DeleteFailed);
+        assert!(device.0.lock().unwrap().key.is_none());
+        assert!(device.marker().pending().unwrap());
+        w.remove_window();
+    });
+    let next = Session::open(cx, &device);
+    next.run(cx, |view, w, cx| {
+        assert!(view.read(cx).access.step == Step::DeleteFailed);
+        w.click("continue", cx);
+    });
+    assert!(
+        device
+            .0
+            .lock()
+            .unwrap()
+            .prefs
+            .filters(&demo::identity())
+            .is_none()
+    );
+    assert!(!device.marker().pending().unwrap());
+}
+
+#[gpui_kit::test]
 fn closing_during_delete_prevents_even_reading_the_previous_key(cx: &mut TestAppContext) {
     let (device, app) = start(cx);
     app.enter(cx, "fixture");
