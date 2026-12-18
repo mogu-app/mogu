@@ -5,7 +5,7 @@ mod issue;
 mod preferences;
 
 pub use issue::open_issue;
-pub use preferences::Preferences;
+pub use preferences::{DisconnectMarker, Preferences};
 
 /// Read the device's civil date. Linear due dates never pass through this clock.
 pub fn today() -> chrono::NaiveDate {

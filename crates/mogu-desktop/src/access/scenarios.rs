@@ -18,6 +18,8 @@ use std::sync::{
 #[derive(Default)]
 struct State {
     key: Option<Key>,
+    reads: usize,
+    blocked: Option<futures::channel::oneshot::Receiver<()>>,
     prefs: Preferences,
     fail_delete: bool,
     fail_page_two: bool,
@@ -26,11 +28,16 @@ struct State {
 }
 
 #[derive(Clone, Default)]
-pub(super) struct Fixture(Arc<Mutex<State>>);
+pub(super) struct Fixture(
+    Arc<Mutex<State>>,
+    Arc<std::sync::OnceLock<tempfile::TempDir>>,
+);
 
 impl Vault for Fixture {
     async fn read(&self) -> Result<Option<Key>, StorageError> {
-        Ok(self.0.lock().unwrap().key.clone())
+        let mut state = self.0.lock().unwrap();
+        state.reads += 1;
+        Ok(state.key.clone())
     }
 
     async fn save(&self, key: &Key) -> Result<(), StorageError> {
@@ -44,8 +51,19 @@ fn named(row: &Named) -> Value {
 }
 
 impl Fixture {
-    pub(super) fn remove(&self) -> Task<Result<(), StorageError>> {
+    pub(super) fn marker(&self) -> mogu_platform::DisconnectMarker {
+        let dir = self.1.get_or_init(|| tempfile::tempdir().unwrap());
+        mogu_platform::DisconnectMarker::in_directory(dir.path())
+    }
+
+    pub(super) fn remove(&self, cx: &App) -> Task<Result<(), StorageError>> {
         let mut state = self.0.lock().unwrap();
+        if let Some(wait) = state.blocked.take() {
+            return cx.background_spawn(async move {
+                let _ = wait.await;
+                Err(StorageError::Delete)
+            });
+        }
         if state.fail_delete {
             return Task::ready(Err(StorageError::Delete));
         }
@@ -210,6 +228,34 @@ fn start(cx: &mut TestAppContext) -> (Fixture, Session) {
 }
 
 #[gpui_kit::test]
+fn closing_during_delete_prevents_even_reading_the_previous_key(cx: &mut TestAppContext) {
+    let (device, app) = start(cx);
+    app.enter(cx, "fixture");
+    let (release, wait) = futures::channel::oneshot::channel();
+    device.0.lock().unwrap().blocked = Some(wait);
+    app.run(cx, |view, w, cx| {
+        w.click("account", cx);
+        w.click("disconnect", cx);
+        w.click("continue", cx);
+        assert!(view.read(cx).access.step == Step::Deleting);
+        assert!(device.marker().pending().unwrap());
+        w.remove_window();
+    });
+    let reads = device.0.lock().unwrap().reads;
+    let next = Session::open(cx, &device);
+    next.run(cx, |view, _, cx| {
+        let state = device.0.lock().unwrap();
+        assert!(state.key.is_some() && state.reads == reads);
+        let v = view.read(cx);
+        assert!(v.access.step == Step::DeleteFailed && v.board.identity().is_none());
+    });
+    drop(release);
+    next.run(cx, |_, w, cx| w.click("continue", cx));
+    assert!(!device.marker().pending().unwrap());
+    assert!(device.0.lock().unwrap().key.is_none());
+}
+
+#[gpui_kit::test]
 fn reconnect_restores_scope_and_disconnect_clears_it(cx: &mut TestAppContext) {
     let (device, app) = start(cx);
     app.enter(cx, "invalid");
@@ -249,6 +295,14 @@ fn reconnect_restores_scope_and_disconnect_clears_it(cx: &mut TestAppContext) {
         assert!(v.access.step == Step::DeleteFailed);
         assert!(v.board.identity().is_none() && v.board.issues().is_empty());
         assert!(v.access.client.is_none());
+        w.remove_window();
+    });
+    // The previous key still exists. Relaunch must not read or submit it.
+    let app = Session::open(cx, &device);
+    app.run(cx, |view, w, cx| {
+        let v = view.read(cx);
+        assert!(v.access.step == Step::DeleteFailed);
+        assert!(v.board.identity().is_none() && v.board.issues().is_empty());
         device.0.lock().unwrap().fail_delete = false;
         w.click("continue", cx);
     });

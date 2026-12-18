@@ -51,6 +51,47 @@ fn path() -> io::Result<PathBuf> {
         .ok_or_else(|| io::Error::other("Local data directory unavailable"))
 }
 
+/// An empty file gates automatic sign-in across interrupted credential removal.
+/// Kept separate from the asynchronously replaced preferences snapshot.
+pub struct DisconnectMarker(PathBuf);
+
+impl DisconnectMarker {
+    pub fn local() -> io::Result<Self> {
+        let prefs = path()?;
+        Ok(Self::in_directory(
+            prefs.parent().ok_or(ErrorKind::InvalidInput)?,
+        ))
+    }
+
+    pub fn in_directory(dir: &Path) -> Self {
+        Self(dir.join("disconnect.pending"))
+    }
+
+    pub fn pending(&self) -> io::Result<bool> {
+        match self.0.symlink_metadata() {
+            Ok(_) => Ok(true),
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(e),
+        }
+    }
+
+    pub fn begin(&self) -> io::Result<()> {
+        std::fs::create_dir_all(self.0.parent().ok_or(ErrorKind::InvalidInput)?)?;
+        match std::fs::File::create_new(&self.0) {
+            Ok(_) => Ok(()),
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => Ok(()),
+            Err(e) => Err(e),
+        }
+    }
+
+    pub fn finish(self) -> io::Result<()> {
+        match std::fs::remove_file(self.0) {
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
+            result => result,
+        }
+    }
+}
+
 fn valid_id(id: &str) -> bool {
     !id.is_empty()
         && id
