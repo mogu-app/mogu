@@ -1,0 +1,399 @@
+use super::*;
+
+fn missing() -> &'static str {
+    tr("미지정", "Unassigned")
+}
+
+impl MonthView {
+    pub(super) fn sync_panel_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(panel) = &self.grid.panel else {
+            self.grid.panel_focus = None;
+            return;
+        };
+        let active = self
+            .grid
+            .focus
+            .iter()
+            .find(|(_, h)| h.is_focused(window))
+            .map(|(key, _)| key.clone());
+        if active == self.grid.panel_focus {
+            return;
+        }
+        if let Some(key) = &active {
+            if key == "panel-source" {
+                panel.detail_scroll.scroll_to_bottom();
+            }
+            if let Some(id) = key.strip_prefix("list-") {
+                if let Some(index) = self
+                    .board
+                    .on_day(panel.date)
+                    .iter()
+                    .position(|i| i.id == id)
+                {
+                    panel.list_scroll.scroll_to_item(index);
+                } else {
+                    self.focus_panel(window, cx);
+                }
+            }
+        }
+        self.grid.panel_focus = active;
+    }
+
+    pub(super) fn enter_day(
+        &mut self,
+        date: Date,
+        entry: String,
+        detail: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.calendar.selected = Some(date);
+        self.grid.panel = (!self.board.on_day(date).is_empty()).then(|| Panel {
+            date,
+            entry,
+            via_list: detail.is_none(),
+            detail,
+            list_scroll: ScrollHandle::default(),
+            detail_scroll: ScrollHandle::default(),
+            opening: None,
+            failed: false,
+        });
+        if self.grid.panel.is_some() {
+            self.focus_panel(window, cx);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn focus_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(panel) = &self.grid.panel else {
+            return;
+        };
+        let mut key = "panel-close".to_owned();
+        if panel.detail.is_none()
+            && let Some(i) = self.board.on_day(panel.date).first()
+        {
+            key = format!("list-{}", i.id);
+        }
+        window.focus(&self.grid.handle(&key, cx), cx);
+    }
+
+    pub(super) fn close_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(panel) = self.grid.panel.take() else {
+            return;
+        };
+        if let Some(index) = self
+            .calendar
+            .month
+            .visible_dates()
+            .position(|date| date == panel.date)
+        {
+            let handle = self
+                .grid
+                .focus
+                .get(&panel.entry)
+                .unwrap_or(&self.day_focus[index]);
+            window.focus(handle, cx);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(panel) = &mut self.grid.panel
+            && panel.via_list
+            && let Some(id) = panel.detail.take()
+        {
+            panel.opening = None;
+            panel.failed = false;
+            if let Some(index) = self
+                .board
+                .on_day(panel.date)
+                .iter()
+                .position(|i| i.id == id)
+            {
+                panel.list_scroll.scroll_to_item(index);
+            }
+            window.focus(&self.grid.handle(&format!("list-{id}"), cx), cx);
+            cx.notify();
+        } else {
+            self.close_panel(window, cx)
+        }
+    }
+
+    fn list(&mut self, colors: Palette, cx: &mut Context<Self>) -> AnyElement {
+        let panel = self.grid.panel.as_ref().unwrap();
+        let scroll = panel.list_scroll.clone();
+        let issues = self.board.on_day(panel.date);
+        let count = issues.len();
+        let rows = issues.iter().enumerate().map(|(index, i)| {
+            let key = format!("list-{}", i.id);
+            let handle = self.grid.handle(&key, cx);
+            let id = i.id.clone();
+            let name = i.assignee.as_ref().map_or(missing(), |a| a.name.as_str());
+            control(
+                SharedString::from(key),
+                format!("{} {} · {name}", i.identifier, i.title),
+                &handle,
+                colors,
+            )
+            .flex_none()
+            .rounded(px(8.))
+            .hover(|s| s.bg(colors.subtle))
+            .on_key_down(cx.listener(move |view, e: &KeyDownEvent, window, cx| {
+                if e.keystroke.modifiers.modified() {
+                    return;
+                }
+                let next = match e.keystroke.key.as_str() {
+                    "up" => index.saturating_sub(1),
+                    "down" => (index + 1).min(count - 1),
+                    _ => return,
+                };
+                if let Some(panel) = &view.grid.panel
+                    && let Some(target) = view.board.on_day(panel.date).get(next)
+                {
+                    panel.list_scroll.scroll_to_item(next);
+                    window.focus(&view.grid.handle(&format!("list-{}", target.id), cx), cx);
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+            }))
+            .on_click(cx.listener(move |view, _, window, cx| {
+                if let Some(panel) = &mut view.grid.panel {
+                    panel.detail = Some(id.clone());
+                    panel.detail_scroll = ScrollHandle::default();
+                    view.focus_panel(window, cx);
+                    cx.notify();
+                }
+            }))
+            .child(
+                Type::Caption
+                    .apply(div())
+                    .font_features(tabular())
+                    .text_color(colors.muted)
+                    .child(format!("{} · {name}", i.identifier)),
+            )
+            .child(div().child(i.title.clone()))
+        });
+        div()
+            .flex()
+            .flex_col()
+            .min_h_0()
+            .flex_1()
+            .child(
+                div()
+                    .px(px(20.))
+                    .pb(px(8.))
+                    .child(if is_english(&locale()) {
+                        format!("{count} issues")
+                    } else {
+                        format!("{count}건")
+                    }),
+            )
+            .child(
+                div()
+                    .id("day-list")
+                    .test_support()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .px(px(16.))
+                    .overflow_y_scroll()
+                    .track_scroll(&scroll)
+                    .children(rows),
+            )
+            .into_any_element()
+    }
+
+    fn detail(&mut self, colors: Palette, cx: &mut Context<Self>) -> AnyElement {
+        let source = self.grid.handle("panel-source", cx);
+        let panel = self.grid.panel.as_ref().unwrap();
+        let Some(issue) = panel
+            .detail
+            .as_deref()
+            .and_then(|id| self.board.visible_issue(id))
+        else {
+            return div().into_any_element();
+        };
+        let date = issue.due_date.to_string();
+        let fields = [
+            ("state", tr("상태", "Status"), issue.state.as_str()),
+            ("team", tr("팀", "Team"), &issue.team.name),
+            (
+                "assignee",
+                tr("담당자", "Assignee"),
+                issue
+                    .assignee
+                    .as_ref()
+                    .map_or(missing(), |v| v.name.as_str()),
+            ),
+            (
+                "project",
+                tr("프로젝트", "Project"),
+                issue
+                    .project
+                    .as_ref()
+                    .map_or(missing(), |v| v.name.as_str()),
+            ),
+            ("due", tr("마감일", "Due date"), date.as_str()),
+        ];
+        let label = if panel.failed {
+            tr("다시 시도", "Retry")
+        } else if panel.opening.is_some() {
+            tr("여는 중…", "Opening…")
+        } else {
+            tr("Linear에서 열기", "Open in Linear")
+        };
+        div()
+            .id("issue-detail")
+            .test_support()
+            .aria_label(issue.identifier.clone())
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(&panel.detail_scroll)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(16.))
+                    .px(px(20.))
+                    .pb(px(20.))
+                    .child(
+                        Type::Caption
+                            .apply(div())
+                            .font_features(tabular())
+                            .text_color(colors.muted)
+                            .child(issue.identifier.clone()),
+                    )
+                    .child(
+                        div()
+                            .id("detail-title")
+                            .test_support()
+                            .aria_label(issue.title.clone())
+                            .text_size(px(20.))
+                            .line_height(px(28.))
+                            .font_weight(FontWeight::BOLD)
+                            .child(issue.title.clone()),
+                    )
+                    .children(fields.into_iter().map(|(key, label, value)| {
+                        div()
+                            .id(SharedString::from(format!("detail-{key}")))
+                            .test_support()
+                            .aria_label(value.to_owned())
+                            .child(
+                                Type::Caption
+                                    .apply(div())
+                                    .text_color(colors.muted)
+                                    .child(label),
+                            )
+                            .child(div().child(value.to_owned()))
+                    }))
+                    .when(panel.failed, |s| {
+                        s.child(div().text_color(colors.error).child(tr(
+                            "Linear에서 열 수 없습니다.",
+                            "Could not open in Linear.",
+                        )))
+                    })
+                    .child(
+                        control("panel-source", label, &source, colors)
+                            .on_click(cx.listener(|view, _, _, cx| view.open_source(cx)))
+                            .child(
+                                Type::Button
+                                    .apply(div())
+                                    .rounded(px(8.))
+                                    .bg(colors.accent.fill)
+                                    .text_color(colors.accent.foreground)
+                                    .text_center()
+                                    .py(px(8.))
+                                    .child(label),
+                            ),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    pub(super) fn panel(
+        &mut self,
+        area: Size<Pixels>,
+        colors: Palette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let close = self.grid.handle("panel-close", cx);
+        let back = self.grid.handle("panel-back", cx);
+        let panel = self.grid.panel.as_ref().unwrap();
+        let date = panel.date.to_string();
+        let detail = panel.detail.is_some();
+        let header = div()
+            .flex()
+            .items_center()
+            .flex_none()
+            .p(px(12.))
+            .gap(px(6.))
+            .when(detail && panel.via_list, |s| {
+                s.child(
+                    control("panel-back", tr("뒤로", "Back"), &back, colors)
+                        .hover(|s| s.bg(colors.subtle))
+                        .on_click(cx.listener(|view, _, window, cx| view.back(window, cx)))
+                        .child(div().w(px(28.)).text_center().child("←")),
+                )
+            })
+            .child(
+                Type::Button
+                    .apply(div())
+                    .id("panel-date")
+                    .test_support()
+                    .aria_label(date.clone())
+                    .flex_1()
+                    .child(date),
+            )
+            .child(
+                control("panel-close", tr("닫기", "Close"), &close, colors)
+                    .hover(|s| s.bg(colors.subtle))
+                    .on_click(cx.listener(|view, _, window, cx| view.close_panel(window, cx)))
+                    .child(div().w(px(28.)).text_center().child("×")),
+            );
+        div()
+            .id("day-panel")
+            .test_support()
+            .occlude()
+            .on_key_down(cx.listener(|view, e: &KeyDownEvent, _, cx| {
+                if e.keystroke.modifiers.modified() {
+                    return;
+                }
+                let Some(panel) = &view.grid.panel else {
+                    return;
+                };
+                if panel.detail.is_none() {
+                    return;
+                }
+                let scroll = &panel.detail_scroll;
+                let mut offset = scroll.offset();
+                let page = scroll.bounds().size.height;
+                offset.y += match e.keystroke.key.as_str() {
+                    "up" => px(40.),
+                    "down" => px(-40.),
+                    "pageup" => page,
+                    "pagedown" => -page,
+                    _ => return,
+                };
+                scroll.set_offset(offset);
+                cx.stop_propagation();
+                cx.notify();
+            }))
+            .flex_none()
+            .flex()
+            .flex_col()
+            .h_full()
+            .w(area.width.min(px(PANEL_WIDTH as f32)))
+            .bg(colors.surface)
+            .border_l_1()
+            .border_color(colors.divider)
+            .when(self.grid.overlay, |s| s.absolute().right_0().top_0())
+            .child(header)
+            .child(if detail {
+                self.detail(colors, cx)
+            } else {
+                self.list(colors, cx)
+            })
+    }
+}
