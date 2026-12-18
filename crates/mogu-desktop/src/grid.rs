@@ -16,10 +16,17 @@ pub(super) struct Grid {
     panel: Option<Panel>,
     focus: HashMap<String, FocusHandle>,
     overlay: bool,
-    last_cell: Option<usize>,
-    panel_focus: Option<String>,
+    last_cell: Option<CellFocus>,
+    panel_focus: Option<panel::PanelFocus>,
     #[cfg(test)]
     opener: Option<fn(&str) -> bool>,
+}
+
+#[derive(PartialEq)]
+struct CellFocus {
+    index: usize,
+    viewport: Size<Pixels>,
+    pitch: Size<Pixels>,
 }
 
 struct Panel {
@@ -180,6 +187,8 @@ impl MonthView {
         let Some(panel) = &mut self.grid.panel else {
             return;
         };
+        // A new snapshot can change wrapping even when the issue ID survives.
+        self.grid.panel_focus = None;
         if let Some(id) = &panel.detail {
             if let Some(issue) = self.board.visible_issue(id) {
                 if panel.date != issue.due_date && panel.via_list {
@@ -190,8 +199,6 @@ impl MonthView {
                 return;
             }
         } else if !self.board.on_day(panel.date).is_empty() {
-            self.grid.panel_focus = None;
-            self.sync_panel_focus(window, cx);
             return;
         }
         panel.entry.clear();
@@ -262,7 +269,7 @@ impl MonthView {
         }
         // A resize or a refreshed snapshot can retire the focused button.
         if focused.is_none()
-            && let Some(index) = self.grid.last_cell
+            && let Some(CellFocus { index, .. }) = self.grid.last_cell
             && self.grid.focus.iter().any(|(k, h)| {
                 !keys.contains(k)
                     && !k.starts_with("panel-")
@@ -280,15 +287,21 @@ impl MonthView {
             self.focus_panel(window, cx);
             focused = None;
         }
+        let viewport = if open && !self.grid.overlay {
+            area.width - px(PANEL_WIDTH as f32)
+        } else {
+            area.width
+        };
+        let cell = viewport.max(px(width as f32 * 7.)) / 7.;
+        let target = focused.map(|index| CellFocus {
+            index,
+            viewport: size(viewport, area.height),
+            pitch: size(cell, week),
+        });
+        // Offsets are deliberately excluded so manual scrolling survives redraws.
         if let Some(index) = focused
-            && focused != self.grid.last_cell
+            && target != self.grid.last_cell
         {
-            let viewport = if open {
-                area.width - px(PANEL_WIDTH as f32)
-            } else {
-                area.width
-            };
-            let cell = viewport.max(px(width as f32 * 7.)) / 7.;
             let x = cell * (index % 7) as f32;
             let y = px(34.) + week * (index / 7) as f32;
             let offset = self.grid.scroll.offset();
@@ -297,8 +310,8 @@ impl MonthView {
                 offset.y.max((area.height - y - week).min(-y)).min(-y),
             ));
         }
-        self.grid.last_cell = focused;
-        self.sync_panel_focus(window, cx);
+        self.grid.last_cell = target;
+        self.sync_panel_focus(area, window, cx);
         let language = locale();
         let local_date = today();
         let weekdays = Type::Caption

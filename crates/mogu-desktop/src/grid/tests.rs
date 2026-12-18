@@ -338,3 +338,128 @@ fn localized_overflow_counts() {
     assert_eq!(super::more(2, true), "+2 more");
     assert_eq!(super::more(2, false), "+2개 더 보기");
 }
+
+fn assert_visible(
+    w: &gpui_kit::Window,
+    viewport: &'static str,
+    key: impl Into<gpui_kit::ElementId>,
+) {
+    let target = w.find(key);
+    assert_eq!(target.focused(), Some(true));
+    let bounds = w.find(viewport).bounds();
+    let center = target.bounds().center();
+    assert!(
+        bounds.contains(&center),
+        "{viewport} {bounds:?} does not contain {center:?}"
+    );
+}
+
+#[gpui_kit::test]
+fn resize_reveals_last_saturday_once(cx: &mut TestAppContext) {
+    let (handle, view) = open(cx);
+    let last = cx
+        .update_window(handle, |_, w, cx| {
+            let v = view.read(cx);
+            let days: Vec<_> = v.calendar.month.visible_dates().collect();
+            let index = days.len() - 1;
+            let id = days.last().unwrap().num_days_from_ce();
+            w.focus(&v.day_focus[index].clone(), cx);
+            w.render_frame(cx);
+            assert_visible(w, "calendar-scroll", id);
+            id
+        })
+        .unwrap();
+    cx.simulate_window_resize(handle, size(px(640.), px(440.)));
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        assert_visible(w, "calendar-scroll", last);
+        let scroll = view.read(cx).grid.scroll.clone();
+        scroll.set_offset(point(px(0.), px(0.)));
+        w.render_frame(cx);
+        assert_eq!(scroll.offset(), point(px(0.), px(0.)));
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn resize_reveals_focused_list_item_once(cx: &mut TestAppContext) {
+    let (handle, view) = open(cx);
+    cx.update_window(handle, |_, w, cx| {
+        view.update(cx, |v, cx| {
+            let mut rows = demo::issues();
+            for n in 10..24 {
+                let mut issue = rows[0].clone();
+                issue.id = format!("APP-{n}");
+                issue.identifier = issue.id.clone();
+                rows.push(issue);
+            }
+            let key = v.board.request(v.calendar.month.range()).unwrap();
+            v.receive(key, Ok(rows), w, cx);
+        });
+        w.render_frame(cx);
+        w.click("more-2026-12-24", cx);
+        for _ in 0..12 {
+            w.press("down", cx);
+        }
+        assert_visible(w, "day-list", "list-APP-18");
+    })
+    .unwrap();
+    cx.simulate_window_resize(handle, size(px(1400.), px(440.)));
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        assert_visible(w, "day-list", "list-APP-18");
+        let scroll = view
+            .read(cx)
+            .grid
+            .panel
+            .as_ref()
+            .unwrap()
+            .list_scroll
+            .clone();
+        scroll.set_offset(point(px(0.), px(0.)));
+        w.render_frame(cx);
+        assert_eq!(scroll.offset().y, px(0.));
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn resize_reveals_source_and_failure_reveals_retry(cx: &mut TestAppContext) {
+    let (handle, view) = open(cx);
+    cx.update_window(handle, |_, w, cx| {
+        view.update(cx, |v, _| v.grid.opener = Some(|_| false));
+        w.click("issue-APP-1", cx);
+        w.press("tab", cx);
+        assert_visible(w, "issue-detail", "panel-source");
+    })
+    .unwrap();
+    cx.simulate_window_resize(handle, size(px(1400.), px(440.)));
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        assert_visible(w, "issue-detail", "panel-source");
+        w.press("enter", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        assert_eq!(w.find("panel-source").label().unwrap(), "다시 시도");
+        assert_visible(w, "issue-detail", "panel-source");
+        assert!(
+            w.find("panel-source").bounds().bottom() <= w.find("issue-detail").bounds().bottom()
+        );
+        let scroll = view
+            .read(cx)
+            .grid
+            .panel
+            .as_ref()
+            .unwrap()
+            .detail_scroll
+            .clone();
+        let before = scroll.offset().y;
+        w.press("up", cx);
+        w.render_frame(cx);
+        assert!(scroll.offset().y > before);
+    })
+    .unwrap();
+}

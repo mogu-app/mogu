@@ -4,8 +4,20 @@ fn missing() -> &'static str {
     tr("미지정", "Unassigned")
 }
 
+#[derive(PartialEq)]
+pub(super) struct PanelFocus {
+    key: String,
+    size: Size<Pixels>,
+    failed: bool,
+}
+
 impl MonthView {
-    pub(super) fn sync_panel_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn sync_panel_focus(
+        &mut self,
+        area: Size<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(panel) = &self.grid.panel else {
             self.grid.panel_focus = None;
             return;
@@ -15,11 +27,15 @@ impl MonthView {
             .focus
             .iter()
             .find(|(_, h)| h.is_focused(window))
-            .map(|(key, _)| key.clone());
+            .map(|(key, _)| PanelFocus {
+                key: key.clone(),
+                size: size(area.width.min(px(PANEL_WIDTH as f32)), area.height),
+                failed: panel.failed,
+            });
         if active == self.grid.panel_focus {
             return;
         }
-        if let Some(key) = &active {
+        if let Some(PanelFocus { key, .. }) = &active {
             if key == "panel-source" {
                 panel.detail_scroll.scroll_to_bottom();
             }
