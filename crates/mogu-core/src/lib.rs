@@ -3,6 +3,9 @@
 
 use mogu_calendar::{Date, Datelike, Month};
 
+mod model;
+pub use model::{Filters, Identity, Issue, LoadError, Named, RequestKey};
+
 pub struct Calendar {
     pub month: Month,
     pub selected: Option<Date>,
