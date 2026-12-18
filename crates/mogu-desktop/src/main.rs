@@ -197,11 +197,22 @@ impl MonthView {
 impl Render for MonthView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if std::mem::take(&mut self.close_after_frame) {
-            window.on_next_frame(|window, _| {
-                // The test harness supplies a new empty working directory.
-                // Never overwrite a file if launched manually from another path.
-                let _ = std::fs::File::create_new("mogu-window-ready");
-                window.remove_window();
+            window.on_next_frame(|window, cx| {
+                // Frame callbacks run before GPUI draws and presents. Force
+                // that work and close on a later turn of the UI event loop.
+                window.refresh();
+                window
+                    .spawn(cx, async |cx| {
+                        cx.background_executor()
+                            .timer(std::time::Duration::from_millis(100))
+                            .await;
+                        let _ = cx.update(|window, _| {
+                            // The harness supplies a new directory. Never overwrite.
+                            let _ = std::fs::File::create_new("mogu-window-ready");
+                            window.remove_window();
+                        });
+                    })
+                    .detach();
             });
         }
         let colors = self.mode.resolve(window.appearance(), self.accent);
