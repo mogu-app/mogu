@@ -3,6 +3,9 @@
 
 use mogu_calendar::{Date, Datelike, Month};
 
+pub mod board;
+pub use board::{Board, UNASSIGNED};
+
 mod model;
 pub use model::{Filters, Identity, Issue, LoadError, Named, RequestKey};
 
