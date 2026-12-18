@@ -4,8 +4,14 @@
 mod access;
 mod connection;
 mod credentials;
+#[cfg(any(test, debug_assertions))]
+mod demo;
+mod filters;
+mod grid;
+mod sync;
 mod theme;
 
+use access::tr;
 use gpui_kit::component::{Icon, IconName, Theme, locale, set_locale, tooltip::Tooltip};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -17,9 +23,17 @@ use theme::{Accent, BUTTON, DAY, GAP, INSET, Mode, Palette, Type};
 gpui_kit::actions!(mogu, [Quit]);
 
 struct MonthView {
+    #[cfg(any(test, debug_assertions))]
+    demo: bool,
     calendar: Calendar,
     board: mogu_core::Board,
+    request_lifetime: Option<std::sync::Arc<()>>,
     access: access::Access,
+    local: sync::LocalSettings,
+    filters: filters::FilterBar,
+    grid: grid::Grid,
+    refresh_focus: FocusHandle,
+    recover_focus: FocusHandle,
     close_after_frame: bool,
     mode: Mode,
     accent: Accent,
@@ -127,9 +141,17 @@ impl MonthView {
         })
         .detach();
         Self {
+            #[cfg(any(test, debug_assertions))]
+            demo: false,
             calendar: Calendar::new(date).expect("system date must fit a calendar grid"),
             board: mogu_core::Board::default(),
+            request_lifetime: None,
             access: access::Access::new(window, cx),
+            local: sync::LocalSettings::default(),
+            filters: filters::FilterBar::new(cx),
+            grid: grid::Grid::default(),
+            refresh_focus: cx.focus_handle().tab_stop(true),
+            recover_focus: cx.focus_handle().tab_stop(true),
             close_after_frame: std::env::args_os()
                 .nth(1)
                 .is_some_and(|arg| arg == "--smoke-test"),
@@ -147,144 +169,34 @@ impl MonthView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let (index, id, label, icon) = match action {
-            Navigation::Previous => (0, "previous", "이전 달", Some(IconName::ChevronLeft)),
-            Navigation::Today => (1, "today", "오늘", None),
-            Navigation::Next => (2, "next", "다음 달", Some(IconName::ChevronRight)),
+            Navigation::Previous => (
+                0,
+                "previous",
+                tr("이전 달", "Previous month"),
+                Some(IconName::ChevronLeft),
+            ),
+            Navigation::Today => (1, "today", tr("오늘", "Today"), None),
+            Navigation::Next => (
+                2,
+                "next",
+                tr("다음 달", "Next month"),
+                Some(IconName::ChevronRight),
+            ),
         };
         control(id, label, &self.navigation_focus[index], colors)
             .hover(|s| s.bg(colors.subtle))
             .rounded(px(12.))
             .flex_none()
-            .on_click(cx.listener(move |view, _, _, cx| {
+            .on_click(cx.listener(move |view, _, window, cx| {
+                let old = view.calendar.month;
                 view.calendar.navigate(action, today());
+                view.grid_changed(window, cx);
+                if view.calendar.month != old {
+                    view.refresh(window, cx);
+                }
                 cx.notify();
             }))
             .child(button_face(label, icon, colors))
-    }
-
-    fn cell(
-        &self,
-        index: usize,
-        date: Date,
-        local_date: Date,
-        language: &str,
-        colors: Palette,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let current = self.calendar.month.contains(date);
-        let selected = self.calendar.selected == Some(date);
-        let is_today = date == local_date;
-        let holiday = holiday_label(date, language);
-        let red = date.weekday().num_days_from_sunday() == 0 || holiday.is_some();
-        let ink = match (current, red) {
-            (true, false) => colors.text,
-            (true, true) => colors.holiday,
-            (false, false) => colors.adjacent_text,
-            (false, true) => colors.adjacent_holiday,
-        };
-        let mut name = date.to_string();
-        if is_today {
-            name.insert_str(
-                0,
-                if is_english(language) {
-                    "Today "
-                } else {
-                    "오늘 "
-                },
-            );
-        }
-        if let Some(label) = &holiday {
-            name.push_str(", ");
-            name.push_str(label);
-        }
-        let number = div()
-            .flex()
-            .items_center()
-            .justify_center()
-            .size(px(DAY))
-            .flex_none()
-            .when(!current && !is_today, |s| s.font_weight(FontWeight::NORMAL))
-            .when(is_today, |s| {
-                s.rounded_full()
-                    .bg(colors.accent.fill)
-                    .text_color(colors.accent.foreground)
-                    .border_1()
-                    .border_color(colors.accent.stroke)
-            })
-            .child(date.day().to_string());
-        let face = Type::Date
-            .apply(div())
-            .size_full()
-            .p(px(theme::DAY_PADDING))
-            .border_2()
-            .border_color(if selected {
-                colors.accent.stroke
-            } else {
-                transparent_black().into()
-            })
-            .text_color(ink)
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(4.))
-                    .child(number)
-                    .when_some(holiday, |row, label| {
-                        row.child(
-                            Type::Caption
-                                .apply(div())
-                                .id(("holiday", index))
-                                .min_w_0()
-                                .truncate()
-                                .child(label.clone())
-                                .tooltip(move |window, cx| {
-                                    Tooltip::new(label.clone()).build(window, cx)
-                                }),
-                        )
-                    }),
-            );
-        control(
-            date.num_days_from_ce(),
-            name,
-            &self.day_focus[index],
-            colors,
-        )
-        .aria_selected(selected)
-        .when(!current, |s| s.bg(colors.adjacent))
-        .hover(|s| {
-            s.bg(if current {
-                colors.subtle
-            } else {
-                colors.surface
-            })
-        })
-        .flex_1()
-        .h_full()
-        .min_w_0()
-        .on_key_down(cx.listener(move |view, event: &KeyDownEvent, window, cx| {
-            if event.keystroke.modifiers.modified() {
-                return;
-            }
-            let delta = match event.keystroke.key.as_str() {
-                "left" => -1,
-                "right" => 1,
-                "up" => -7,
-                "down" => 7,
-                _ => return,
-            };
-            if let Some(next) = index.checked_add_signed(delta)
-                && next < view.calendar.month.visible_dates().count()
-            {
-                window.focus(&view.day_focus[next], cx);
-                cx.stop_propagation();
-            }
-        }))
-        .on_click(cx.listener(move |view, _, _, cx| {
-            view.calendar.selected = Some(date);
-            cx.notify();
-        }))
-        .child(face)
     }
 }
 
@@ -323,8 +235,6 @@ impl Render for MonthView {
         }
         let language = locale();
         let (title, label) = month_heading(self.calendar.month.first(), &language);
-        let dates: Vec<_> = self.calendar.month.visible_dates().collect();
-        let local_date = today();
         let toolbar = div()
             .flex()
             .items_center()
@@ -355,26 +265,10 @@ impl Render for MonthView {
                     .map(|action| self.navigation(action, colors, cx)),
             )
             .child(div().flex_1())
+            .when(self.board.identity().is_some(), |row| {
+                row.child(self.sync_bar(colors, cx))
+            })
             .child(self.account_control(colors, cx));
-
-        let weekdays = Type::Caption
-            .apply(div())
-            .flex()
-            .py(px(GAP))
-            .bg(colors.subtle)
-            .text_color(colors.muted)
-            .children(
-                ["일", "월", "화", "수", "목", "금", "토"]
-                    .into_iter()
-                    .enumerate()
-                    .map(|(i, name)| {
-                        div()
-                            .flex_1()
-                            .text_center()
-                            .when(i == 0, |s| s.text_color(colors.holiday))
-                            .child(name)
-                    }),
-            );
 
         Type::Body
             .apply(div().font(theme::system_font()))
@@ -384,41 +278,20 @@ impl Render for MonthView {
             .bg(colors.surface)
             .text_color(colors.text)
             .child(toolbar)
-            .child(weekdays)
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .gap(px(1.))
-                    .pt(px(1.))
-                    .bg(colors.divider)
-                    .children(dates.chunks(7).enumerate().map(|(row, week)| {
-                        div()
-                            .flex()
-                            .flex_1()
-                            .gap(px(1.))
-                            .children(week.iter().enumerate().map(|(col, &day)| {
-                                div()
-                                    .flex()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .bg(colors.surface)
-                                    .child(self.cell(
-                                        row * 7 + col,
-                                        day,
-                                        local_date,
-                                        &language,
-                                        colors,
-                                        cx,
-                                    ))
-                            }))
-                    })),
-            )
+            .when(self.board.identity().is_some(), |s| {
+                s.child(self.filter_bar(window, colors, cx))
+                    .child(self.status(colors, cx))
+            })
+            .child(self.render_grid(window, colors, cx))
     }
 }
 
 fn main() {
+    #[cfg(not(debug_assertions))]
+    if std::env::args_os().any(|arg| arg == "--demo") {
+        eprintln!("Offline demo mode is only available in debug builds.");
+        std::process::exit(2);
+    }
     gpui_kit::application()
         .with_assets(gpui_kit::assets::Assets)
         .with_quit_mode(QuitMode::LastWindowClosed)
@@ -449,8 +322,16 @@ fn main() {
             match gpui_kit::open_window(options, cx, |window, cx| {
                 cx.new(|cx| {
                     let mut view = MonthView::new(today(), window, cx);
+                    #[cfg(debug_assertions)]
+                    if std::env::args_os()
+                        .nth(1)
+                        .is_some_and(|arg| arg == "--demo")
+                    {
+                        view.start_demo(window, cx);
+                        return view;
+                    }
                     if !view.close_after_frame {
-                        view.authenticate(true, window, cx);
+                        view.restore(window, cx);
                     }
                     view
                 })
