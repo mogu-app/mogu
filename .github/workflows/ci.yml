@@ -39,3 +39,6 @@ jobs:
 
       - name: Build
         run: cargo build --workspace --locked
+
+      - name: Render, close the last window and reopen
+        run: python tools/smoke.py

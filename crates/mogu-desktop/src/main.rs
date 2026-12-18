@@ -15,6 +15,7 @@ gpui_kit::actions!(mogu, [Quit]);
 
 struct MonthView {
     calendar: Calendar,
+    close_after_frame: bool,
     mode: Mode,
     accent: Accent,
     navigation_focus: [FocusHandle; 3],
@@ -78,6 +79,9 @@ impl MonthView {
         .detach();
         Self {
             calendar: Calendar::new(date).expect("system date must fit a calendar grid"),
+            close_after_frame: std::env::args_os()
+                .nth(1)
+                .is_some_and(|arg| arg == "--smoke-test"),
             mode: Mode::default(),
             accent: Accent::default(),
             navigation_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
@@ -192,6 +196,14 @@ impl MonthView {
 
 impl Render for MonthView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if std::mem::take(&mut self.close_after_frame) {
+            window.on_next_frame(|window, _| {
+                // The test harness supplies a new empty working directory.
+                // Never overwrite a file if launched manually from another path.
+                let _ = std::fs::File::create_new("mogu-window-ready");
+                window.remove_window();
+            });
+        }
         let colors = self.mode.resolve(window.appearance(), self.accent);
         let first = self.calendar.month.first();
         let dates: Vec<_> = self.calendar.month.visible_dates().collect();
