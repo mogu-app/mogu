@@ -1,19 +1,8 @@
-# Mogu
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="logo/svg/mogu-logo-horizontal-white.svg">
+  <img src="logo/svg/mogu-logo-horizontal-black.svg" alt="Mogu" width="200">
+</picture>
 
 **A native calendar for Linear.**
 
 Mogu(모구)는 여러 프로젝트의 Linear 이슈를 마감일 기준으로 한눈에 볼 수 있는 macOS·Windows용 캘린더입니다.
-
-현재 기획 및 기술 검증 단계로, 아직 실행 가능한 앱은 없습니다.
-
-## 첫 버전의 목표
-
-- 월간 캘린더에서 여러 프로젝트의 마감일을 함께 확인합니다.
-- 팀, 담당자, 프로젝트별로 이슈를 필터링합니다.
-- 이슈 상세 정보를 확인하고 Linear에서 원본을 엽니다.
-
-첫 버전은 읽기 전용이며 한국어와 영어, 라이트 모드와 다크 모드를 지원할 계획입니다.
-
-## 기술 방향
-
-Rust, GPUI, GPUI Kit으로 월간 캘린더를 직접 구현합니다. 별도 중계 서버 없이 Linear GraphQL API에 연결하고, 개인 API 키는 운영체제의 자격 증명 저장소에 보관할 계획입니다.
