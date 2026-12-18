@@ -9,7 +9,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.0.1"
 edition = "2024"
 publish = false
 
@@ -18,7 +18,13 @@ chrono = { version = "0.4.45", default-features = false, features = ["std"] }
 gpui-kit = { version = "=0.12.0", default-features = false, features = ["gpui-pre", "component", "assets"] }
 mogu-calendar = { path = "crates/mogu-calendar" }
 mogu-core = { path = "crates/mogu-core" }
+mogu-linear = { path = "crates/mogu-linear" }
 mogu-platform = { path = "crates/mogu-platform" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+zeroize = "1"
+url = "2"
+tempfile = "3"
 
 [profile.dev.package."*"]
 debug = 0

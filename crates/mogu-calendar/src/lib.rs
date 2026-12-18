@@ -12,6 +12,37 @@ pub struct Month {
     end: Date,
 }
 
+/// Inclusive, timezone-free bounds for a single read of the whole grid.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DateRange {
+    pub first: Date,
+    pub last: Date,
+}
+
+impl DateRange {
+    pub fn contains(self, date: Date) -> bool {
+        (self.first..=self.last).contains(&date)
+    }
+}
+
+/// Return (visible issues, hidden issues), reserving the last row for overflow.
+/// The renderer supplies at least 68 logical pixels per date.
+pub fn day_rows(height: u32, count: usize) -> (usize, usize) {
+    let capacity = (height.saturating_sub(42) / 26) as usize;
+    if count <= capacity {
+        return (count, 0);
+    }
+    let shown = capacity.saturating_sub(1);
+    (shown, count - shown)
+}
+
+pub const PANEL_WIDTH: u32 = 324;
+pub const MIN_CELL_WIDTH: u32 = 132;
+
+pub fn panel_fits(width: u32, min_cell: u32) -> bool {
+    width.saturating_sub(PANEL_WIDTH) / 7 >= min_cell.max(MIN_CELL_WIDTH)
+}
+
 impl Month {
     /// Returns None if either adjacent week extends beyond chrono's date range.
     pub fn new(year: i32, month: u32) -> Option<Self> {
@@ -31,6 +62,13 @@ impl Month {
 
     pub fn contains(self, date: Date) -> bool {
         date.year() == self.first.year() && date.month() == self.first.month()
+    }
+
+    pub fn range(self) -> DateRange {
+        DateRange {
+            first: self.start,
+            last: self.end,
+        }
     }
 
     pub fn visible_dates(self) -> impl Iterator<Item = Date> {
@@ -74,5 +112,34 @@ mod tests {
         let feb = Month::new(2028, 2).unwrap();
         assert_eq!(feb.visible_dates().filter(|d| feb.contains(*d)).count(), 29);
         assert!(Month::new(2026, 13).is_none());
+    }
+
+    #[test]
+    fn query_and_render_use_the_same_days_across_the_gregorian_cycle() {
+        for year in 2000..2400 {
+            for number in 1..=12 {
+                let month = Month::new(year, number).unwrap();
+                let range = month.range();
+                assert_eq!(month.visible_dates().next(), Some(range.first));
+                assert_eq!(month.visible_dates().last(), Some(range.last));
+                assert!(month.visible_dates().all(|date| range.contains(date)));
+                assert!(!range.contains(range.first.pred_opt().unwrap()));
+                assert!(!range.contains(range.last.succ_opt().unwrap()));
+                assert!(matches!(month.visible_dates().count(), 28 | 35 | 42));
+            }
+        }
+    }
+
+    #[test]
+    fn layout_reserves_space_for_overflow_and_measured_identifier_width() {
+        assert_eq!(day_rows(68, 4), (0, 4));
+        assert_eq!(day_rows(119, 3), (1, 2));
+        assert_eq!(day_rows(120, 3), (3, 0));
+        assert_eq!(day_rows(120, 4), (2, 2));
+        assert_eq!(day_rows(146, 4), (4, 0));
+        assert!(!panel_fits(1247, 132));
+        assert!(panel_fits(1248, 132));
+        assert!(!panel_fits(1248, 163));
+        assert!(panel_fits(1465, 163));
     }
 }
