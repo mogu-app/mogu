@@ -29,6 +29,7 @@ pub struct Preferences {
     pub accent: String,
     // workspace ID -> viewer ID -> selections. Never store display names.
     accounts: BTreeMap<String, BTreeMap<String, Filters>>,
+    last: Option<(String, String)>,
 }
 
 impl Default for Preferences {
@@ -38,6 +39,7 @@ impl Default for Preferences {
             mode: MODES[0].into(),
             accent: ACCENTS[0].into(),
             accounts: BTreeMap::new(),
+            last: None,
         }
     }
 }
@@ -86,6 +88,7 @@ impl Preferences {
             mode: choice(doc["mode"].as_str(), MODES).into(),
             accent: choice(doc["accent"].as_str(), ACCENTS).into(),
             accounts: BTreeMap::new(),
+            last: None,
         };
         let Some(accounts) = doc["accounts"].as_object() else {
             return Ok(prefs);
@@ -109,6 +112,15 @@ impl Preferences {
                 }
             }
         }
+        prefs.last =
+            <(String, String)>::deserialize(&doc["last"])
+                .ok()
+                .filter(|(workspace, viewer)| {
+                    prefs
+                        .accounts
+                        .get(workspace)
+                        .is_some_and(|accounts| accounts.contains_key(viewer))
+                });
         Ok(prefs)
     }
 
@@ -124,6 +136,7 @@ impl Preferences {
             "mode": choice(Some(&self.mode), MODES),
             "accent": choice(Some(&self.accent), ACCENTS),
             "accounts": self.accounts,
+            "last": self.last,
         });
         replace(path, |file| file.write_all(doc.to_string().as_bytes()))
             .map_err(|e| e.kind().into())
@@ -143,16 +156,46 @@ impl Preferences {
                 .entry(who.workspace.id.clone())
                 .or_default()
                 .insert(who.viewer.id.clone(), filters);
+            self.select_account(who);
         } else {
             self.clear_filters(who);
         }
     }
 
+    /// Remember only which saved filter to erase if the key expires offline.
+    pub fn select_account(&mut self, who: &Identity) -> bool {
+        let next = self
+            .accounts
+            .get(&who.workspace.id)
+            .filter(|viewers| viewers.contains_key(&who.viewer.id))
+            .map(|_| (who.workspace.id.clone(), who.viewer.id.clone()));
+        let changed = self.last != next;
+        self.last = next;
+        changed
+    }
+
+    pub fn clear_last_filters(&mut self) {
+        if let Some((workspace, viewer)) = self.last.take() {
+            self.remove(&workspace, &viewer);
+        }
+    }
+
     pub fn clear_filters(&mut self, who: &Identity) {
-        if let Some(viewers) = self.accounts.get_mut(&who.workspace.id) {
-            viewers.remove(&who.viewer.id);
+        self.remove(&who.workspace.id, &who.viewer.id);
+    }
+
+    fn remove(&mut self, workspace: &str, viewer: &str) {
+        if self
+            .last
+            .as_ref()
+            .is_some_and(|(w, v)| w == workspace && v == viewer)
+        {
+            self.last = None;
+        }
+        if let Some(viewers) = self.accounts.get_mut(workspace) {
+            viewers.remove(viewer);
             if viewers.is_empty() {
-                self.accounts.remove(&who.workspace.id);
+                self.accounts.remove(workspace);
             }
         }
     }

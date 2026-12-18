@@ -59,12 +59,24 @@ impl LinearClient {
     /// Read all pages before returning any issues. Verifies identity on first use.
     /// The last record for each ID wins. Results are ordered by ID.
     pub fn issues(&self, range: DateRange) -> Result<Vec<Issue>, LoadError> {
+        self.issues_while(range, || true)?.ok_or(InvalidResponse)
+    }
+
+    /// Return no snapshot and stop before the next request if superseded.
+    pub fn issues_while(
+        &self,
+        range: DateRange,
+        current: impl Fn() -> bool,
+    ) -> Result<Option<Vec<Issue>>, LoadError> {
         let first = range.first.to_string();
         let last = range.last.to_string();
         if first.len() != 10 || last.len() != 10 || range.first > range.last {
             return Err(InvalidResponse);
         }
         if self.account.get().is_none() {
+            if !current() {
+                return Ok(None);
+            }
             self.identity()?;
         }
         let account = self.account.get().ok_or(Unauthorized)?;
@@ -72,6 +84,9 @@ impl LinearClient {
         let mut issues = BTreeMap::new();
         let mut after: Option<String> = None;
         loop {
+            if !current() {
+                return Ok(None);
+            }
             let data = self.read(
                 ISSUES,
                 json!({"first": first, "last": last, "after": after}),
@@ -100,7 +115,7 @@ impl LinearClient {
                 }
             }
             if !more {
-                return Ok(issues.into_values().collect());
+                return Ok(Some(issues.into_values().collect()));
             }
         }
     }

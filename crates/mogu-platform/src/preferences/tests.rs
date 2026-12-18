@@ -71,6 +71,22 @@ fn isolates_accounts_and_removes_only_disconnected_record() {
 }
 
 #[test]
+fn remove_only_the_expired_keys_filters_after_a_restart() {
+    let (_dir, path) = fixture();
+    let mut prefs = Preferences::default();
+    let first = identity("one", "me");
+    let second = identity("two", "me");
+    prefs.set_filters(&first, Filters::default());
+    prefs.set_filters(&second, Filters::default());
+    assert!(prefs.select_account(&first));
+    prefs.save_to(&path).unwrap();
+    let mut loaded = Preferences::load_from(&path).unwrap();
+    loaded.clear_last_filters();
+    assert!(loaded.filters(&first).is_none());
+    assert!(loaded.filters(&second).is_some_and(|f| f.is_all()));
+}
+
+#[test]
 fn recovers_fields_independently_without_broadening_bad_records() {
     let (_dir, path) = fixture();
     let mut prefs = Preferences {

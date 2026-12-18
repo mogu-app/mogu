@@ -27,6 +27,7 @@ struct MonthView {
     demo: bool,
     calendar: Calendar,
     board: mogu_core::Board,
+    request_lifetime: Option<std::sync::Arc<()>>,
     access: access::Access,
     local: sync::LocalSettings,
     filters: filters::FilterBar,
@@ -144,6 +145,7 @@ impl MonthView {
             demo: false,
             calendar: Calendar::new(date).expect("system date must fit a calendar grid"),
             board: mogu_core::Board::default(),
+            request_lifetime: None,
             access: access::Access::new(window, cx),
             local: sync::LocalSettings::default(),
             filters: filters::FilterBar::new(cx),
@@ -285,6 +287,11 @@ impl Render for MonthView {
 }
 
 fn main() {
+    #[cfg(not(debug_assertions))]
+    if std::env::args_os().any(|arg| arg == "--demo") {
+        eprintln!("Offline demo mode is only available in debug builds.");
+        std::process::exit(2);
+    }
     gpui_kit::application()
         .with_assets(gpui_kit::assets::Assets)
         .with_quit_mode(QuitMode::LastWindowClosed)

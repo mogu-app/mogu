@@ -201,6 +201,9 @@ impl MonthView {
                         view.access.saved_key = true;
                         view.access.clear(window, cx);
                         let saved = view.local.prefs.filters(&identity);
+                        if view.local.prefs.select_account(&identity) {
+                            view.persist(cx);
+                        }
                         if view.board.attach(epoch, identity, saved) {
                             view.access.client = Some(client);
                             view.access.step = Step::Connected;

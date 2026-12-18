@@ -105,6 +105,22 @@ fn complete_read_preserves_names_and_dates_and_deduplicates() {
 }
 
 #[test]
+fn cancellation_drops_partial_results_and_skips_the_next_page() {
+    let client = mock(vec![
+        login(),
+        response(200, page(vec![node("A", "2026-12-24")], true, Some("c1"))),
+    ]);
+    client.identity().unwrap();
+    let active = std::cell::Cell::new(true);
+    assert!(
+        client
+            .issues_while(range(), || active.replace(false))
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
 fn later_page_replaces_the_entire_issue_when_the_deadline_moves() {
     let first = vec![node("B", "2026-12-26"), node("A", "2026-12-24")];
     let mut moved = node("A", "2026-12-25");

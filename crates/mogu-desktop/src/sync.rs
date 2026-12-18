@@ -2,6 +2,10 @@
 use super::access::{explanation, tr};
 use super::connection::Failure;
 use super::*;
+use futures::{
+    StreamExt,
+    channel::{mpsc, oneshot},
+};
 use mogu_core::{Filters, Issue, LoadError, RequestKey};
 use mogu_platform::Preferences;
 use std::time::SystemTime;
@@ -10,24 +14,47 @@ use std::time::SystemTime;
 pub(super) struct LocalSettings {
     pub prefs: Preferences,
     pub warning: bool,
-    persistent: bool,
-    writing: Option<Task<()>>,
+    writer: Option<mpsc::UnboundedSender<Write>>,
     revision: u64,
+}
+
+type Write = (Preferences, oneshot::Sender<bool>);
+
+fn start_writer(
+    cx: &App,
+    save: impl Fn(&Preferences) -> bool + Send + 'static,
+) -> mpsc::UnboundedSender<Write> {
+    let (sender, mut queue) = mpsc::unbounded::<Write>();
+    let mut worker = Some(cx.background_spawn(async move {
+        while let Some(mut item) = queue.next().await {
+            // Each item is a complete snapshot. Skip superseded writes in a burst.
+            while let Ok(newer) = queue.try_recv() {
+                item = newer;
+            }
+            let (prefs, result) = item;
+            let _ = result.send(save(&prefs));
+        }
+    }));
+    // App shutdown can start after the view has already been released.
+    // The drain must make progress without another foreground event.
+    let close = sender.clone();
+    cx.on_app_quit(move |_| {
+        close.close_channel();
+        let worker = worker.take();
+        async move {
+            if let Some(task) = worker {
+                task.await;
+            }
+        }
+    })
+    .detach();
+    sender
 }
 
 impl MonthView {
     pub(super) fn restore(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.local.persistent = true;
+        self.local.writer = Some(start_writer(cx, |prefs| prefs.save().is_ok()));
         self.access.checking();
-        cx.on_app_quit(|view, _| {
-            let pending = view.local.writing.take();
-            async move {
-                if let Some(task) = pending {
-                    task.await;
-                }
-            }
-        })
-        .detach();
         let loaded = cx.background_spawn(async { Preferences::load() });
         cx.spawn_in(window, async move |view, cx| {
             let prefs = loaded.await;
@@ -43,36 +70,40 @@ impl MonthView {
     }
 
     pub(super) fn persist(&mut self, cx: &mut Context<Self>) {
-        if !self.local.persistent {
+        let Some(writer) = &self.local.writer else {
             return;
-        }
-        // Make the deletion on disconnect run *after* all older writes.
-        let previous = self.local.writing.take();
+        };
+        let (reply, result) = oneshot::channel();
         self.local.revision += 1;
         let revision = self.local.revision;
-        let prefs = self.local.prefs.clone();
-        self.local.writing = Some(cx.spawn(async move |view, cx| {
-            if let Some(task) = previous {
-                task.await;
-            }
-            let result = cx
-                .background_executor()
-                .spawn(async move { prefs.save() })
-                .await;
+        if writer
+            .unbounded_send((self.local.prefs.clone(), reply))
+            .is_err()
+        {
+            self.local.warning = true;
+            cx.notify();
+            return;
+        }
+        cx.spawn(async move |view, cx| {
+            let success = result.await.unwrap_or(false);
             let _ = view.update(cx, |view, cx| {
                 if revision == view.local.revision {
-                    view.local.warning = result.is_err();
+                    view.local.warning = !success;
                     cx.notify();
                 }
             });
-        }));
+        })
+        .detach();
     }
 
     pub(super) fn clear_account(&mut self, cx: &mut Context<Self>) {
+        self.request_lifetime = None;
         if let Some(identity) = self.board.identity() {
             self.local.prefs.clear_filters(identity);
-            self.persist(cx);
+        } else {
+            self.local.prefs.clear_last_filters();
         }
+        self.persist(cx);
     }
 
     pub(super) fn apply_filters(
@@ -107,9 +138,16 @@ impl MonthView {
         let Some(key) = self.board.request(self.calendar.month.range()) else {
             return;
         };
-        let pending = cx.background_spawn(async move { client.issues(key.range) });
+        let active = std::sync::Arc::new(());
+        let token = std::sync::Arc::downgrade(&active);
+        self.request_lifetime = Some(active);
+        let pending = cx.background_spawn(async move {
+            client.issues_while(key.range, || token.strong_count() > 0)
+        });
         cx.spawn_in(window, async move |view, cx| {
-            let result = pending.await;
+            let Some(result) = pending.await.transpose() else {
+                return;
+            };
             let _ = view.update_in(cx, |view, window, cx| {
                 view.receive(key, result, window, cx);
             });
@@ -128,6 +166,7 @@ impl MonthView {
         if !self.board.finish(key, result, SystemTime::now()) {
             return;
         }
+        self.request_lifetime = None;
         if let Some(error @ (LoadError::Unauthorized | LoadError::Forbidden)) = self.board.error() {
             self.board.begin_session();
             self.access.expire(error, window, cx);
@@ -285,5 +324,34 @@ impl MonthView {
                     )
                 }),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Preferences, start_writer};
+    use gpui_kit::TestAppContext;
+    use std::sync::{Arc, Mutex};
+
+    #[gpui_kit::test]
+    fn app_shutdown_flushes_the_latest_change_after_the_view_is_gone(cx: &mut TestAppContext) {
+        let saved = Arc::new(Mutex::new(String::new()));
+        let out = saved.clone();
+        let sender = cx.update(|cx| {
+            start_writer(cx, move |prefs| {
+                out.lock().unwrap().clone_from(&prefs.language);
+                true
+            })
+        });
+        for language in ["ko", "en"] {
+            let mut prefs = Preferences::default();
+            prefs.language = language.into();
+            let (reply, receipt) = futures::channel::oneshot::channel();
+            assert!(sender.unbounded_send((prefs, reply)).is_ok());
+            drop(receipt);
+        }
+        drop(sender);
+        cx.quit();
+        assert_eq!(saved.lock().unwrap().as_str(), "en");
     }
 }
