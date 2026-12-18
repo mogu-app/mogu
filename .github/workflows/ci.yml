@@ -9,6 +9,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: rust-ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   check:
     name: Rust (${{ matrix.os }})
@@ -30,6 +34,17 @@ jobs:
 
       - name: Install stable Rust with rustfmt and Clippy
         run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
+
+      - name: Cache Cargo downloads and debug dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/cache
+            target/debug/.fingerprint
+            target/debug/build
+            target/debug/deps
+          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'Cargo.toml') }}
+          restore-keys: cargo-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Check formatting
         run: cargo fmt --all -- --check
