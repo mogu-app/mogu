@@ -3,6 +3,8 @@ resolver = "3"
 members = [
     "crates/mogu-calendar",
     "crates/mogu-core",
+    "crates/mogu-linear",
+    "crates/mogu-platform",
 ]
 
 [workspace.package]

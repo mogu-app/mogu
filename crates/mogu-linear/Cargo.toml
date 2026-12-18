@@ -1,0 +1,8 @@
+[package]
+name = "mogu-linear"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+chrono.workspace = true
