@@ -75,6 +75,7 @@ jobs:
           path: .scratch/release
           digest-mismatch: error
       - run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} packaging/package.py verify
+        timeout-minutes: 7
 
   collect:
     needs: verify
