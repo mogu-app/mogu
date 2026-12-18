@@ -244,3 +244,45 @@ fn disconnect_invalidates_identity_filters_and_in_flight_work() {
     assert!(b.finish(current, Ok(sample()), UNIX_EPOCH));
     assert_eq!(b.count(december()), 1);
 }
+
+#[test]
+fn unfiltered_issues_sort_by_due_date_before_natural_identifier() {
+    let mut b = board(None);
+    let mut later = issue("a", "APP-1", None, None);
+    later.due_date = later.due_date.succ_opt().unwrap();
+    publish(
+        &mut b,
+        vec![
+            later,
+            issue("b", "APP-10", None, None),
+            issue("c", "APP-2", None, None),
+        ],
+    );
+    assert_eq!(
+        b.issues()
+            .iter()
+            .map(|i| i.identifier.as_str())
+            .collect::<Vec<_>>(),
+        ["APP-2", "APP-10", "APP-1"]
+    );
+}
+
+#[test]
+fn epoch_isolates_first_requests_for_the_same_month_across_accounts() {
+    let mut b = board(None);
+    let old = b.request(december().range()).unwrap();
+    let epoch = b.begin_session();
+    assert!(b.attach(epoch, identity("other"), None));
+    let current = b.request(old.range).unwrap();
+    assert_ne!(old.epoch, current.epoch);
+    assert_eq!(old.generation, current.generation);
+    assert_eq!(old.range, current.range);
+
+    assert!(!b.finish(old, Ok(sample()), UNIX_EPOCH));
+    assert!(!b.finish(old, Err(LoadError::Unauthorized), UNIX_EPOCH));
+    assert!(b.loading() && b.issues().is_empty());
+    assert_eq!(b.last_success(), None);
+    assert_eq!(b.error(), None);
+    assert!(b.finish(current, Ok(sample()), UNIX_EPOCH));
+    assert!(b.visible_issue("d").is_some());
+}

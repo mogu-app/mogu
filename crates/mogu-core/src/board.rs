@@ -38,7 +38,7 @@ impl Filters {
 }
 
 /// Compare decimal suffixes by significant length and digits without integer overflow.
-fn sort_key(issue: &Issue) -> (&str, usize, &str, &str, &str) {
+fn identifier_key(issue: &Issue) -> (&str, usize, &str, &str, &str) {
     let identifier = issue.identifier.as_str();
     let (prefix, digits) = identifier
         .rsplit_once('-')
@@ -67,9 +67,11 @@ impl Snapshot {
             .into_values()
             .filter(|issue| range.contains(issue.due_date))
             .collect();
-        snapshot
-            .issues
-            .sort_unstable_by(|a, b| sort_key(a).cmp(&sort_key(b)));
+        snapshot.issues.sort_unstable_by(|a, b| {
+            a.due_date
+                .cmp(&b.due_date)
+                .then_with(|| identifier_key(a).cmp(&identifier_key(b)))
+        });
         for (index, issue) in snapshot.issues.iter().enumerate() {
             snapshot.by_id.insert(issue.id.clone(), index);
         }
@@ -191,6 +193,8 @@ impl Board {
     pub fn last_success(&self) -> Option<SystemTime> {
         self.last_success
     }
+
+    /// All unfiltered issues ordered by due date, then by natural identifier and ID.
     pub fn issues(&self) -> &[Issue] {
         &self.snapshot.issues
     }
