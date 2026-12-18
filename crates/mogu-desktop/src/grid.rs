@@ -1,16 +1,211 @@
 use super::*;
+use mogu_calendar::{MIN_CELL_WIDTH, PANEL_WIDTH, day_rows, panel_fits};
+use mogu_core::Issue;
+use std::collections::{HashMap, HashSet};
+
+mod panel;
+mod source;
+#[cfg(test)]
+mod tests;
 
 #[derive(Default)]
 pub(super) struct Grid {
     scroll: ScrollHandle,
     month: Option<mogu_calendar::Month>,
+    epoch: u64,
+    panel: Option<Panel>,
+    focus: HashMap<String, FocusHandle>,
+    overlay: bool,
+    last_cell: Option<CellFocus>,
+    panel_focus: Option<panel::PanelFocus>,
+    #[cfg(test)]
+    opener: Option<fn(&str) -> bool>,
+}
+
+#[derive(PartialEq)]
+struct CellFocus {
+    index: usize,
+    viewport: Size<Pixels>,
+    pitch: Size<Pixels>,
+}
+
+struct Panel {
+    date: Date,
+    entry: String,
+    via_list: bool,
+    detail: Option<String>,
+    list_scroll: ScrollHandle,
+    detail_scroll: ScrollHandle,
+    opening: Option<std::sync::Arc<()>>,
+    failed: bool,
+}
+
+impl Grid {
+    fn issue_row(
+        &self,
+        date: Date,
+        issue: Option<&Issue>,
+        hidden: usize,
+        key: String,
+        colors: Palette,
+        cx: &mut Context<MonthView>,
+    ) -> impl IntoElement + use<> {
+        let handle = self.focus[&key].clone().tab_stop(!self.overlay);
+        let current = self.month.is_some_and(|m| m.contains(date));
+        let selected = issue
+            .is_some_and(|i| self.panel.as_ref().and_then(|p| p.detail.as_ref()) == Some(&i.id));
+        let label = issue.map_or_else(
+            || more(hidden, is_english(&locale())),
+            |i| format!("{} {}", i.identifier, i.title),
+        );
+        let id = issue.map(|i| i.id.clone());
+
+        let mut row = Type::Caption
+            .apply(div())
+            .id(SharedString::from(key.clone()))
+            .role(Role::Button)
+            .test_support()
+            .track_focus(&handle)
+            .aria_label(label.clone())
+            .aria_selected(selected)
+            .cursor_pointer()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(6.))
+            .h(px(24.))
+            .px(px(4.))
+            .border_2()
+            .border_color(transparent_black())
+            .rounded(px(6.))
+            .bg(if current {
+                colors.subtle
+            } else {
+                colors.adjacent
+            })
+            .text_color(if current {
+                colors.text
+            } else {
+                colors.adjacent_text
+            })
+            .hover(|s| s.bg(colors.divider))
+            .focus_visible(|s| s.border_color(colors.focus))
+            .when(selected, |s| {
+                s.font_weight(FontWeight::BOLD).child(
+                    div()
+                        .absolute()
+                        .left(px(-2.))
+                        .h(px(20.))
+                        .w(px(3.))
+                        .bg(colors.accent.stroke),
+                )
+            })
+            .on_click(cx.listener(move |view, _, window, cx| {
+                cx.stop_propagation();
+                view.enter_day(date, key.clone(), id.clone(), window, cx);
+            }));
+        row = if let Some(i) = issue {
+            row.child(
+                div()
+                    .flex_none()
+                    .font_features(tabular())
+                    .when(current, |s| s.text_color(colors.muted))
+                    .child(i.identifier.clone()),
+            )
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .child(i.title.replace(['\r', '\n'], " ")),
+            )
+        } else {
+            row.child(label)
+        };
+
+        row
+    }
+    fn handle(&mut self, key: &str, cx: &mut App) -> FocusHandle {
+        self.focus
+            .entry(key.to_owned())
+            .or_insert_with(|| cx.focus_handle().tab_stop(true))
+            .clone()
+    }
+}
+
+fn more(count: usize, english: bool) -> String {
+    if english {
+        format!("+{count} more")
+    } else {
+        format!("+{count}개 더 보기")
+    }
+}
+
+fn tabular() -> FontFeatures {
+    FontFeatures(vec![("tnum".into(), 1)].into())
+}
+
+fn min_width(days: &[Vec<&Issue>], window: &Window) -> u32 {
+    let measure = |text: &str| {
+        let mut run = window.text_style().to_run(text.len());
+        run.font = theme::system_font();
+        run.font.features = tabular();
+        run.font.weight = FontWeight::BOLD;
+        f32::from(
+            window
+                .text_system()
+                .shape_line(text.to_owned().into(), px(12.), &[run], None)
+                .width,
+        )
+    };
+    let title = measure("한글…").max(measure("Win…"));
+    let longest = days
+        .iter()
+        .flatten()
+        .map(|issue| measure(&issue.identifier.replace(['\r', '\n'], " ")))
+        .fold(0., f32::max);
+    let count = days.iter().map(Vec::len).max().unwrap_or_default();
+    let overflow = measure(&more(count, true)).max(measure(&more(count, false)));
+    MIN_CELL_WIDTH.max((longest + title + 31.).max(overflow + 25.).ceil() as u32)
 }
 
 impl MonthView {
-    pub(super) fn grid_changed(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {
-        if self.grid.month != Some(self.calendar.month) || self.board.identity().is_none() {
-            self.grid.scroll.set_offset(point(px(0.), px(0.)));
-            self.grid.month = Some(self.calendar.month);
+    pub(super) fn grid_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.grid.month != Some(self.calendar.month)
+            || self.grid.epoch != self.board.epoch()
+            || self.board.identity().is_none()
+        {
+            self.grid = Grid {
+                month: Some(self.calendar.month),
+                epoch: self.board.epoch(),
+                ..Default::default()
+            };
+            return;
+        }
+        if self.calendar.selected.is_none() {
+            self.grid.panel = None;
+        }
+        let Some(panel) = &mut self.grid.panel else {
+            return;
+        };
+        // A new snapshot can change wrapping even when the issue ID survives.
+        self.grid.panel_focus = None;
+        if let Some(id) = &panel.detail {
+            if let Some(issue) = self.board.visible_issue(id) {
+                if panel.date != issue.due_date && panel.via_list {
+                    panel.entry.clear();
+                }
+                panel.date = issue.due_date;
+                self.calendar.selected = Some(panel.date);
+                return;
+            }
+        } else if !self.board.on_day(panel.date).is_empty() {
+            return;
+        }
+        panel.entry.clear();
+        if self.grid.focus.values().any(|f| f.is_focused(window)) {
+            self.close_panel(window, cx);
+        } else {
+            self.grid.panel = None;
         }
     }
 
@@ -20,8 +215,104 @@ impl MonthView {
         colors: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let language = locale();
+        let view = cx.entity();
+        // Resolve after the toolbar, filters and variable-height notices have laid out.
+        container_query(move |area, window, cx| {
+            view.update(cx, |view, cx| view.layout_grid(area, window, colors, cx))
+        })
+        .flex_1()
+        .min_h_0()
+    }
+
+    fn layout_grid(
+        &mut self,
+        area: Size<Pixels>,
+        window: &mut Window,
+        colors: Palette,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let dates: Vec<_> = self.calendar.month.visible_dates().collect();
+        let days: Vec<_> = dates.iter().map(|&d| self.board.on_day(d)).collect();
+        let width = min_width(&days, window);
+        let weeks = (dates.len() / 7) as f32;
+        let week = ((area.height - px(34.)) / weeks).max(px(69.));
+        let height = f32::from(week - px(1.)) as u32;
+        let open = self.grid.panel.is_some();
+        self.grid.overlay = open && !panel_fits(f32::from(area.width) as u32, width);
+        let mut rows = Vec::new();
+        let mut focused = None;
+        let mut keys = HashSet::new();
+        for (index, issues) in days.iter().enumerate() {
+            let date = dates[index];
+            let (shown, hidden) = day_rows(height, issues.len());
+            let mut items = Vec::new();
+            for issue in issues
+                .iter()
+                .take(shown)
+                .map(|i| Some(*i))
+                .chain((hidden > 0).then_some(None))
+            {
+                let key =
+                    issue.map_or_else(|| format!("more-{date}"), |i| format!("issue-{}", i.id));
+                let handle = self.grid.handle(&key, cx);
+                if handle.is_focused(window) {
+                    focused = Some(index);
+                }
+                keys.insert(key.clone());
+                let row = self.grid.issue_row(date, issue, hidden, key, colors, cx);
+                items.push(row);
+            }
+            if self.day_focus[index].is_focused(window) {
+                focused = Some(index)
+            }
+            rows.push(items);
+        }
+        // A resize or a refreshed snapshot can retire the focused button.
+        if focused.is_none()
+            && let Some(CellFocus { index, .. }) = self.grid.last_cell
+            && self.grid.focus.iter().any(|(k, h)| {
+                !keys.contains(k)
+                    && !k.starts_with("panel-")
+                    && !k.starts_with("list-")
+                    && h.is_focused(window)
+            })
+        {
+            window.focus(&self.day_focus[index], cx);
+            focused = Some(index);
+        }
+        self.grid.focus.retain(|key, _| {
+            keys.contains(key) || key.starts_with("panel-") || (open && key.starts_with("list-"))
+        });
+        if self.grid.overlay && focused.is_some() {
+            self.focus_panel(window, cx);
+            focused = None;
+        }
+        let viewport = if open && !self.grid.overlay {
+            area.width - px(PANEL_WIDTH as f32)
+        } else {
+            area.width
+        };
+        let cell = viewport.max(px(width as f32 * 7.)) / 7.;
+        let target = focused.map(|index| CellFocus {
+            index,
+            viewport: size(viewport, area.height),
+            pitch: size(cell, week),
+        });
+        // Offsets are deliberately excluded so manual scrolling survives redraws.
+        if let Some(index) = focused
+            && target != self.grid.last_cell
+        {
+            let x = cell * (index % 7) as f32;
+            let y = px(34.) + week * (index / 7) as f32;
+            let offset = self.grid.scroll.offset();
+            self.grid.scroll.set_offset(point(
+                offset.x.max((viewport - x - cell).min(-x)).min(-x),
+                offset.y.max((area.height - y - week).min(-y)).min(-y),
+            ));
+        }
+        self.grid.last_cell = target;
+        self.sync_panel_focus(area, window, cx);
+        let language = locale();
         let local_date = today();
         let weekdays = Type::Caption
             .apply(div())
@@ -46,48 +337,85 @@ impl MonthView {
                 }),
             );
 
-        let content =
-            div()
-                .flex()
-                .flex_col()
-                .size_full()
-                .min_w(px((mogu_calendar::MIN_CELL_WIDTH * 7) as f32))
-                .min_h(px(34. + dates.len() as f32 / 7. * 69.))
-                .child(weekdays)
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .gap(px(1.))
-                        .pt(px(1.))
-                        .bg(colors.divider)
-                        .children(dates.chunks(7).enumerate().map(|(row, week)| {
-                            div()
-                                .flex()
-                                .flex_1()
-                                .gap(px(1.))
-                                .children(week.iter().enumerate().map(|(col, &day)| {
-                                    div().flex().flex_1().min_w_0().bg(colors.surface).child(
-                                        self.cell(
-                                            row * 7 + col,
-                                            day,
-                                            local_date,
-                                            &language,
-                                            colors,
-                                            cx,
-                                        ),
-                                    )
-                                }))
-                        })),
-                );
+        let mut rows = rows.into_iter();
+        let content = div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .min_w(px((width * 7) as f32))
+            .min_h(px(34. + dates.len() as f32 / 7. * 69.))
+            .child(weekdays)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .gap(px(1.))
+                    .pt(px(1.))
+                    .bg(colors.divider)
+                    .children(dates.chunks(7).enumerate().map(|(row, week)| {
+                        div()
+                            .flex()
+                            .flex_1()
+                            .gap(px(1.))
+                            .children(week.iter().enumerate().map(|(col, &day)| {
+                                let items = rows.next().unwrap();
+                                div()
+                                    .relative()
+                                    .flex()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .bg(colors.surface)
+                                    .child(self.cell(
+                                        row * 7 + col,
+                                        day,
+                                        local_date,
+                                        &language,
+                                        colors,
+                                        cx,
+                                    ))
+                                    .when(!items.is_empty(), |s| {
+                                        s.child(
+                                            div()
+                                                .absolute()
+                                                .top(px(40.))
+                                                .left(px(6.))
+                                                .right(px(6.))
+                                                .flex()
+                                                .flex_col()
+                                                .gap(px(2.))
+                                                .children(items),
+                                        )
+                                    })
+                            }))
+                    })),
+            );
         div()
-            .id("calendar-scroll")
-            .flex_1()
-            .min_h_0()
-            .overflow_scroll()
-            .track_scroll(&self.grid.scroll)
-            .child(content)
+            .relative()
+            .flex()
+            .size_full()
+            .overflow_hidden()
+            .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
+                if view.grid.panel.is_some()
+                    && event.keystroke.key == "escape"
+                    && !event.keystroke.modifiers.modified()
+                {
+                    view.back(window, cx);
+                    cx.stop_propagation();
+                }
+            }))
+            .child(
+                div()
+                    .id("calendar-scroll")
+                    .test_support()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .overflow_scroll()
+                    .track_scroll(&self.grid.scroll)
+                    .child(content),
+            )
+            .when(open, |s| s.child(self.panel(area, colors, cx)))
     }
 
     fn cell(
@@ -99,6 +427,7 @@ impl MonthView {
         colors: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
+        let occupied = !self.board.on_day(date).is_empty();
         let current = self.calendar.month.contains(date);
         let selected = self.calendar.selected == Some(date);
         let is_today = date == local_date;
@@ -175,10 +504,11 @@ impl MonthView {
         control(
             date.num_days_from_ce(),
             name,
-            &self.day_focus[index],
+            &self.day_focus[index].clone().tab_stop(!self.grid.overlay),
             colors,
         )
         .aria_selected(selected)
+        .when(occupied, |s| s.p(px(0.)))
         .when(!current, |s| s.bg(colors.adjacent))
         .hover(|s| {
             s.bg(if current {
@@ -208,9 +538,8 @@ impl MonthView {
                 cx.stop_propagation();
             }
         }))
-        .on_click(cx.listener(move |view, _, _, cx| {
-            view.calendar.selected = Some(date);
-            cx.notify();
+        .on_click(cx.listener(move |view, _, window, cx| {
+            view.enter_day(date, String::new(), None, window, cx);
         }))
         .child(face)
     }
