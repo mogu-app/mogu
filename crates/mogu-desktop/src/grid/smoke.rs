@@ -11,7 +11,7 @@ const MODES: [(&str, &str); 4] = [
 const SCENES: usize = 6;
 
 impl MonthView {
-    pub(crate) fn check_calendar(window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn check_calendar(window: &mut Window, cx: &mut Context<Self>, probe: bool) {
         let _ = std::fs::File::create_new("mogu-window-ready");
         let view = cx.entity();
         window
@@ -34,7 +34,7 @@ impl MonthView {
                         return;
                     }
                 }
-                let _ = cx.update(finish);
+                let _ = cx.update(|window, cx| finish(window, cx, probe));
             })
             .detach();
     }
@@ -64,7 +64,12 @@ impl MonthView {
                 assert_eq!(&*locale(), language);
                 assert_eq!(Theme::global(cx).is_dark(), mode == "dark");
                 assert_eq!(count, 5);
-                assert!(self.grid.focus.contains_key(more));
+                // A tall display may fit all four rows. Both the date and
+                // overflow button enter this same list.
+                assert!(
+                    self.grid.focus.contains_key(more)
+                        || self.grid.focus.contains_key("issue-APP-3")
+                );
                 self.enter_day(day, more.into(), None, window, cx);
             }
             2 => {
@@ -98,18 +103,14 @@ impl MonthView {
     }
 }
 
-fn finish(window: &mut Window, cx: &mut App) {
+fn finish(window: &mut Window, cx: &mut App, _probe: bool) {
     window
-        .spawn(cx, async |cx| {
+        .spawn(cx, async move |cx| {
             cx.background_executor()
                 .timer(std::time::Duration::from_millis(100))
                 .await;
             #[cfg(debug_assertions)]
-            if std::env::args_os()
-                .nth(2)
-                .is_some_and(|a| a == "--probe-credentials")
-                && credentials::probe(cx).await
-            {
+            if _probe && credentials::probe(cx).await {
                 let _ = std::fs::File::create_new("mogu-vault-ready");
             }
             let _ = cx.update(|window, _| {

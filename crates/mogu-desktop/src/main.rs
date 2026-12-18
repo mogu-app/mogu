@@ -32,7 +32,7 @@ struct MonthView {
     grid: grid::Grid,
     refresh_focus: FocusHandle,
     recover_focus: FocusHandle,
-    check_installation: bool,
+    launch: Launch,
     mode: Mode,
     accent: Accent,
     navigation_focus: [FocusHandle; 3],
@@ -146,9 +146,7 @@ impl MonthView {
             grid: grid::Grid::default(),
             refresh_focus: cx.focus_handle().tab_stop(true),
             recover_focus: cx.focus_handle().tab_stop(true),
-            check_installation: std::env::args_os()
-                .nth(1)
-                .is_some_and(|arg| arg == "--smoke-test"),
+            launch: Launch::Normal,
             mode: Mode::default(),
             accent: Accent::default(),
             navigation_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
@@ -200,9 +198,11 @@ impl MonthView {
 
 impl Render for MonthView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if std::mem::take(&mut self.check_installation) {
+        if let Launch::Smoke { probe } = std::mem::take(&mut self.launch) {
             self.demo = true;
-            cx.on_next_frame(window, |_, window, cx| Self::check_calendar(window, cx));
+            cx.on_next_frame(window, move |_, window, cx| {
+                Self::check_calendar(window, cx, probe)
+            });
         }
         let colors = self.mode.resolve(window.appearance(), self.accent);
         if !self.access.connected() {
@@ -262,16 +262,47 @@ impl Render for MonthView {
     }
 }
 
-fn main() {
-    #[cfg(not(debug_assertions))]
-    if std::env::args_os().any(|arg| arg == "--demo") {
-        eprintln!("Offline demo mode is only available in debug builds.");
-        std::process::exit(2);
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
+enum Launch {
+    #[default]
+    Normal,
+    Preview,
+    Smoke {
+        probe: bool,
+    },
+}
+
+fn launch_mode(args: &[std::ffi::OsString], debug: bool) -> Option<Launch> {
+    // Only the OS may add unrelated launch arguments. An invalid combination
+    // containing any offline flag must never fall through to key restoration.
+    match args {
+        [a] if a == "--demo" && debug => Some(Launch::Preview),
+        [a] if a == "--smoke-test" => Some(Launch::Smoke { probe: false }),
+        [a, b] if a == "--smoke-test" && b == "--probe-credentials" && debug => {
+            Some(Launch::Smoke { probe: true })
+        }
+        _ if args
+            .iter()
+            .any(|a| a == "--demo" || a == "--smoke-test" || a == "--probe-credentials") =>
+        {
+            None
+        }
+        _ => Some(Launch::Normal),
     }
+}
+
+fn main() {
+    let Some(launch) = launch_mode(
+        &std::env::args_os().skip(1).collect::<Vec<_>>(),
+        cfg!(debug_assertions),
+    ) else {
+        eprintln!("Unsupported Mogu test or preview options.");
+        std::process::exit(2);
+    };
     gpui_kit::application()
         .with_assets(gpui_kit::assets::Assets)
         .with_quit_mode(QuitMode::LastWindowClosed)
-        .run(|cx| {
+        .run(move |cx| {
             gpui_kit::init(cx);
             // Match the current UI until the language preference is loaded.
             set_locale("ko");
@@ -298,16 +329,10 @@ fn main() {
             match gpui_kit::open_window(options, cx, |window, cx| {
                 cx.new(|cx| {
                     let mut view = MonthView::new(today(), window, cx);
-                    #[cfg(debug_assertions)]
-                    if std::env::args_os()
-                        .nth(1)
-                        .is_some_and(|arg| arg == "--demo")
-                    {
-                        view.start_demo(window, cx);
-                        return view;
-                    }
-                    if !view.check_installation {
-                        view.restore(window, cx);
+                    match launch {
+                        Launch::Normal => view.restore(window, cx),
+                        Launch::Preview => view.start_demo(window, cx),
+                        Launch::Smoke { .. } => view.launch = launch,
                     }
                     view
                 })
