@@ -64,11 +64,9 @@ jobs:
       - name: Render, probe temporary system credentials, close and reopen
         run: python tools/smoke.py --probe-credentials
 
-      - name: Check Windows resources and build a debug MSI
-        if: runner.os == 'Windows'
+      - name: Build a debug installer and check app resources
         run: python packaging/package.py build --debug
 
-      - name: Install, launch twice and remove the debug MSI
-        if: runner.os == 'Windows'
+      - name: Verify installed calendar and normal startup twice
         timeout-minutes: 7
         run: python packaging/package.py verify --debug
