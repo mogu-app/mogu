@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mogu · Design</title>
+<style>
+*{box-sizing:border-box}
+body{--paper:#fff;--soft:#f5f5f3;--ink:#222322;--sub:#676966;--line:#e7e7e3;--error:#ad292f;
+ margin:0;background:var(--soft);color:var(--ink);font:14px/20px -apple-system,BlinkMacSystemFont,"Segoe UI","Apple SD Gothic Neo","Malgun Gothic",sans-serif}
+body.dark{color-scheme:dark;--paper:#1b1c1e;--soft:#292a2d;--ink:#f7f7f5;--sub:#b6b7ba;--line:#393a3e;--error:#ff979b}
+.dark img{filter:invert(1)}
+main{max-width:1120px;margin:auto;padding:32px 24px}
+header,nav,.row,.controls,.bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+header{gap:16px;margin-bottom:28px}img{width:112px}header span{border-left:1px solid var(--sub);padding-left:16px}
+.push{margin-left:auto}
+h1,h2,p{margin:0}h1{font-size:26px;line-height:34px;letter-spacing:-.5px}h2{font-size:20px;line-height:28px}
+small,code,.sub,dt{font-size:12px;line-height:18px;color:var(--sub)}
+button{background:var(--paper);color:inherit;border:1px solid var(--line);border-radius:8px;padding:7px 12px;min-height:36px;font:inherit;font-weight:500;cursor:pointer}
+button:hover{box-shadow:inset 0 0 0 1px var(--sub)}
+button:focus-visible{outline:2px solid var(--ink);outline-offset:2px;box-shadow:0 0 0 2px var(--paper)}
+button:active{transform:translateY(1px)}
+nav{padding:4px;background:var(--paper);border-radius:12px;gap:4px}
+nav button{border:0;display:flex;align-items:center;gap:8px;font-size:13px}
+nav [aria-pressed=true]{box-shadow:inset 0 0 0 2px var(--stroke);font-weight:650}
+i{width:18px;height:18px;border-radius:50%;border:1px solid #8885}
+.bar{margin:18px 0 12px}.bar code{margin-left:auto}
+section{border:1px solid var(--line);background:var(--paper);border-radius:16px;overflow:hidden}
+.layout{display:grid;grid-template-columns:minmax(0,1fr) 324px}
+.toolbar{padding:20px 20px 16px}.controls{margin-top:16px}
+.accent{background:var(--fill);color:var(--on);font-weight:600;border-color:transparent}
+.strip{display:grid;grid-template-columns:repeat(3,minmax(132px,1fr));overflow:auto}
+article{text-align:left;padding:6px;min-height:182px;border-top:1px solid var(--line);border-right:1px solid var(--line)}
+article:last-child{border-right:none}
+article .row{padding:2px 0 8px 4px}
+article b{display:grid;place-items:center;width:28px;height:28px;border-radius:50%}
+article .accent{box-shadow:inset 0 0 0 1px var(--stroke)}
+.picked{box-shadow:inset 0 0 0 2px var(--stroke)}
+.event{border:0;border-radius:6px;background:var(--soft);padding:0 6px;display:flex;align-items:center;gap:6px;min-height:24px;line-height:18px;font-size:12px;margin-bottom:2px;width:100%;text-align:left}
+.event span{text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
+.event small{flex:none;font-variant-numeric:tabular-nums}
+.event[aria-pressed=true]{box-shadow:inset 3px 0 var(--stroke);font-weight:650}
+aside{padding:20px;border-left:1px solid var(--line)}
+aside h2{margin:8px 0 16px}dl{display:grid;grid-template-columns:88px 1fr;gap:10px;margin:16px 0 20px}dd{margin:0}
+aside button{width:100%}
+.notice{border-top:1px solid var(--line);padding:12px 20px;color:var(--sub);min-height:60px}
+.error{color:var(--error)}
+footer{margin-top:12px;color:var(--sub);font-size:12px}
+@media(max-width:850px){.layout{grid-template-columns:1fr}aside{border:0;border-top:1px solid var(--line)}main{padding:16px}}
+</style>
+<main>
+<header><img src="../../logo/svg/mogu-logo-horizontal-black.svg" alt="Mogu"><span id="heading"></span>
+<button class="push" id="language"></button><button id="mode"></button></header>
+<nav id="swatches"></nav>
+<div class="bar"><strong id="sample"></strong><code id="values"></code></div>
+<section>
+<div class="layout">
+<div>
+<div class="toolbar"><div class="row"><h1 id="month"></h1><small id="caption" class="push"></small></div>
+<div class="controls"><button id="mine"></button><button id="all"></button><small class="push" id="count"></small></div></div>
+<div class="strip" id="days"></div>
+</div>
+<aside id="detail"></aside>
+</div>
+<div class="row notice" id="message" role="status"></div>
+</section>
+<footer id="hint"></footer>
+</main>
+<script>
+const $=id=>document.getElementById(id)
+const presets=[
+ ['버터 옐로우','Butter Yellow','#FFD84D','#886700'],
+ ['탠저린 오렌지','Tangerine Orange','#FF6B35','#B33C12'],
+ ['코랄 핑크','Coral Pink','#FF6B81','#BA3050'],
+ ['라임','Lime','#C1F45C','#51741A'],
+ ['라벤더','Lavender','#B8A1FF','#7051AD'],
+ ['모노크롬','Monochrome','#000000','#000000']
+]
+const issues=[
+ ['API-8','검색 응답 개선',17,'민지','Atlas'],
+ ['APP-1','월간 보기',18,'민지','Atlas'],
+ ['APP-2','Windows 배율 변경 시 한글 제목 잘림 수정',18,'민지','Boreal'],
+ ['API-12','오류 안내',18,'준','Atlas'],
+ ['APP-7','키보드 이동',19,'준','Boreal']
+]
+let en=false,dark=false,index=0,personal=true,chosen=2,failed=true
+const t=(a,b)=>en?b:a
+function fill(n){return n===5&&dark?'#FFFFFF':presets[n][2]}
+function draw(){
+ const focus=document.activeElement.id
+ const bg=fill(index),stroke=dark?bg:presets[index][3]
+ document.documentElement.lang=t('ko','en')
+ document.body.classList.toggle('dark',dark)
+ for(const [k,v] of Object.entries({fill:bg,stroke,on:bg==='#000000'?'#FFFFFF':'#161616'}))document.body.style.setProperty('--'+k,v)
+ $('heading').textContent=t('디자인 시스템','Design system')
+ $('language').textContent=t('English','한국어')
+ $('mode').textContent=dark?t('라이트로 전환','Light mode'):t('다크로 전환','Dark mode')
+ $('swatches').innerHTML=presets.map((p,i)=>'<button id="preset'+i+'" aria-pressed="'+(index===i)+'"><i style="background:'+fill(i)+'"></i>'+(index===i?'✓ ':'')+p[+en]+'</button>').join('')
+ $('sample').textContent=t('달력과 이슈 상세','Calendar and issue details')
+ $('values').textContent=t('채움 ','Fill ')+bg+t('  ·  테두리 ','  ·  Stroke ')+stroke
+ $('month').textContent=t('2026년 12월','December 2026')
+ $('caption').textContent=t('17–19일 발췌','Dec 17–19 excerpt')
+ for(const [id,on,label] of [['mine',personal,t('내 이슈','My issues')],['all',!personal,t('전체 이슈','All issues')]]){
+  $(id).className=on?'accent':''
+  $(id).textContent=(on?'✓ ':'')+label
+  $(id).setAttribute('aria-pressed',on)
+ }
+ const show=r=>!personal||r[3]==='민지'
+ if(!show(issues[chosen]))chosen=2
+ const issue=issues[chosen]
+ $('count').textContent=issues.filter(show).length+t('건',' issues')
+ $('days').innerHTML=[17,18,19].map((d,i)=>{
+  const head='<article class="'+(issue[2]===d?'picked':'')+'"><div class="row"><b class="'+(d===18?'accent':'')+'">'+d+'</b><small>'+t(['목','금','토'][i],['Thu','Fri','Sat'][i])+(d===18?t(' · 오늘',' · Today'):'')+'</small></div>'
+  return head+issues.map(([id,title,date],j)=>date===d&&show(issues[j])?'<button id="issue'+j+'" class="event" aria-pressed="'+(chosen===j)+'"><small>'+id+'</small><span>'+title+'</span></button>':'').join('')+'</article>'
+ }).join('')
+ $('detail').innerHTML='<small>'+issue[0]+'</small><h2>'+issue[1]+'</h2><dl>'+[
+ [t('마감일','Due date'),t('12월 '+issue[2]+'일','Dec '+issue[2])],
+ [t('담당자','Assignee'),issue[3]],[t('프로젝트','Project'),issue[4]],
+ [t('팀','Team'),issue[0].startsWith('API')?'서버':'앱'],[t('상태','Status'),'In Progress']
+ ].map(([k,v])=>'<dt>'+k+'</dt><dd>'+v+'</dd>').join('')+'</dl><button id="source" class="accent">'+t('Linear에서 열기','Open in Linear')+' ↗</button>'
+ $('message').innerHTML=failed?'<strong class="error">'+t('갱신 실패','Refresh failed')+'</strong>'+t('10:32에 확인한 결과입니다.','Showing results from 10:32.')+'<button class="push" id="retry">'+t('다시 시도','Retry')+'</button>':t('10:35에 갱신했습니다.','Updated at 10:35.')+'<button class="push" id="retry">'+t('실패 예시 보기','Show error')+'</button>'
+ $('hint').textContent=t('가상 데이터로 구성한 컴포넌트 예시입니다. 강조색, 언어, 테마와 이슈를 바꿔 보세요.','Component sample with fictional data. Change the accent, language, theme or issue.')
+ if(focus)$(focus)?.focus({preventScroll:true})
+}
+document.onclick=e=>{
+ const id=e.target.closest('button')?.id
+ if(!id)return
+ if(id==='source'){$('hint').textContent=t('예시 이슈이므로 외부 링크는 열리지 않습니다.','Sample issue. No external link is opened.');return}
+ if(id==='mode')dark=!dark
+ if(id==='language')en=!en
+ if(id==='mine'||id==='all')personal=id==='mine'
+ if(id==='retry')failed=!failed
+ if(id.startsWith('preset'))index=Number(id.slice(6))
+ if(id.startsWith('issue'))chosen=Number(id.slice(5))
+ draw()
+}
+draw()
+</script></html>
