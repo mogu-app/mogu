@@ -1,0 +1,8 @@
+[package]
+name = "mogu-core"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+mogu-calendar.workspace = true

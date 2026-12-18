@@ -1,0 +1,18 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/mogu-calendar",
+    "crates/mogu-core",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace.dependencies]
+chrono = { version = "0.4.45", default-features = false, features = ["std"] }
+mogu-calendar = { path = "crates/mogu-calendar" }
+
+[profile.dev.package."*"]
+debug = 0
