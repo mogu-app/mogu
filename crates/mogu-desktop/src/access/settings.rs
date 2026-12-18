@@ -40,19 +40,6 @@ impl Settings {
             .resolve(window.appearance(), Accent::default())
             .accent
             .apply(cx);
-        // The system appearance observer in MonthView reloads Kit's default
-        // colors. Reapply our accent after that reload, regardless of order.
-        cx.observe_window_appearance(window, |view, window, cx| {
-            if view.mode == Mode::System {
-                cx.defer_in(window, |view, window, cx| {
-                    view.mode
-                        .resolve(window.appearance(), view.accent)
-                        .accent
-                        .apply(cx);
-                });
-            }
-        })
-        .detach();
         let scroll = ScrollHandle::new();
         let close = cx.focus_handle().tab_stop(true);
         let mut focus = |section| {
@@ -97,18 +84,32 @@ impl MonthView {
         self.access.key.update(cx, |input, cx| {
             input.set_placeholder(tr("개인 API 키", "Personal API Key"), window, cx);
         });
+        self.update_theme(window.appearance(), window, cx);
+    }
+
+    pub(crate) fn appearance_changed(
+        &self,
+        system: WindowAppearance,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.mode == Mode::System {
+            self.update_theme(system, window, cx);
+            cx.notify();
+        }
+    }
+
+    fn update_theme(&self, system: WindowAppearance, window: &mut Window, cx: &mut Context<Self>) {
         let mode = match self.mode {
-            Mode::System => ThemeMode::from(window.appearance()),
+            Mode::System => ThemeMode::from(system),
             Mode::Light => ThemeMode::Light,
             Mode::Dark => ThemeMode::Dark,
         };
         if Theme::global(cx).mode != mode {
             Theme::change(mode, Some(window), cx);
         }
-        self.mode
-            .resolve(window.appearance(), self.accent)
-            .accent
-            .apply(cx);
+        // Changing Kit's theme resets its palette, so apply our preset last.
+        self.mode.resolve(system, self.accent).accent.apply(cx);
     }
 
     fn close_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -130,7 +131,6 @@ impl MonthView {
         };
         let close = tr("닫기", "Close");
         let disconnect = tr("연결 해제", "Disconnect");
-        #[cfg(any(test, debug_assertions))]
         let disconnect = if self.demo {
             tr("데모 종료", "End demo")
         } else {
@@ -153,6 +153,11 @@ impl MonthView {
                       accent: Option<Accent>| {
             control(id, label, focus, colors)
                 .aria_selected(selected)
+                .aria_toggled(if selected {
+                    Toggled::True
+                } else {
+                    Toggled::False
+                })
                 .rounded(px(12.))
                 .hover(|s| s.bg(colors.subtle))
                 .when(accent.is_some(), |s| s.w(px(212.)))
@@ -242,7 +247,6 @@ impl MonthView {
             .rounded(px(GAP))
             .hover(|s| s.bg(colors.subtle))
             .on_click(cx.listener(|view, _, window, cx| {
-                #[cfg(any(test, debug_assertions))]
                 if view.demo {
                     cx.quit();
                     return;

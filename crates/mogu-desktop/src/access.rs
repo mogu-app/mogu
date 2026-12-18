@@ -97,7 +97,6 @@ impl Access {
         self.error = Some(Failure::Linear(error));
     }
 
-    #[cfg(any(test, debug_assertions))]
     pub fn show_test_calendar(&mut self) {
         self.step = Step::Connected;
     }
@@ -165,7 +164,7 @@ impl MonthView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.access.step != Step::Form {
+        if self.demo || self.access.step != Step::Form {
             return;
         }
         let entered = if stored {
@@ -248,7 +247,6 @@ impl MonthView {
         if !matches!(self.access.step, Step::Confirm | Step::DeleteFailed) {
             return;
         }
-        #[cfg(any(test, debug_assertions))]
         if self.demo {
             cx.quit();
             return;
@@ -290,28 +288,39 @@ impl MonthView {
         cx.notify();
     }
 
-    pub(super) fn account_control(&self, colors: Palette, cx: &mut Context<Self>) -> Div {
+    pub(super) fn account_control(
+        &self,
+        compact: bool,
+        colors: Palette,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let label = tr("환경설정", "Settings");
+        let name = self
+            .board
+            .identity()
+            .map(|i| format!("{} · {}", i.workspace.name, i.viewer.name))
+            .unwrap_or_default();
         div()
             .flex()
             .items_center()
             .min_w_0()
+            .ml(px(GAP))
             .gap(px(GAP))
-            .child(
-                Type::Caption
-                    .apply(div())
-                    .min_w_0()
-                    .truncate()
-                    .text_color(colors.muted)
-                    .child(
-                        self.board
-                            .identity()
-                            .map(|i| format!("{} · {}", i.workspace.name, i.viewer.name))
-                            .unwrap_or_default(),
-                    ),
-            )
+            .when(!compact, |row| {
+                row.child(
+                    Type::Caption
+                        .apply(div())
+                        .min_w_0()
+                        .truncate()
+                        .text_color(colors.muted)
+                        .child(name.clone()),
+                )
+            })
             .child(
                 control("account", label, &self.access.secondary, colors)
+                    .when(!name.is_empty(), |s| {
+                        s.tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx))
+                    })
                     .flex_none()
                     .rounded(px(GAP))
                     .hover(|s| s.bg(colors.subtle))
@@ -497,6 +506,9 @@ impl MonthView {
             )
     }
 }
+
+#[cfg(test)]
+mod composition;
 
 #[cfg(test)]
 mod tests {

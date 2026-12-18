@@ -7,7 +7,6 @@ impl MonthView {
         return self.grid.opener.unwrap_or(|_| true);
         #[cfg(not(test))]
         {
-            #[cfg(debug_assertions)]
             if self.demo {
                 return |_| true;
             }

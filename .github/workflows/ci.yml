@@ -55,6 +55,9 @@ jobs:
       - name: Test
         run: cargo test --workspace --locked
 
+      - name: Record first frame and dense to empty month timings
+        run: cargo test -p mogu-desktop --locked acceptance::dense_and_empty_months -- --nocapture
+
       - name: Build
         run: cargo build --workspace --locked
 

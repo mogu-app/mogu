@@ -4,7 +4,6 @@
 mod access;
 mod connection;
 mod credentials;
-#[cfg(any(test, debug_assertions))]
 mod demo;
 mod filters;
 mod grid;
@@ -23,7 +22,6 @@ use theme::{Accent, BUTTON, DAY, GAP, INSET, Mode, Palette, Type};
 gpui_kit::actions!(mogu, [Quit]);
 
 struct MonthView {
-    #[cfg(any(test, debug_assertions))]
     demo: bool,
     calendar: Calendar,
     board: mogu_core::Board,
@@ -34,7 +32,7 @@ struct MonthView {
     grid: grid::Grid,
     refresh_focus: FocusHandle,
     recover_focus: FocusHandle,
-    close_after_frame: bool,
+    check_installation: bool,
     mode: Mode,
     accent: Accent,
     navigation_focus: [FocusHandle; 3],
@@ -134,14 +132,10 @@ fn button_face(label: &'static str, icon: Option<IconName>, colors: Palette) -> 
 impl MonthView {
     fn new(date: Date, window: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.observe_window_appearance(window, |view, window, cx| {
-            if matches!(view.mode, Mode::System) {
-                Theme::sync_system_appearance(Some(window), cx);
-                cx.notify();
-            }
+            view.appearance_changed(window.appearance(), window, cx);
         })
         .detach();
         Self {
-            #[cfg(any(test, debug_assertions))]
             demo: false,
             calendar: Calendar::new(date).expect("system date must fit a calendar grid"),
             board: mogu_core::Board::default(),
@@ -152,7 +146,7 @@ impl MonthView {
             grid: grid::Grid::default(),
             refresh_focus: cx.focus_handle().tab_stop(true),
             recover_focus: cx.focus_handle().tab_stop(true),
-            close_after_frame: std::env::args_os()
+            check_installation: std::env::args_os()
                 .nth(1)
                 .is_some_and(|arg| arg == "--smoke-test"),
             mode: Mode::default(),
@@ -160,6 +154,16 @@ impl MonthView {
             navigation_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
             day_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
         }
+    }
+
+    fn navigate(&mut self, action: Navigation, window: &mut Window, cx: &mut Context<Self>) {
+        let old = self.calendar.month;
+        self.calendar.navigate(action, today());
+        self.grid_changed(window, cx);
+        if self.calendar.month != old {
+            self.refresh(window, cx);
+        }
+        cx.notify();
     }
 
     fn navigation(
@@ -188,13 +192,7 @@ impl MonthView {
             .rounded(px(12.))
             .flex_none()
             .on_click(cx.listener(move |view, _, window, cx| {
-                let old = view.calendar.month;
-                view.calendar.navigate(action, today());
-                view.grid_changed(window, cx);
-                if view.calendar.month != old {
-                    view.refresh(window, cx);
-                }
-                cx.notify();
+                view.navigate(action, window, cx);
             }))
             .child(button_face(label, icon, colors))
     }
@@ -202,32 +200,9 @@ impl MonthView {
 
 impl Render for MonthView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if std::mem::take(&mut self.close_after_frame) {
-            window.on_next_frame(|window, cx| {
-                // Frame callbacks run before GPUI draws and presents. Force
-                // that work and close on a later turn of the UI event loop.
-                window.refresh();
-                window
-                    .spawn(cx, async |cx| {
-                        cx.background_executor()
-                            .timer(std::time::Duration::from_millis(100))
-                            .await;
-                        #[cfg(debug_assertions)]
-                        if std::env::args_os()
-                            .nth(2)
-                            .is_some_and(|a| a == "--probe-credentials")
-                            && credentials::probe(cx).await
-                        {
-                            let _ = std::fs::File::create_new("mogu-vault-ready");
-                        }
-                        let _ = cx.update(|window, _| {
-                            // The harness supplies a new directory. Never overwrite.
-                            let _ = std::fs::File::create_new("mogu-window-ready");
-                            window.remove_window();
-                        });
-                    })
-                    .detach();
-            });
+        if std::mem::take(&mut self.check_installation) {
+            self.demo = true;
+            cx.on_next_frame(window, |_, window, cx| Self::check_calendar(window, cx));
         }
         let colors = self.mode.resolve(window.appearance(), self.accent);
         if !self.access.connected() {
@@ -235,6 +210,7 @@ impl Render for MonthView {
         }
         let language = locale();
         let (title, label) = month_heading(self.calendar.month.first(), &language);
+        let compact = window.viewport_size().width < px(880.);
         let toolbar = div()
             .flex()
             .items_center()
@@ -264,11 +240,11 @@ impl Render for MonthView {
                 [Navigation::Previous, Navigation::Today, Navigation::Next]
                     .map(|action| self.navigation(action, colors, cx)),
             )
-            .child(div().flex_1())
+            .child(div().flex_1().min_w(px(GAP)))
             .when(self.board.identity().is_some(), |row| {
-                row.child(self.sync_bar(colors, cx))
+                row.child(self.sync_bar(compact, colors, cx))
             })
-            .child(self.account_control(colors, cx));
+            .child(self.account_control(compact, colors, cx));
 
         Type::Body
             .apply(div().font(theme::system_font()))
@@ -330,7 +306,7 @@ fn main() {
                         view.start_demo(window, cx);
                         return view;
                     }
-                    if !view.close_after_frame {
+                    if !view.check_installation {
                         view.restore(window, cx);
                     }
                     view
@@ -347,3 +323,6 @@ fn main() {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod acceptance;

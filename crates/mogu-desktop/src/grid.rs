@@ -4,6 +4,7 @@ use mogu_core::Issue;
 use std::collections::{HashMap, HashSet};
 
 mod panel;
+mod smoke;
 mod source;
 #[cfg(test)]
 mod tests;

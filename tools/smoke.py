@@ -1,4 +1,4 @@
-"""Start Mogu twice with no credentials and verify GPUI's first frame and exit."""
+"""Run Mogu's offline calendar check twice from fresh working directories."""
 
 import argparse
 from pathlib import Path
@@ -19,10 +19,12 @@ def smoke(binary, probe_credentials=False):
             subprocess.run(command, cwd=folder, timeout=45, check=True)
             if not (Path(folder) / "mogu-window-ready").is_file():
                 raise SystemExit("Mogu exited before confirming its first frame")
+            if not (Path(folder) / "mogu-calendar-ready").is_file():
+                raise SystemExit("Mogu did not complete the four calendar checks")
             if probe_credentials and not (Path(folder) / "mogu-vault-ready").is_file():
                 raise SystemExit("Temporary system credential check failed")
             elapsed = time.monotonic() - start
-            print(f"Mogu launch {attempt} rendered and exited in {elapsed:.2f} s")
+            print(f"Mogu launch {attempt} rendered ko/en × light/dark, exited in {elapsed:.2f} s")
 
 
 if __name__ == "__main__":
