@@ -184,7 +184,28 @@ fn keyboard_navigation_and_adjacent_day(cx: &mut TestAppContext) {
         window.press("tab", cx);
         assert_eq!(window.find("account").focused(), Some(true));
         window.press("enter", cx);
+        assert_eq!(window.find("settings-close").focused(), Some(true));
+        for id in [
+            "system",
+            "light",
+            "dark",
+            "butter-yellow",
+            "tangerine-orange",
+            "coral-pink",
+            "lime",
+            "lavender",
+            "monochrome",
+            "ko",
+            "en",
+            "disconnect",
+        ] {
+            window.press("tab", cx);
+            assert_eq!(window.find(id).focused(), Some(true), "{id}");
+        }
+        window.press("space", cx);
         assert_eq!(window.find("cancel").focused(), Some(true));
+        window.press("escape", cx);
+        assert_eq!(window.find("disconnect").focused(), Some(true));
         window.press("escape", cx);
         assert_eq!(window.find("account").focused(), Some(true));
         window.press("tab", cx);

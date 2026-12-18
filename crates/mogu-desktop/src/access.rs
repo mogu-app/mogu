@@ -6,6 +6,8 @@ use mogu_core::LoadError;
 use mogu_linear::LinearClient;
 use std::sync::Arc;
 
+mod settings;
+
 pub(super) fn tr(ko: &'static str, en: &'static str) -> &'static str {
     if is_english(&locale()) { en } else { ko }
 }
@@ -15,12 +17,14 @@ enum Step {
     Form,
     Checking,
     Connected,
+    Settings,
     Confirm,
     Deleting,
     DeleteFailed,
 }
 
 pub(super) struct Access {
+    settings: settings::Settings,
     key: Entity<InputState>,
     step: Step,
     error: Option<Failure>,
@@ -38,7 +42,7 @@ impl Access {
         let key = cx.new(|cx| {
             InputState::new(window, cx)
                 .masked(true)
-                .placeholder("Personal API Key")
+                .placeholder(tr("개인 API 키", "Personal API Key"))
         });
         cx.subscribe_in(&key, window, |view, _, event, window, cx| {
             if view.access.step != Step::Form {
@@ -58,6 +62,7 @@ impl Access {
         })
         .detach();
         Self {
+            settings: settings::Settings::new(window, cx),
             key,
             step: Step::Form,
             error: None,
@@ -121,7 +126,7 @@ pub(super) fn explanation(error: Failure) -> String {
             "Couldn’t remove your saved key. Try disconnecting again.",
         ),
         Failure::Linear(Unauthorized) => tr(
-            "키가 유효하지 않습니다. Personal API Key를 다시 입력해 주세요.",
+            "키가 유효하지 않습니다. 개인 API 키를 다시 입력해 주세요.",
             "Invalid key. Enter your Personal API Key again.",
         ),
         Failure::Linear(Forbidden) => tr(
@@ -286,13 +291,7 @@ impl MonthView {
     }
 
     pub(super) fn account_control(&self, colors: Palette, cx: &mut Context<Self>) -> Div {
-        let label = tr("연결 해제", "Disconnect");
-        #[cfg(any(test, debug_assertions))]
-        let label = if self.demo {
-            tr("데모 종료", "End demo")
-        } else {
-            label
-        };
+        let label = tr("환경설정", "Settings");
         div()
             .flex()
             .items_center()
@@ -307,7 +306,7 @@ impl MonthView {
                     .child(
                         self.board
                             .identity()
-                            .map(|i| i.workspace.name.clone())
+                            .map(|i| format!("{} · {}", i.workspace.name, i.viewer.name))
                             .unwrap_or_default(),
                     ),
             )
@@ -317,14 +316,8 @@ impl MonthView {
                     .rounded(px(GAP))
                     .hover(|s| s.bg(colors.subtle))
                     .on_click(cx.listener(|view, _, window, cx| {
-                        view.access.from_form = false;
-                        #[cfg(any(test, debug_assertions))]
-                        if view.demo {
-                            cx.quit();
-                            return;
-                        }
-                        view.access.step = Step::Confirm;
-                        window.focus(&view.access.secondary, cx);
+                        view.access.step = Step::Settings;
+                        window.focus(&view.access.settings.close, cx);
                         cx.notify();
                     }))
                     .child(Type::Button.apply(div()).p(px(GAP)).child(label)),
@@ -332,17 +325,21 @@ impl MonthView {
     }
 
     fn cancel_disconnect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.access.step = if self.access.from_form {
-            Step::Form
+        if self.access.from_form {
+            self.access.step = Step::Form;
+            window.focus(&self.access.secondary, cx);
         } else {
-            Step::Connected
-        };
-        window.focus(&self.access.secondary, cx);
+            self.access.step = Step::Settings;
+            window.focus(&self.access.settings.disconnect, cx);
+        }
         cx.notify();
     }
 
     pub(super) fn access_screen(&self, colors: Palette, cx: &mut Context<Self>) -> Div {
         let stage = self.access.step;
+        if stage == Step::Settings {
+            return self.settings_screen(colors, cx);
+        }
         let leaving = matches!(stage, Step::Confirm | Step::Deleting | Step::DeleteFailed);
         let busy = matches!(stage, Step::Checking | Step::Deleting);
         let heading = if leaving {
@@ -373,6 +370,7 @@ impl MonthView {
         let lang = tr("English", "한국어");
         let buttons = div()
             .flex()
+            .flex_wrap()
             .items_center()
             .gap(px(GAP))
             .when(!leaving && !busy, |bar| {
@@ -380,9 +378,9 @@ impl MonthView {
                     control("language", lang, &self.access.change_language, colors)
                         .rounded(px(GAP))
                         .hover(|s| s.bg(colors.subtle))
-                        .on_click(cx.listener(|view, _, _, cx| {
-                            set_locale(tr("en", "ko"));
-                            view.local.prefs.language = locale().to_string();
+                        .on_click(cx.listener(|view, _, window, cx| {
+                            view.local.prefs.language = tr("en", "ko").into();
+                            view.apply_preferences(window, cx);
                             view.persist(cx);
                             cx.notify();
                         }))
@@ -438,8 +436,6 @@ impl MonthView {
             .apply(div().font(theme::system_font()))
             .size_full()
             .flex()
-            .justify_center()
-            .items_center()
             .bg(colors.surface)
             .text_color(colors.text)
             .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
@@ -450,39 +446,54 @@ impl MonthView {
             }))
             .child(
                 div()
+                    .id("access-scroll")
+                    .overflow_y_scroll()
+                    .size_full()
                     .flex()
                     .flex_col()
-                    .w(px(384.))
-                    .gap(px(16.))
+                    .items_center()
+                    .p(px(16.))
                     .child(
-                        svg()
-                            .data(include_bytes!("../../../logo/svg/mogu-symbol-black.svg"))
-                            .text_color(colors.logo)
-                            .size(px(44.)),
-                    )
-                    .child(Type::Month.apply(div()).child(heading))
-                    .child(div().text_color(colors.muted).child(copy))
-                    .when(!leaving, |s| {
-                        s.child(
-                            Input::new(&self.access.key)
-                                .content_type(InputContentType::Password)
-                                .h(px(40.))
-                                .disabled(busy),
-                        )
-                    })
-                    .when(self.local.warning, |s| {
-                        s.child(div().text_color(colors.warning).child(tr(
-                            "기기 설정을 읽거나 저장하지 못했습니다.",
-                            "Couldn’t read or save settings.",
-                        )))
-                    })
-                    .when_some(
-                        self.access.error.filter(|_| stage != Step::Confirm),
-                        |s, error| {
-                            s.child(div().text_color(colors.error).child(explanation(error)))
-                        },
-                    )
-                    .child(buttons),
+                        div()
+                            .flex()
+                            .flex_none()
+                            .my_auto()
+                            .flex_col()
+                            .w_full()
+                            .max_w(px(384.))
+                            .gap(px(16.))
+                            .child(
+                                svg()
+                                    .data(include_bytes!("../../../logo/svg/mogu-symbol-black.svg"))
+                                    .text_color(colors.logo)
+                                    .size(px(44.)),
+                            )
+                            .child(Type::Month.apply(div()).child(heading))
+                            .child(div().text_color(colors.muted).child(copy))
+                            .when(!leaving, |s| {
+                                s.child(
+                                    Input::new(&self.access.key)
+                                        .content_type(InputContentType::Password)
+                                        .h(px(40.))
+                                        .disabled(busy),
+                                )
+                            })
+                            .when(self.local.warning, |s| {
+                                s.child(div().text_color(colors.warning).child(tr(
+                                    "기기 설정을 읽거나 저장하지 못했습니다.",
+                                    "Couldn’t read or save settings.",
+                                )))
+                            })
+                            .when_some(
+                                self.access.error.filter(|_| stage != Step::Confirm),
+                                |s, error| {
+                                    s.child(
+                                        div().text_color(colors.error).child(explanation(error)),
+                                    )
+                                },
+                            )
+                            .child(buttons),
+                    ),
             )
     }
 }
