@@ -2,6 +2,7 @@
 import argparse
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 
@@ -29,10 +30,14 @@ def check():
     if subprocess.run(["git", "show-ref", "--verify", "--quiet", "refs/heads/main"]).returncode == 0:
         commands.append(["git", "diff", "--check", "refs/heads/main...HEAD"])
     if Path("Cargo.toml").is_file():
+        # A standalone rustup install may not expose the Cargo and Clippy proxies.
+        if not shutil.which("cargo") and shutil.which("rustup"):
+            cargo = subprocess.check_output(["rustup", "which", "cargo"], text=True).strip()
+            os.environ["PATH"] = str(Path(cargo).parent) + os.pathsep + os.environ.get("PATH", "")
         commands.extend([
             ["cargo", "fmt", "--all", "--", "--check"],
-            ["cargo", "clippy", "--workspace", "--all-targets", "--", "-D", "warnings"],
-            ["cargo", "test", "--workspace"],
+            ["cargo", "clippy", "--locked", "--workspace", "--all-targets", "--", "-D", "warnings"],
+            ["cargo", "test", "--locked", "--workspace"],
         ])
     else:
         print("SKIP Cargo: no root Cargo.toml", flush=True)
