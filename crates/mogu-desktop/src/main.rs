@@ -1,6 +1,9 @@
 #![forbid(unsafe_code)]
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod access;
+mod connection;
+mod credentials;
 mod theme;
 
 use gpui_kit::component::{Icon, IconName, Theme, locale, set_locale, tooltip::Tooltip};
@@ -15,6 +18,8 @@ gpui_kit::actions!(mogu, [Quit]);
 
 struct MonthView {
     calendar: Calendar,
+    board: mogu_core::Board,
+    access: access::Access,
     close_after_frame: bool,
     mode: Mode,
     accent: Accent,
@@ -123,6 +128,8 @@ impl MonthView {
         .detach();
         Self {
             calendar: Calendar::new(date).expect("system date must fit a calendar grid"),
+            board: mogu_core::Board::default(),
+            access: access::Access::new(window, cx),
             close_after_frame: std::env::args_os()
                 .nth(1)
                 .is_some_and(|arg| arg == "--smoke-test"),
@@ -293,6 +300,14 @@ impl Render for MonthView {
                         cx.background_executor()
                             .timer(std::time::Duration::from_millis(100))
                             .await;
+                        #[cfg(debug_assertions)]
+                        if std::env::args_os()
+                            .nth(2)
+                            .is_some_and(|a| a == "--probe-credentials")
+                            && credentials::probe(cx).await
+                        {
+                            let _ = std::fs::File::create_new("mogu-vault-ready");
+                        }
                         let _ = cx.update(|window, _| {
                             // The harness supplies a new directory. Never overwrite.
                             let _ = std::fs::File::create_new("mogu-window-ready");
@@ -303,6 +318,9 @@ impl Render for MonthView {
             });
         }
         let colors = self.mode.resolve(window.appearance(), self.accent);
+        if !self.access.connected() {
+            return self.access_screen(colors, cx);
+        }
         let language = locale();
         let (title, label) = month_heading(self.calendar.month.first(), &language);
         let dates: Vec<_> = self.calendar.month.visible_dates().collect();
@@ -337,12 +355,7 @@ impl Render for MonthView {
                     .map(|action| self.navigation(action, colors, cx)),
             )
             .child(div().flex_1())
-            .child(
-                Type::Caption
-                    .apply(div())
-                    .text_color(colors.muted)
-                    .child("Linear 미연결"),
-            );
+            .child(self.account_control(colors, cx));
 
         let weekdays = Type::Caption
             .apply(div())
@@ -434,7 +447,13 @@ fn main() {
                 ..Default::default()
             };
             match gpui_kit::open_window(options, cx, |window, cx| {
-                cx.new(|cx| MonthView::new(today(), window, cx))
+                cx.new(|cx| {
+                    let mut view = MonthView::new(today(), window, cx);
+                    if !view.close_after_frame {
+                        view.authenticate(true, window, cx);
+                    }
+                    view
+                })
             }) {
                 Ok(_) => cx.activate(true),
                 Err(error) => {

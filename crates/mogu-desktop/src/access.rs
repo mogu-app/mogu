@@ -1,0 +1,442 @@
+use super::connection::{Failure, connect};
+use super::credentials::{StorageError, SystemVault, Vault, parse_key};
+use super::*;
+use gpui_kit::component::input::{Input, InputContentType, InputEvent, InputState};
+use mogu_core::LoadError;
+use mogu_linear::LinearClient;
+use std::sync::Arc;
+
+pub(super) fn tr(ko: &'static str, en: &'static str) -> &'static str {
+    if is_english(&locale()) { en } else { ko }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Step {
+    Form,
+    Checking,
+    Connected,
+    Confirm,
+    Deleting,
+    DeleteFailed,
+}
+
+pub(super) struct Access {
+    key: Entity<InputState>,
+    step: Step,
+    error: Option<Failure>,
+    retry_saved: bool,
+    submit: FocusHandle,
+    secondary: FocusHandle,
+    change_language: FocusHandle,
+    pub client: Option<Arc<LinearClient>>,
+}
+
+impl Access {
+    pub fn new(window: &mut Window, cx: &mut Context<MonthView>) -> Self {
+        let key = cx.new(|cx| {
+            InputState::new(window, cx)
+                .masked(true)
+                .placeholder("Personal API Key")
+        });
+        cx.subscribe_in(&key, window, |view, _, event, window, cx| {
+            if view.access.step != Step::Form {
+                return;
+            }
+            match event {
+                InputEvent::PressEnter { .. } => {
+                    view.authenticate(view.access.retry_saved, window, cx)
+                }
+                InputEvent::Change => {
+                    view.access.retry_saved = false;
+                    view.access.error = None;
+                    cx.notify();
+                }
+                _ => {}
+            }
+        })
+        .detach();
+        Self {
+            key,
+            step: Step::Form,
+            error: None,
+            retry_saved: false,
+            submit: cx.focus_handle().tab_stop(true),
+            secondary: cx.focus_handle().tab_stop(true),
+            change_language: cx.focus_handle().tab_stop(true),
+            client: None,
+        }
+    }
+
+    pub fn connected(&self) -> bool {
+        self.step == Step::Connected
+    }
+
+    #[cfg(test)]
+    pub fn show_test_calendar(&mut self) {
+        self.step = Step::Connected;
+    }
+
+    fn clear(&self, window: &mut Window, cx: &mut Context<MonthView>) {
+        self.key.update(cx, |input, cx| {
+            input.set_disabled(false, cx);
+            input.set_value("", window, cx);
+        });
+    }
+}
+
+fn explanation(error: Failure) -> String {
+    use LoadError::*;
+    match error {
+        Failure::Credentials(StorageError::Read) => tr(
+            "키를 읽을 수 없습니다. 기기의 자격 증명 저장소를 확인해 주세요.",
+            "Couldn’t read your key. Check your system credential store.",
+        ),
+        Failure::Credentials(StorageError::Save) => tr(
+            "키를 저장하지 못했습니다. 기기의 자격 증명 저장소를 확인하고 다시 시도해 주세요.",
+            "Couldn’t save your key. Check your system credential store and try again.",
+        ),
+        Failure::Credentials(StorageError::Delete) => tr(
+            "저장된 키를 지우지 못했습니다. 연결 해제를 다시 시도해 주세요.",
+            "Couldn’t remove your saved key. Try disconnecting again.",
+        ),
+        Failure::Linear(Unauthorized) => tr(
+            "키가 유효하지 않습니다. Personal API Key를 다시 입력해 주세요.",
+            "Invalid key. Enter your Personal API Key again.",
+        ),
+        Failure::Linear(Forbidden) => tr(
+            "읽기 권한이 없습니다. Linear에서 키 권한을 확인해 주세요.",
+            "Check that your key has read access in Linear.",
+        ),
+        Failure::Linear(Network) => tr(
+            "Linear에 연결할 수 없습니다. 네트워크를 확인하고 다시 시도해 주세요.",
+            "Can’t reach Linear. Check your connection and try again.",
+        ),
+        Failure::Linear(InvalidResponse) => tr(
+            "Linear 응답을 확인하지 못했습니다. 다시 시도해 주세요.",
+            "Couldn’t verify the response from Linear. Try again.",
+        ),
+        Failure::Linear(RateLimited {
+            retry_after_seconds: Some(s),
+        }) => {
+            return if is_english(&locale()) {
+                format!("Rate limit reached. Try again in {s} seconds.")
+            } else {
+                format!("요청 한도에 도달했습니다. {s}초 후 다시 시도해 주세요.")
+            };
+        }
+        Failure::Linear(RateLimited { .. }) => tr(
+            "요청 한도에 도달했습니다. 잠시 후 다시 시도해 주세요.",
+            "Rate limit reached. Try again later.",
+        ),
+    }
+    .into()
+}
+
+impl MonthView {
+    pub(super) fn authenticate(
+        &mut self,
+        stored: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.access.step != Step::Form {
+            return;
+        }
+        let entered = if stored {
+            None
+        } else if let Some(key) = parse_key(&self.access.key.read(cx).value()) {
+            Some(key)
+        } else {
+            self.access.error = Some(Failure::Linear(LoadError::Unauthorized));
+            self.access
+                .key
+                .update(cx, |input, cx| input.focus(window, cx));
+            cx.notify();
+            return;
+        };
+        self.access.error = None;
+        self.access.retry_saved = false;
+        self.access.step = Step::Checking;
+        let epoch = self.board.begin_session();
+        let executor = cx.background_executor().clone();
+        cx.spawn_in(window, async move |view, cx| {
+            let result = connect(&SystemVault::new(cx), entered, async move |key| {
+                executor
+                    .spawn(async move {
+                        let client = Arc::new(LinearClient::new(key));
+                        let identity = client.identity()?;
+                        Ok((client, identity))
+                    })
+                    .await
+            })
+            .await;
+            let _ = view.update_in(cx, |view, window, cx| {
+                if view.board.epoch() != epoch {
+                    return;
+                }
+                view.access.step = Step::Form;
+                match result {
+                    Ok(Some((client, identity))) => {
+                        view.access.clear(window, cx);
+                        if view.board.attach(epoch, identity, None) {
+                            view.access.client = Some(client);
+                            view.access.step = Step::Connected;
+                            view.calendar.navigate(Navigation::Today, today());
+                            window.focus(&view.navigation_focus[1], cx);
+                        }
+                    }
+                    Ok(None) => {}
+                    Err(error) => {
+                        if matches!(
+                            error,
+                            Failure::Linear(LoadError::Unauthorized | LoadError::Forbidden)
+                        ) {
+                            view.access.clear(window, cx);
+                        } else {
+                            view.access.retry_saved = stored;
+                        }
+                        view.access.error = Some(error);
+                    }
+                }
+                if !view.access.connected() {
+                    view.access.key.update(cx, |input, cx| {
+                        input.set_disabled(false, cx);
+                        input.focus(window, cx);
+                    });
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn disconnect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !matches!(self.access.step, Step::Confirm | Step::DeleteFailed) {
+            return;
+        }
+        let epoch = self.board.begin_session();
+        self.calendar.selected = None;
+        self.access.client = None;
+        self.access.step = Step::Deleting;
+        self.access.error = None;
+        self.access.clear(window, cx);
+        cx.spawn_in(window, async move |view, cx| {
+            let result = SystemVault::new(cx).erase().await;
+            let _ = view.update_in(cx, |view, window, cx| {
+                if view.board.epoch() != epoch {
+                    return;
+                }
+                match result {
+                    Ok(()) => {
+                        view.access.step = Step::Form;
+                        view.access
+                            .key
+                            .update(cx, |input, cx| input.focus(window, cx));
+                    }
+                    Err(error) => {
+                        view.access.error = Some(error.into());
+                        view.access.step = Step::DeleteFailed;
+                        window.focus(&view.access.submit, cx);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub(super) fn account_control(&self, colors: Palette, cx: &mut Context<Self>) -> Div {
+        let label = tr("연결 해제", "Disconnect");
+        div()
+            .flex()
+            .items_center()
+            .min_w_0()
+            .gap(px(GAP))
+            .child(
+                Type::Caption
+                    .apply(div())
+                    .min_w_0()
+                    .truncate()
+                    .text_color(colors.muted)
+                    .child(
+                        self.board
+                            .identity()
+                            .map(|i| i.workspace.name.clone())
+                            .unwrap_or_default(),
+                    ),
+            )
+            .child(
+                control("account", label, &self.access.secondary, colors)
+                    .flex_none()
+                    .rounded(px(GAP))
+                    .hover(|s| s.bg(colors.subtle))
+                    .on_click(cx.listener(|view, _, window, cx| {
+                        view.access.step = Step::Confirm;
+                        window.focus(&view.access.secondary, cx);
+                        cx.notify();
+                    }))
+                    .child(Type::Button.apply(div()).p(px(GAP)).child(label)),
+            )
+    }
+
+    fn cancel_disconnect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.access.step = Step::Connected;
+        window.focus(&self.access.secondary, cx);
+        cx.notify();
+    }
+
+    pub(super) fn access_screen(&self, colors: Palette, cx: &mut Context<Self>) -> Div {
+        let stage = self.access.step;
+        let leaving = matches!(stage, Step::Confirm | Step::Deleting | Step::DeleteFailed);
+        let busy = matches!(stage, Step::Checking | Step::Deleting);
+        let heading = if leaving {
+            tr("Linear 연결을 해제할까요?", "Disconnect Linear?")
+        } else {
+            tr("Linear 연결", "Connect to Linear")
+        };
+        let copy = if leaving {
+            tr(
+                "이 기기에서 저장한 키와 불러온 이슈가 삭제됩니다. Linear 원본은 유지됩니다.",
+                "Your key and loaded issues will be removed from this device. Linear stays unchanged.",
+            )
+        } else {
+            tr(
+                "개인 API 키로 내 이슈의 마감일을 확인하세요. 키는 기기의 보안 저장소에만 저장됩니다.",
+                "See your issue deadlines with a personal API key. Your key stays in this device’s secure credential store.",
+            )
+        };
+        let label = match stage {
+            Step::Confirm => tr("연결 해제", "Disconnect"),
+            Step::Deleting => tr("삭제 중…", "Removing…"),
+            Step::Checking => tr("연결 확인 중…", "Connecting…"),
+            _ if self.access.error.is_some() => tr("다시 시도", "Retry"),
+            _ => tr("연결", "Connect"),
+        };
+        let cancel = tr("취소", "Cancel");
+        let lang = tr("English", "한국어");
+        let buttons = div()
+            .flex()
+            .items_center()
+            .gap(px(GAP))
+            .when(!leaving && !busy, |bar| {
+                bar.child(
+                    control("language", lang, &self.access.change_language, colors)
+                        .rounded(px(GAP))
+                        .hover(|s| s.bg(colors.subtle))
+                        .on_click(cx.listener(|_, _, _, cx| {
+                            set_locale(tr("en", "ko"));
+                            cx.notify();
+                        }))
+                        .child(Type::Button.apply(div()).p(px(GAP)).child(lang)),
+                )
+            })
+            .child(div().flex_1())
+            .when(stage == Step::Confirm, |bar| {
+                bar.child(
+                    control("cancel", cancel, &self.access.secondary, colors)
+                        .rounded(px(GAP))
+                        .hover(|s| s.bg(colors.subtle))
+                        .on_click(
+                            cx.listener(|view, _, window, cx| view.cancel_disconnect(window, cx)),
+                        )
+                        .child(Type::Button.apply(div()).p(px(GAP)).child(cancel)),
+                )
+            })
+            .when_else(
+                busy,
+                |bar| bar.child(Type::Button.apply(div()).p(px(GAP)).child(label)),
+                |bar| {
+                    bar.child(
+                        control("continue", label, &self.access.submit, colors)
+                            .rounded(px(12.))
+                            .hover(|s| s.bg(colors.subtle))
+                            .on_click(cx.listener(move |view, _, window, cx| {
+                                if leaving {
+                                    view.disconnect(window, cx);
+                                } else {
+                                    view.authenticate(view.access.retry_saved, window, cx);
+                                }
+                            }))
+                            .child(button_face(label, None, colors)),
+                    )
+                },
+            );
+        Type::Body
+            .apply(div().font(theme::system_font()))
+            .size_full()
+            .flex()
+            .justify_center()
+            .items_center()
+            .bg(colors.surface)
+            .text_color(colors.text)
+            .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
+                if view.access.step == Step::Confirm && event.keystroke.key == "escape" {
+                    view.cancel_disconnect(window, cx);
+                    cx.stop_propagation();
+                }
+            }))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .w(px(384.))
+                    .gap(px(16.))
+                    .child(
+                        svg()
+                            .data(include_bytes!("../../../logo/svg/mogu-symbol-black.svg"))
+                            .text_color(colors.logo)
+                            .size(px(44.)),
+                    )
+                    .child(Type::Month.apply(div()).child(heading))
+                    .child(div().text_color(colors.muted).child(copy))
+                    .when(!leaving, |s| {
+                        s.child(
+                            Input::new(&self.access.key)
+                                .content_type(InputContentType::Password)
+                                .h(px(40.))
+                                .disabled(busy),
+                        )
+                    })
+                    .when_some(self.access.error, |s, error| {
+                        s.child(div().text_color(colors.error).child(explanation(error)))
+                    })
+                    .child(buttons),
+            )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Failure, LoadError, MonthView, today};
+    use gpui_kit::test::TestWindowExt;
+    use gpui_kit::{AppContext, TestAppContext, WindowOptions};
+
+    #[gpui_kit::test]
+    fn missing_key_stays_in_the_masked_form(cx: &mut TestAppContext) {
+        let (handle, view) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| MonthView::new(today(), window, cx))
+            })
+            .unwrap()
+        });
+        for scale in [1.25, 1.5, 2.] {
+            cx.simulate_window_scale_factor_change(handle, scale);
+            cx.update_window(handle, |_, window, cx| {
+                window.render_frame(cx);
+                assert_eq!(window.scale_factor(), scale);
+                assert!(view.read(cx).access.key.read(cx).presentation().is_masked());
+                window.click("continue", cx);
+                let view = view.read(cx);
+                assert!(view.board.identity().is_none() && view.access.client.is_none());
+                assert_eq!(
+                    view.access.error,
+                    Some(Failure::Linear(LoadError::Unauthorized))
+                );
+            })
+            .unwrap();
+        }
+    }
+}
