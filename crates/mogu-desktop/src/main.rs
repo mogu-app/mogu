@@ -203,17 +203,14 @@ impl Render for MonthView {
             .py(px(12.))
             .child(
                 svg()
-                    .data(include_bytes!(
-                        "../../../logo/svg/mogu-logo-horizontal-black.svg"
-                    ))
+                    .data(include_bytes!("../../../logo/svg/mogu-symbol-black.svg"))
                     .text_color(colors.logo)
-                    .w(px(90.))
-                    .h(px(29.)),
+                    .size(px(28.)),
             )
             .child(
                 Type::Month
                     .apply(div())
-                    .ml(px(24.))
+                    .ml(px(16.))
                     .mr(px(GAP))
                     .child(format!("{}년 {}월", first.year(), first.month())),
             )
