@@ -1,0 +1,181 @@
+use crate::parse_due_date;
+use LoadError::{InvalidResponse, Unauthorized};
+use mogu_calendar::DateRange;
+use mogu_core::{Identity, Issue, LoadError, Named};
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, HashSet},
+    sync::OnceLock,
+};
+use zeroize::Zeroizing;
+
+use crate::transport::{Transport, http};
+
+const IDENTITY: &str = "query Identity { viewer { id name } organization { id name } }";
+const ISSUES: &str = r#"query Calendar($first: TimelessDateOrDuration!, $last: TimelessDateOrDuration!, $after: String) {
+  viewer { id }
+  organization { id }
+  issues(first: 50, after: $after, includeArchived: false,
+         filter: { dueDate: { gte: $first, lte: $last } }) {
+    nodes {
+      id identifier title dueDate url
+      state { name }
+      team { id name }
+      assignee { id name }
+      project { id name }
+    }
+    pageInfo { hasNextPage endCursor }
+  }
+}"#;
+
+/// One immutable personal key per connection. Reuse the same client across reads.
+pub struct LinearClient {
+    key: Zeroizing<String>,
+    account: OnceLock<Identity>,
+    send: Transport,
+}
+
+impl LinearClient {
+    pub fn new(key: Zeroizing<String>) -> Self {
+        Self {
+            key,
+            account: OnceLock::new(),
+            send: http(),
+        }
+    }
+
+    /// Verify the current account and pin its IDs for the life of this client.
+    pub fn identity(&self) -> Result<Identity, LoadError> {
+        let data = self.read(IDENTITY, json!({}))?;
+        let identity = Identity {
+            viewer: named(&data["viewer"])?,
+            workspace: named(&data["organization"])?,
+        };
+        let pinned = self.account.get_or_init(|| identity.clone());
+        check_account(&data, pinned)?;
+        Ok(identity)
+    }
+
+    /// Read all pages before returning any issues. Verifies identity on first use.
+    /// The last record for each ID wins. Results are ordered by ID.
+    pub fn issues(&self, range: DateRange) -> Result<Vec<Issue>, LoadError> {
+        let first = range.first.to_string();
+        let last = range.last.to_string();
+        if first.len() != 10 || last.len() != 10 || range.first > range.last {
+            return Err(InvalidResponse);
+        }
+        if self.account.get().is_none() {
+            self.identity()?;
+        }
+        let account = self.account.get().ok_or(Unauthorized)?;
+        let mut cursors = HashSet::new();
+        let mut issues = BTreeMap::new();
+        let mut after: Option<String> = None;
+        loop {
+            let data = self.read(
+                ISSUES,
+                json!({"first": first, "last": last, "after": after}),
+            )?;
+            check_account(&data, account)?;
+            let connection = &data["issues"];
+            let nodes = connection["nodes"].as_array().ok_or(InvalidResponse)?;
+            let page = &connection["pageInfo"];
+            let more = page["hasNextPage"].as_bool().ok_or(InvalidResponse)?;
+            let cursor = page.get("endCursor").ok_or(InvalidResponse)?;
+            if !cursor.is_null() {
+                let next = required(page, "endCursor")?;
+                if !cursors.insert(next.to_owned()) {
+                    return Err(InvalidResponse);
+                }
+                after = Some(next.to_owned());
+            }
+            if more && (cursor.is_null() || nodes.is_empty()) {
+                return Err(InvalidResponse);
+            }
+            for node in nodes {
+                if let Some(issue) = issue(node, range)? {
+                    issues.insert(issue.id.clone(), issue);
+                } else {
+                    issues.remove(required(node, "id")?);
+                }
+            }
+            if !more {
+                return Ok(issues.into_values().collect());
+            }
+        }
+    }
+
+    fn read(&self, query: &'static str, variables: Value) -> Result<Value, LoadError> {
+        crate::transport::read(
+            &self.send,
+            &self.key,
+            json!({"query":query,"variables":variables}),
+        )
+    }
+}
+
+fn required<'a>(object: &'a Value, key: &str) -> Result<&'a str, LoadError> {
+    object[key]
+        .as_str()
+        .filter(|s| !s.trim().is_empty())
+        .ok_or(InvalidResponse)
+}
+
+fn check_account(data: &Value, account: &Identity) -> Result<(), LoadError> {
+    if required(&data["viewer"], "id")? != account.viewer.id
+        || required(&data["organization"], "id")? != account.workspace.id
+    {
+        return Err(Unauthorized);
+    }
+    Ok(())
+}
+
+fn named(value: &Value) -> Result<Named, LoadError> {
+    Ok(Named {
+        id: required(value, "id")?.into(),
+        name: required(value, "name")?.into(),
+    })
+}
+
+// Nullable fields must still be present in a complete GraphQL response.
+fn optional(node: &Value, key: &str) -> Result<Option<Named>, LoadError> {
+    match node.get(key).ok_or(InvalidResponse)? {
+        Value::Null => Ok(None),
+        value => named(value).map(Some),
+    }
+}
+
+fn issue(node: &Value, range: DateRange) -> Result<Option<Issue>, LoadError> {
+    let id = required(node, "id")?;
+    let identifier = required(node, "identifier")?;
+    let title = required(node, "title")?;
+    let state = required(&node["state"], "name")?;
+    let team = named(&node["team"])?;
+    let assignee = optional(node, "assignee")?;
+    let project = optional(node, "project")?;
+    let url = required(node, "url")?;
+    if !url.starts_with("https://linear.app/") || url.contains(char::is_whitespace) {
+        return Err(InvalidResponse);
+    }
+    if node.get("dueDate") == Some(&Value::Null) {
+        return Ok(None);
+    }
+    let due_date = parse_due_date(Some(required(node, "dueDate")?))
+        .map_err(|_| InvalidResponse)?
+        .filter(|date| range.contains(*date))
+        .ok_or(InvalidResponse)?;
+    Ok(Some(Issue {
+        id: id.into(),
+        identifier: identifier.into(),
+        title: title.into(),
+        due_date,
+        state: state.into(),
+        team,
+        assignee,
+        project,
+        url: url.into(),
+    }))
+}
+
+#[cfg(test)]
+mod tests;

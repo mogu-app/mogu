@@ -54,6 +54,6 @@ pub enum LoadError {
     Unauthorized,
     Forbidden,
     Network,
-    RateLimited,
+    RateLimited { retry_after_seconds: Option<u64> },
     InvalidResponse,
 }
