@@ -1,8 +1,11 @@
 //! Calendar arithmetic, independent of GPUI and Linear.
 #![forbid(unsafe_code)]
 
+mod holidays;
+
 pub use chrono::{Datelike, NaiveDate as Date};
 use chrono::{Days, Months};
+pub use holidays::{KoreanHoliday, korean_holidays};
 
 /// A complete, Sunday-first grid, including visible dates outside the month.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

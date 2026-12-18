@@ -3,10 +3,10 @@
 
 mod theme;
 
-use gpui_kit::component::{Icon, IconName, Theme, locale, set_locale};
+use gpui_kit::component::{Icon, IconName, Theme, locale, set_locale, tooltip::Tooltip};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use mogu_calendar::{Date, Datelike};
+use mogu_calendar::{Date, Datelike, KoreanHoliday, korean_holidays};
 use mogu_core::{Calendar, Navigation};
 use mogu_platform::today;
 use theme::{Accent, BUTTON, DAY, GAP, INSET, Mode, Palette, Type};
@@ -36,6 +36,37 @@ fn month_heading(date: Date, language: &str) -> (String, String) {
     (title, label)
 }
 
+fn holiday_label(date: Date, language: &str) -> Option<SharedString> {
+    use KoreanHoliday::*;
+    korean_holidays(date)
+        .map(|holiday| {
+            let (ko, en) = match holiday {
+                NewYear => ("신정", "New Year's Day"),
+                Seollal => ("설날", "Seollal"),
+                SeollalBreak => ("설날 연휴", "Seollal Holiday"),
+                IndependenceMovement => ("삼일절", "Independence Movement Day"),
+                Labor => ("노동절", "Labor Day"),
+                Children => ("어린이날", "Children's Day"),
+                Buddha => ("부처님오신날", "Buddha's Birthday"),
+                Memorial => ("현충일", "Memorial Day"),
+                Constitution => ("제헌절", "Constitution Day"),
+                Liberation => ("광복절", "Liberation Day"),
+                Chuseok => ("추석", "Chuseok"),
+                ChuseokBreak => ("추석 연휴", "Chuseok Holiday"),
+                NationalFoundation => ("개천절", "National Foundation Day"),
+                Hangul => ("한글날", "Hangul Day"),
+                Christmas => ("성탄절", "Christmas"),
+                Substitute => ("대체공휴일", "Substitute Holiday"),
+                Temporary => ("임시공휴일", "Temporary Holiday"),
+                PresidentialElection => ("대통령선거일", "Presidential Election"),
+                AssemblyElection => ("국회의원선거일", "National Assembly Election"),
+                LocalElection => ("지방선거일", "Local Elections"),
+            };
+            SharedString::from(if is_english(language) { en } else { ko })
+        })
+        .reduce(|a, b| format!("{a} · {b}").into())
+}
+
 // Reserve the outline and its gap even when focus is hidden. The inner
 // control keeps its own border, including when today is selected.
 fn control<I: Into<ElementId>, N: Into<SharedString>>(
@@ -55,7 +86,6 @@ fn control<I: Into<ElementId>, N: Into<SharedString>>(
         .border_color(transparent_black())
         .p(px(INSET))
         .focus_visible(|s| s.border_color(colors.focus))
-        .hover(|s| s.bg(colors.subtle))
         .active(|s| s.bg(colors.divider))
 }
 
@@ -115,6 +145,7 @@ impl MonthView {
             Navigation::Next => (2, "next", "다음 달", Some(IconName::ChevronRight)),
         };
         control(id, label, &self.navigation_focus[index], colors)
+            .hover(|s| s.bg(colors.subtle))
             .rounded(px(12.))
             .flex_none()
             .on_click(cx.listener(move |view, _, _, cx| {
@@ -129,23 +160,43 @@ impl MonthView {
         index: usize,
         date: Date,
         local_date: Date,
+        language: &str,
         colors: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let current = self.calendar.month.contains(date);
         let selected = self.calendar.selected == Some(date);
         let is_today = date == local_date;
-        let name = if is_today {
-            format!("오늘 {date}")
-        } else {
-            date.to_string()
+        let holiday = holiday_label(date, language);
+        let red = date.weekday().num_days_from_sunday() == 0 || holiday.is_some();
+        let ink = match (current, red) {
+            (true, false) => colors.text,
+            (true, true) => colors.holiday,
+            (false, false) => colors.adjacent_text,
+            (false, true) => colors.adjacent_holiday,
         };
+        let mut name = date.to_string();
+        if is_today {
+            name.insert_str(
+                0,
+                if is_english(language) {
+                    "Today "
+                } else {
+                    "오늘 "
+                },
+            );
+        }
+        if let Some(label) = &holiday {
+            name.push_str(", ");
+            name.push_str(label);
+        }
         let number = div()
             .flex()
             .items_center()
             .justify_center()
-            .h(px(DAY))
-            .when(current || is_today, |s| s.w(px(DAY)))
+            .size(px(DAY))
+            .flex_none()
+            .when(!current && !is_today, |s| s.font_weight(FontWeight::NORMAL))
             .when(is_today, |s| {
                 s.rounded_full()
                     .bg(colors.accent.fill)
@@ -164,13 +215,27 @@ impl MonthView {
             } else {
                 transparent_black().into()
             })
-            .when(!current, |s| s.text_color(colors.muted))
+            .text_color(ink)
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .when(!current, |s| s.child(format!("{}/", date.month())))
-                    .child(number),
+                    .justify_between()
+                    .gap(px(4.))
+                    .child(number)
+                    .when_some(holiday, |row, label| {
+                        row.child(
+                            Type::Caption
+                                .apply(div())
+                                .id(("holiday", index))
+                                .min_w_0()
+                                .truncate()
+                                .child(label.clone())
+                                .tooltip(move |window, cx| {
+                                    Tooltip::new(label.clone()).build(window, cx)
+                                }),
+                        )
+                    }),
             );
         control(
             date.num_days_from_ce(),
@@ -179,6 +244,14 @@ impl MonthView {
             colors,
         )
         .aria_selected(selected)
+        .when(!current, |s| s.bg(colors.adjacent))
+        .hover(|s| {
+            s.bg(if current {
+                colors.subtle
+            } else {
+                colors.surface
+            })
+        })
         .flex_1()
         .h_full()
         .min_w_0()
@@ -279,7 +352,15 @@ impl Render for MonthView {
             .text_color(colors.muted)
             .children(
                 ["일", "월", "화", "수", "목", "금", "토"]
-                    .map(|name| div().flex_1().text_center().child(name)),
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, name)| {
+                        div()
+                            .flex_1()
+                            .text_center()
+                            .when(i == 0, |s| s.text_color(colors.holiday))
+                            .child(name)
+                    }),
             );
 
         Type::Body
@@ -310,7 +391,14 @@ impl Render for MonthView {
                                     .flex_1()
                                     .min_w_0()
                                     .bg(colors.surface)
-                                    .child(self.cell(row * 7 + col, day, local_date, colors, cx))
+                                    .child(self.cell(
+                                        row * 7 + col,
+                                        day,
+                                        local_date,
+                                        &language,
+                                        colors,
+                                        cx,
+                                    ))
                             }))
                     })),
             )

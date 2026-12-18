@@ -87,6 +87,82 @@ fn month_buttons_stay_in_place_across_month_and_year_changes(cx: &mut TestAppCon
 }
 
 #[gpui_kit::test]
+fn adjacent_dates_keep_their_own_holidays_and_background_across_navigation(
+    cx: &mut TestAppContext,
+) {
+    let christmas = Date::from_ymd_opt(2026, 12, 25).unwrap();
+    let new_year = Date::from_ymd_opt(2027, 1, 1).unwrap();
+    let (handle, view) = open(cx, christmas);
+    cx.update_window(handle, |_, window, cx| {
+        for mode in [Mode::Light, Mode::Dark] {
+            view.update(cx, |view, cx| {
+                view.mode = mode;
+                cx.notify();
+            });
+            window.render_frame(cx);
+            let palette = mode.resolve(window.appearance(), Accent::default());
+            for (date, suffix, adjacent) in [
+                (
+                    Date::from_ymd_opt(2026, 11, 29).unwrap(),
+                    "2026-11-29",
+                    true,
+                ),
+                (christmas, "2026-12-25, 성탄절", false),
+                (new_year, "2027-01-01, 신정", true),
+            ] {
+                let cell = window.find(date.num_days_from_ce());
+                assert!(cell.label().unwrap().ends_with(suffix));
+                let center = cell.bounds().scale(window.scale_factor()).center();
+                assert_eq!(
+                    window
+                        .painted_quads()
+                        .iter()
+                        .any(|q| q.background.as_solid() == Some(palette.adjacent.into())
+                            && q.bounds.contains(&center)),
+                    adjacent
+                );
+            }
+        }
+        window.click(new_year.num_days_from_ce(), cx);
+        assert_eq!(view.read(cx).calendar.selected, Some(new_year));
+        assert!(view.read(cx).calendar.month.contains(christmas));
+        window.click("next", cx);
+        window.render_frame(cx);
+        let jan = window.find(new_year.num_days_from_ce());
+        assert!(jan.label().unwrap().ends_with("2027-01-01, 신정"));
+        let center = jan.bounds().scale(window.scale_factor()).center();
+        let dark = Mode::Dark.resolve(window.appearance(), Accent::default());
+        assert!(
+            !window
+                .painted_quads()
+                .iter()
+                .any(|q| q.background.as_solid() == Some(dark.adjacent.into())
+                    && q.bounds.contains(&center))
+        );
+    })
+    .unwrap();
+}
+
+#[test]
+fn holiday_names_follow_the_language_without_changing_the_country() {
+    use super::holiday_label;
+    let overlap = Date::from_ymd_opt(2025, 5, 5).unwrap();
+    assert_eq!(
+        holiday_label(overlap, "ko-KR").as_deref(),
+        Some("어린이날 · 부처님오신날")
+    );
+    assert_eq!(
+        holiday_label(overlap, "en-US").as_deref(),
+        Some("Children's Day · Buddha's Birthday")
+    );
+    assert_eq!(
+        holiday_label(overlap.succ_opt().unwrap(), "ko").as_deref(),
+        Some("대체공휴일")
+    );
+    assert!(holiday_label(Date::from_ymd_opt(2026, 12, 6).unwrap(), "ko").is_none());
+}
+
+#[gpui_kit::test]
 fn keyboard_navigation_and_adjacent_day(cx: &mut TestAppContext) {
     let date = Date::from_ymd_opt(2026, 12, 1).unwrap();
     let (handle, view) = open(cx, date);
@@ -238,10 +314,18 @@ fn contrast_and_non_accent_roles_are_preserved() {
                 base
             );
             assert!(contrast(p.accent.fill, p.accent.foreground) >= 4.5);
-            for bg in [p.surface, p.subtle] {
+            for bg in [p.surface, p.subtle, p.adjacent] {
                 assert!(contrast(p.accent.stroke, bg) >= 3.);
                 assert!(contrast(p.focus, bg) >= 3.);
-                for fg in [p.text, p.muted, p.warning, p.error] {
+                for fg in [
+                    p.text,
+                    p.muted,
+                    p.warning,
+                    p.error,
+                    p.holiday,
+                    p.adjacent_text,
+                    p.adjacent_holiday,
+                ] {
                     assert!(contrast(fg, bg) >= 4.5);
                 }
             }
