@@ -3,8 +3,7 @@ use gpui_kit::{
 };
 use std::sync::LazyLock;
 
-#[derive(Clone, Copy, Default)]
-#[allow(dead_code)] // Explicit choices become user-selectable in Settings.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Mode {
     #[default]
     System,
@@ -12,8 +11,7 @@ pub enum Mode {
     Dark,
 }
 
-#[derive(Clone, Copy, Default)]
-#[allow(dead_code)] // Settings will supply the non-default presets.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Accent {
     #[default]
     ButterYellow,
@@ -47,6 +45,20 @@ pub struct Palette {
     pub focus: Rgba,
     pub logo: Rgba,
     pub accent: Highlight,
+}
+
+impl Highlight {
+    pub fn apply(self, cx: &mut gpui_kit::App) {
+        gpui_kit::component::Theme::update(cx, |theme| {
+            theme.primary = self.fill.into();
+            theme.primary_foreground = self.foreground.into();
+            theme.button_primary = theme.primary;
+            theme.button_primary_foreground = theme.primary_foreground;
+            theme.accent = theme.primary;
+            theme.accent_foreground = theme.primary_foreground;
+            theme.ring = self.stroke.into();
+        });
+    }
 }
 
 impl Mode {

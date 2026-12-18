@@ -26,17 +26,8 @@ function Test-MoguExecutable([string]$Path) {
     } finally {
         $reader.Dispose()
     }
-    # ExtractIconEx with a negative index selects the exact icon resource ID.
-    Add-Type -Name Icons -Namespace Mogu -MemberDefinition @'
-        [System.Runtime.InteropServices.DllImport("shell32.dll", CharSet=System.Runtime.InteropServices.CharSet.Unicode)]
-        public static extern uint ExtractIconEx(string path, int index, out IntPtr large, IntPtr small, uint count);
-        [System.Runtime.InteropServices.DllImport("user32.dll")]
-        public static extern bool DestroyIcon(IntPtr icon);
-'@
-    $icon = [IntPtr]::Zero
-    if ([Mogu.Icons]::ExtractIconEx($Path, -1, [ref]$icon, [IntPtr]::Zero, 1) -ne 1 -or
-        $icon -eq [IntPtr]::Zero) { throw "Missing executable icon 1" }
-    [void][Mogu.Icons]::DestroyIcon($icon)
+    & $Python "$PSScriptRoot\windows_icon.py" $Path
+    if ($LASTEXITCODE -ne 0) { throw "Mogu icon verification failed" }
 }
 
 if ($Action -eq 'build') {
@@ -63,8 +54,21 @@ function Invoke-MoguInstaller([string]$Operation) {
 }
 
 $exe = Join-Path $env:ProgramFiles 'Mogu\mogu.exe'
-if ($env:GITHUB_ACTIONS -ne 'true' -or (Test-Path -LiteralPath $exe)) {
+if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or
+    (Test-Path -LiteralPath (Split-Path -Parent $exe))) {
     throw "MSI verification requires a clean GitHub runner"
+}
+# A previous version may have been installed to a custom directory.
+Add-Type -Name Installer -Namespace Mogu -MemberDefinition @'
+    [System.Runtime.InteropServices.DllImport("msi.dll", CharSet=System.Runtime.InteropServices.CharSet.Unicode)]
+    public static extern uint MsiEnumRelatedProducts(string code, uint reserved, uint index,
+        System.Text.StringBuilder product);
+'@
+[xml]$source = Get-Content -LiteralPath "$PSScriptRoot\Mogu.wxs" -Raw
+$upgrade = ([Guid]$source.Wix.Product.UpgradeCode).ToString('B').ToUpperInvariant()
+$product = [System.Text.StringBuilder]::new(39)
+if ([Mogu.Installer]::MsiEnumRelatedProducts($upgrade, 0, 0, $product) -ne 259) {
+    throw "Cannot confirm the absence of existing Mogu installations"
 }
 Invoke-MoguInstaller '/i'
 try {

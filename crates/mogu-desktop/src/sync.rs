@@ -18,6 +18,17 @@ pub(super) struct LocalSettings {
     revision: u64,
 }
 
+#[cfg(test)]
+impl LocalSettings {
+    pub(super) fn use_test_writer(
+        &mut self,
+        cx: &App,
+        save: impl Fn(&Preferences) -> bool + Send + 'static,
+    ) {
+        self.writer = Some(start_writer(cx, save));
+    }
+}
+
 type Write = (Preferences, oneshot::Sender<bool>);
 
 fn start_writer(
@@ -61,7 +72,7 @@ impl MonthView {
             let _ = view.update_in(cx, |view, window, cx| {
                 view.local.warning = prefs.is_err();
                 view.local.prefs = prefs.unwrap_or_default();
-                set_locale(&view.local.prefs.language);
+                view.apply_preferences(window, cx);
                 view.access.form();
                 view.authenticate(true, window, cx);
             });
