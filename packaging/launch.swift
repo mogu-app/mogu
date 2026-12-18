@@ -16,7 +16,7 @@ guard env["GITHUB_ACTIONS"] == "true", env["RUNNER_ENVIRONMENT"] == "github-host
 let executable = URL(fileURLWithPath: CommandLine.arguments[1]).resolvingSymlinksInPath()
 
 func hasWindow(_ pid: pid_t) -> Bool {
-    guard let windows = CGWindowListCopyWindowInfo(.optionAll, kCGNullWindowID)
+    guard let windows = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID)
         as? [[String: Any]] else { return false }
     return windows.contains { row in
         guard row[kCGWindowOwnerPID as String] as? pid_t == pid,
