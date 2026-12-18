@@ -19,7 +19,7 @@ pub(super) struct Grid {
     last_cell: Option<CellFocus>,
     panel_focus: Option<panel::PanelFocus>,
     #[cfg(test)]
-    opener: Option<fn(&str) -> bool>,
+    pub(super) opener: Option<fn(&str) -> bool>,
 }
 
 #[derive(PartialEq)]

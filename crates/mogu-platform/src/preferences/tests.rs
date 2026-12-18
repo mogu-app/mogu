@@ -10,6 +10,21 @@ fn fixture() -> (tempfile::TempDir, PathBuf) {
     (dir, path)
 }
 
+#[test]
+fn unfinished_disconnect_survives_preferences_replacement_and_reopening() {
+    let (_dir, path) = fixture();
+    let marker = || DisconnectMarker::in_directory(path.parent().unwrap());
+    assert!(!marker().pending().unwrap());
+    marker().begin().unwrap();
+    marker().begin().unwrap();
+    assert_eq!(fs::metadata(&marker().0).unwrap().len(), 0);
+    Preferences::default().save_to(&path).unwrap();
+    assert!(marker().pending().unwrap());
+    marker().finish().unwrap();
+    assert!(!marker().pending().unwrap());
+    assert!(path.is_file());
+}
+
 fn identity(workspace: &str, viewer: &str) -> Identity {
     let named = |id: &str| Named {
         id: id.into(),

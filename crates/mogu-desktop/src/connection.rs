@@ -69,7 +69,8 @@ mod tests {
             self.writes.set(self.writes.get() + 1);
             Ok(())
         }
-
+    }
+    impl FakeVault {
         async fn erase(&self) -> Result<(), StorageError> {
             self.require(StorageError::Delete)?;
             self.item.replace(None);

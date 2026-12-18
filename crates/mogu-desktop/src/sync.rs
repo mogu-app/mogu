@@ -80,21 +80,20 @@ impl MonthView {
         .detach();
     }
 
-    pub(super) fn persist(&mut self, cx: &mut Context<Self>) {
-        let Some(writer) = &self.local.writer else {
-            return;
-        };
+    fn enqueue_save(&mut self) -> Option<oneshot::Receiver<bool>> {
+        let writer = self.local.writer.as_ref()?;
         let (reply, result) = oneshot::channel();
         self.local.revision += 1;
-        let revision = self.local.revision;
-        if writer
-            .unbounded_send((self.local.prefs.clone(), reply))
-            .is_err()
-        {
-            self.local.warning = true;
-            cx.notify();
+        // A closed writer drops the reply and the receiver reports failure.
+        let _ = writer.unbounded_send((self.local.prefs.clone(), reply));
+        Some(result)
+    }
+
+    pub(super) fn persist(&mut self, cx: &mut Context<Self>) {
+        let Some(result) = self.enqueue_save() else {
             return;
-        }
+        };
+        let revision = self.local.revision;
         cx.spawn(async move |view, cx| {
             let success = result.await.unwrap_or(false);
             let _ = view.update(cx, |view, cx| {
@@ -107,14 +106,14 @@ impl MonthView {
         .detach();
     }
 
-    pub(super) fn clear_account(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn clear_account(&mut self) -> Option<oneshot::Receiver<bool>> {
         self.request_lifetime = None;
         if let Some(identity) = self.board.identity() {
             self.local.prefs.clear_filters(identity);
         } else {
             self.local.prefs.clear_last_filters();
         }
-        self.persist(cx);
+        self.enqueue_save()
     }
 
     pub(super) fn apply_filters(

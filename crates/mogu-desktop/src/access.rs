@@ -1,11 +1,16 @@
 use super::connection::{Failure, connect};
-use super::credentials::{StorageError, SystemVault, Vault, parse_key};
+use super::credentials::{StorageError, parse_key};
+#[cfg(not(test))]
+use super::credentials::{SystemVault, remove_key};
 use super::*;
 use gpui_kit::component::input::{Input, InputContentType, InputEvent, InputState};
 use mogu_core::LoadError;
 use mogu_linear::LinearClient;
+use mogu_platform::DisconnectMarker;
 use std::sync::Arc;
 
+#[cfg(test)]
+mod scenarios;
 mod settings;
 
 pub(super) fn tr(ko: &'static str, en: &'static str) -> &'static str {
@@ -24,6 +29,8 @@ enum Step {
 }
 
 pub(super) struct Access {
+    #[cfg(test)]
+    fixture: scenarios::Fixture,
     settings: settings::Settings,
     key: Entity<InputState>,
     step: Step,
@@ -38,6 +45,13 @@ pub(super) struct Access {
 }
 
 impl Access {
+    fn marker(&self) -> std::io::Result<DisconnectMarker> {
+        #[cfg(not(test))]
+        return DisconnectMarker::local();
+        #[cfg(test)]
+        Ok(self.fixture.marker())
+    }
+
     pub fn new(window: &mut Window, cx: &mut Context<MonthView>) -> Self {
         let key = cx.new(|cx| {
             InputState::new(window, cx)
@@ -62,6 +76,8 @@ impl Access {
         })
         .detach();
         Self {
+            #[cfg(test)]
+            fixture: scenarios::Fixture::default(),
             settings: settings::Settings::new(window, cx),
             key,
             step: Step::Form,
@@ -122,8 +138,8 @@ pub(super) fn explanation(error: Failure) -> String {
             "Couldn’t save your key. Check your system credential store and try again.",
         ),
         Failure::Credentials(StorageError::Delete) => tr(
-            "저장된 키를 지우지 못했습니다. 연결 해제를 다시 시도해 주세요.",
-            "Couldn’t remove your saved key. Try disconnecting again.",
+            "연결 해제가 완료되지 않았습니다. 다시 시도해 주세요.",
+            "Disconnect didn’t finish. Try disconnecting again.",
         ),
         Failure::Linear(Unauthorized) => tr(
             "키가 유효하지 않습니다. 개인 API 키를 다시 입력해 주세요.",
@@ -184,17 +200,39 @@ impl MonthView {
         self.access.retry_saved = false;
         self.access.step = Step::Checking;
         let epoch = self.board.begin_session();
+        let marker = self.access.marker();
         let executor = cx.background_executor().clone();
+        #[cfg(test)]
+        let fixture = self.access.fixture.clone();
         cx.spawn_in(window, async move |view, cx| {
-            let result = connect(&SystemVault::new(cx), entered, async move |key| {
-                executor
-                    .spawn(async move {
-                        let client = Arc::new(LinearClient::new(key));
-                        let identity = client.identity()?;
-                        Ok((client, identity))
-                    })
-                    .await
-            })
+            #[cfg(not(test))]
+            let vault = SystemVault::new(cx);
+            #[cfg(test)]
+            let vault = fixture.clone();
+            let result = async {
+                if stored {
+                    let pending = executor
+                        .spawn(async move { marker.and_then(|m| m.pending()) })
+                        .await
+                        .map_err(|_| StorageError::Read)?;
+                    if pending {
+                        return Err(Failure::Credentials(StorageError::Delete));
+                    }
+                }
+                connect(&vault, entered, async move |key| {
+                    executor
+                        .spawn(async move {
+                            #[cfg(not(test))]
+                            let client = Arc::new(LinearClient::new(key));
+                            #[cfg(test)]
+                            let client = Arc::new(fixture.client(key));
+                            let identity = client.identity()?;
+                            Ok((client, identity))
+                        })
+                        .await
+                })
+                .await
+            }
             .await;
             let _ = view.update_in(cx, |view, window, cx| {
                 if view.board.epoch() != epoch {
@@ -218,6 +256,11 @@ impl MonthView {
                         }
                     }
                     Ok(None) => view.access.saved_key = false,
+                    Err(error @ Failure::Credentials(StorageError::Delete)) => {
+                        view.access.step = Step::DeleteFailed;
+                        view.access.error = Some(error);
+                        window.focus(&view.access.submit, cx);
+                    }
                     Err(error) => {
                         view.access.saved_key |= stored;
                         if matches!(
@@ -231,7 +274,7 @@ impl MonthView {
                         view.access.error = Some(error);
                     }
                 }
-                if !view.access.connected() {
+                if view.access.step == Step::Form {
                     view.access.key.update(cx, |input, cx| {
                         input.set_disabled(false, cx);
                         input.focus(window, cx);
@@ -253,7 +296,11 @@ impl MonthView {
             cx.quit();
             return;
         }
-        self.clear_account(cx);
+        // Publish the empty marker before returning to the event loop. GPUI
+        // may stop waiting for outstanding OS operations during shutdown.
+        let marker = self.access.marker();
+        let marked = marker.as_ref().is_ok_and(|m| m.begin().is_ok());
+        let cleared = self.clear_account();
         let epoch = self.board.begin_session();
         self.calendar.selected = None;
         self.grid_changed(window, cx);
@@ -261,8 +308,23 @@ impl MonthView {
         self.access.step = Step::Deleting;
         self.access.error = None;
         self.access.clear(window, cx);
+        #[cfg(not(test))]
+        let removal = remove_key(cx);
+        #[cfg(test)]
+        let removal = self.access.fixture.remove(cx);
+        let executor = cx.background_executor().clone();
         cx.spawn_in(window, async move |view, cx| {
-            let result = SystemVault::new(cx).erase().await;
+            let result = async {
+                removal.await?;
+                if !cleared.ok_or(StorageError::Delete)?.await.unwrap_or(false) || !marked {
+                    return Err(StorageError::Delete);
+                }
+                executor
+                    .spawn(async move { marker.and_then(|m| m.finish()) })
+                    .await
+                    .map_err(|_| StorageError::Delete)
+            }
+            .await;
             let _ = view.update_in(cx, |view, window, cx| {
                 if view.board.epoch() != epoch {
                     return;

@@ -36,6 +36,26 @@ pub struct LinearClient {
 }
 
 impl LinearClient {
+    /// Exercise serialization and response validation without exposing headers
+    /// or constructing an HTTP agent in downstream integration tests.
+    #[cfg(feature = "test-support")]
+    pub fn offline(
+        respond: impl Fn(Value) -> Result<Value, LoadError> + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            key: Zeroizing::new("fixture".into()),
+            account: OnceLock::new(),
+            send: Box::new(move |request| {
+                let payload =
+                    serde_json::from_slice(request.body()).map_err(|_| InvalidResponse)?;
+                let response = respond(payload)?;
+                ureq::http::Response::builder()
+                    .body(ureq::Body::builder().data(response.to_string()))
+                    .map_err(|_| InvalidResponse)
+            }),
+        }
+    }
+
     pub fn new(key: Zeroizing<String>) -> Self {
         Self {
             key,
