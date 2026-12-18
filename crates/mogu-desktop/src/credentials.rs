@@ -1,5 +1,6 @@
 //! One machine-local entry. This identifier must not overlap a browser login.
-use gpui_kit::AsyncApp;
+use futures::FutureExt;
+use gpui_kit::{App, AsyncApp, Task};
 use zeroize::Zeroizing;
 
 pub type Key = Zeroizing<String>;
@@ -16,7 +17,6 @@ pub enum StorageError {
 pub trait Vault {
     async fn read(&self) -> Result<Option<Key>, StorageError>;
     async fn save(&self, key: &Key) -> Result<(), StorageError>;
-    async fn erase(&self) -> Result<(), StorageError>;
 }
 
 pub struct SystemVault<'a> {
@@ -66,19 +66,37 @@ impl Vault for SystemVault<'_> {
             .await
             .map_err(|_| StorageError::Save)
     }
+}
 
-    async fn erase(&self) -> Result<(), StorageError> {
-        // A missing item is an error on Windows. In all cases check that the
-        // store can actually confirm removal before reporting success.
-        let _ = self
-            .app
-            .update(|cx| cx.delete_credentials(self.target))
-            .await;
-        match self.read().await {
+// Dispatch before the click handler returns. Closing the last window must
+// not cancel the OS operation or require another UI turn to start it.
+fn finish_on_quit<T: 'static>(cx: &App, task: Task<T>) -> impl Future<Output = ()> + use<T> {
+    let done = task.map(|_| ()).shared();
+    let shutdown = done.clone();
+    cx.on_app_quit(move |_| shutdown.clone()).detach();
+    done
+}
+
+fn remove(cx: &App, target: &str) -> Task<Result<(), StorageError>> {
+    let pending = finish_on_quit(cx, cx.delete_credentials(target));
+    let target = target.to_owned();
+    cx.spawn(async move |app| {
+        pending.await;
+        // Windows reports a missing entry as an error. Require a successful
+        // read-back confirming absence before leaving the disconnect screen.
+        let vault = SystemVault {
+            app,
+            target: &target,
+        };
+        match vault.read().await {
             Ok(None) => Ok(()),
             _ => Err(StorageError::Delete),
         }
-    }
+    })
+}
+
+pub fn remove_key(cx: &App) -> Task<Result<(), StorageError>> {
+    remove(cx, TARGET)
 }
 
 /// Used by the debug CI launcher only. No real user entry is opened.
@@ -98,12 +116,31 @@ pub async fn probe(app: &AsyncApp) -> bool {
     let sample = Zeroizing::new(String::from("synthetic-credential"));
     let passed = temporary.save(&sample).await.is_ok()
         && matches!(temporary.read().await, Ok(Some(value)) if value == sample);
-    temporary.erase().await.is_ok() && passed
+    app.update(|cx| remove(cx, &target)).await.is_ok() && passed
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[gpui_kit::test]
+    fn shutdown_keeps_an_already_requested_removal_alive(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::AppContext;
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+        let completed = Arc::new(AtomicBool::new(false));
+        let result = completed.clone();
+        cx.update(|cx| {
+            let pending = cx.background_spawn(async move {
+                result.store(true, Ordering::SeqCst);
+            });
+            drop(finish_on_quit(cx, pending));
+        });
+        cx.quit();
+        assert!(completed.load(Ordering::SeqCst));
+    }
 
     #[test]
     fn discard_foreign_and_invalid_entries_without_echoing_their_contents() {

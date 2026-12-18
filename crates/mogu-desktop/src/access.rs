@@ -1,5 +1,5 @@
 use super::connection::{Failure, connect};
-use super::credentials::{StorageError, SystemVault, Vault, parse_key};
+use super::credentials::{StorageError, SystemVault, parse_key, remove_key};
 use super::*;
 use gpui_kit::component::input::{Input, InputContentType, InputEvent, InputState};
 use mogu_core::LoadError;
@@ -261,8 +261,9 @@ impl MonthView {
         self.access.step = Step::Deleting;
         self.access.error = None;
         self.access.clear(window, cx);
+        let removal = remove_key(cx);
         cx.spawn_in(window, async move |view, cx| {
-            let result = SystemVault::new(cx).erase().await;
+            let result = removal.await;
             let _ = view.update_in(cx, |view, window, cx| {
                 if view.board.epoch() != epoch {
                     return;
