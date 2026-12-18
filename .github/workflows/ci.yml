@@ -60,3 +60,11 @@ jobs:
 
       - name: Render, probe temporary system credentials, close and reopen
         run: python tools/smoke.py --probe-credentials
+
+      - name: Check Windows resources and build a debug MSI
+        if: runner.os == 'Windows'
+        run: python packaging/package.py build --debug
+
+      - name: Install, launch twice and remove the debug MSI
+        if: runner.os == 'Windows'
+        run: python packaging/package.py verify --debug
