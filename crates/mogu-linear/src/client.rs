@@ -3,7 +3,10 @@ use LoadError::{InvalidResponse, Unauthorized};
 use mogu_calendar::DateRange;
 use mogu_core::{Identity, Issue, LoadError, Named};
 use serde_json::{Value, json};
-use std::{collections::HashSet, sync::OnceLock};
+use std::{
+    collections::{BTreeMap, HashSet},
+    sync::OnceLock,
+};
 use zeroize::Zeroizing;
 
 use crate::transport::{Transport, http};
@@ -54,6 +57,7 @@ impl LinearClient {
     }
 
     /// Read all pages before returning any issues. Verifies identity on first use.
+    /// The last record for each ID wins. Results are ordered by ID.
     pub fn issues(&self, range: DateRange) -> Result<Vec<Issue>, LoadError> {
         let first = range.first.to_string();
         let last = range.last.to_string();
@@ -64,9 +68,8 @@ impl LinearClient {
             self.identity()?;
         }
         let account = self.account.get().ok_or(Unauthorized)?;
-        let mut seen = HashSet::new();
         let mut cursors = HashSet::new();
-        let mut issues = Vec::new();
+        let mut issues = BTreeMap::new();
         let mut after: Option<String> = None;
         loop {
             let data = self.read(
@@ -90,14 +93,14 @@ impl LinearClient {
                 return Err(InvalidResponse);
             }
             for node in nodes {
-                if let Some(issue) = issue(node, range)?
-                    && seen.insert(issue.id.clone())
-                {
-                    issues.push(issue);
+                if let Some(issue) = issue(node, range)? {
+                    issues.insert(issue.id.clone(), issue);
+                } else {
+                    issues.remove(required(node, "id")?);
                 }
             }
             if !more {
-                return Ok(issues);
+                return Ok(issues.into_values().collect());
             }
         }
     }

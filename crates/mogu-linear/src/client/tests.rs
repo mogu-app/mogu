@@ -105,6 +105,41 @@ fn complete_read_preserves_names_and_dates_and_deduplicates() {
 }
 
 #[test]
+fn later_page_replaces_the_entire_issue_when_the_deadline_moves() {
+    let first = vec![node("B", "2026-12-26"), node("A", "2026-12-24")];
+    let mut moved = node("A", "2026-12-25");
+    moved["title"] = json!("변경된 제목");
+    let client = mock(vec![
+        login(),
+        response(200, page(first, true, Some("c1"))),
+        response(200, page(vec![moved], false, Some("c2"))),
+    ]);
+    let issues = client.issues(range()).unwrap();
+    assert_eq!(issues.len(), 2);
+    let updated = issues.iter().find(|issue| issue.id == "A").unwrap();
+    assert_eq!(updated.due_date.to_string(), "2026-12-25");
+    assert_eq!(updated.title, "변경된 제목");
+    assert_eq!(issues[0].id, "A");
+    assert_eq!(issues[1].id, "B");
+}
+
+#[test]
+fn later_page_removes_only_the_issue_with_a_cleared_deadline() {
+    let a = node("A", "2026-12-24");
+    let mut cleared = a.clone();
+    cleared["dueDate"] = Value::Null;
+    let first = vec![a, node("B", "2026-12-26")];
+    let client = mock(vec![
+        login(),
+        response(200, page(first, true, Some("c1"))),
+        response(200, page(vec![cleared], false, Some("c2"))),
+    ]);
+    let issues = client.issues(range()).unwrap();
+    assert_eq!(issues.len(), 1);
+    assert_eq!(issues[0].id, "B");
+}
+
+#[test]
 fn empty_calendar_is_a_success() {
     assert!(
         mock(vec![login(), response(200, page(vec![], false, None))])
