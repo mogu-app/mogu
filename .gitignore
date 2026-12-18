@@ -1,0 +1,10 @@
+# Private planning in the main worktree and per-worktree notes
+/docs/local
+/.scratch
+
+# Local development
+.DS_Store
+/target/
+.env
+.env.*
+!.env.example
