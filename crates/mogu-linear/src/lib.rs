@@ -1,11 +1,23 @@
-//! Read-only Linear data conversion. No credentials or transport are needed here.
+//! Blocking, read-only Linear adapter. Call from a background thread.
 #![forbid(unsafe_code)]
+
+mod client;
+mod transport;
+pub use client::LinearClient;
 
 use chrono::{NaiveDate, ParseError};
 
 /// A missing deadline is different from an invalid API response.
 pub fn parse_due_date(raw: Option<&str>) -> Result<Option<NaiveDate>, ParseError> {
-    raw.map(str::parse).transpose()
+    raw.map(|value| {
+        let date: NaiveDate = value.parse()?;
+        if value.len() != 10 || date.to_string() != value {
+            // Chrono accepts unpadded dates and keeps ParseError constructors private.
+            return "".parse();
+        }
+        Ok(date)
+    })
+    .transpose()
 }
 
 #[cfg(test)]
