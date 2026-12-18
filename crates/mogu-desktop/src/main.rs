@@ -15,6 +15,7 @@ gpui_kit::actions!(mogu, [Quit]);
 
 struct MonthView {
     calendar: Calendar,
+    close_after_frame: bool,
     mode: Mode,
     accent: Accent,
     navigation_focus: [FocusHandle; 3],
@@ -92,6 +93,9 @@ impl MonthView {
         .detach();
         Self {
             calendar: Calendar::new(date).expect("system date must fit a calendar grid"),
+            close_after_frame: std::env::args_os()
+                .nth(1)
+                .is_some_and(|arg| arg == "--smoke-test"),
             mode: Mode::default(),
             accent: Accent::default(),
             navigation_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
@@ -206,6 +210,25 @@ impl MonthView {
 
 impl Render for MonthView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if std::mem::take(&mut self.close_after_frame) {
+            window.on_next_frame(|window, cx| {
+                // Frame callbacks run before GPUI draws and presents. Force
+                // that work and close on a later turn of the UI event loop.
+                window.refresh();
+                window
+                    .spawn(cx, async |cx| {
+                        cx.background_executor()
+                            .timer(std::time::Duration::from_millis(100))
+                            .await;
+                        let _ = cx.update(|window, _| {
+                            // The harness supplies a new directory. Never overwrite.
+                            let _ = std::fs::File::create_new("mogu-window-ready");
+                            window.remove_window();
+                        });
+                    })
+                    .detach();
+            });
+        }
         let colors = self.mode.resolve(window.appearance(), self.accent);
         let language = locale();
         let (title, label) = month_heading(self.calendar.month.first(), &language);
