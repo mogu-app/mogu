@@ -9,8 +9,10 @@ use mogu_linear::LinearClient;
 use mogu_platform::DisconnectMarker;
 use std::sync::Arc;
 
+mod oauth;
 #[cfg(test)]
 mod scenarios;
+mod screen;
 mod settings;
 
 pub(super) fn tr(ko: &'static str, en: &'static str) -> &'static str {
@@ -21,6 +23,9 @@ pub(super) fn tr(ko: &'static str, en: &'static str) -> &'static str {
 enum Step {
     Form,
     Checking,
+    Consent,
+    Waiting,
+    RestoreFailed,
     Connected,
     Settings,
     Confirm,
@@ -33,6 +38,12 @@ pub(super) struct Access {
     fixture: scenarios::Fixture,
     settings: settings::Settings,
     key: Entity<InputState>,
+    id: Entity<InputState>,
+    browser: oauth::Browser,
+    scroll: ScrollHandle,
+    advanced: FocusHandle,
+    personal: FocusHandle,
+    remove: FocusHandle,
     step: Step,
     error: Option<Failure>,
     retry_saved: bool,
@@ -59,7 +70,7 @@ impl Access {
                 .placeholder(tr("개인 API 키", "Personal API Key"))
         });
         cx.subscribe_in(&key, window, |view, _, event, window, cx| {
-            if view.access.step != Step::Form {
+            if view.access.step != Step::Form || !view.access.browser.personal {
                 return;
             }
             match event {
@@ -75,7 +86,44 @@ impl Access {
             }
         })
         .detach();
+        let id = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("Client ID")
+                .validate(|text, _| {
+                    text.is_empty() || mogu_platform::Preferences::public_client_id(text)
+                })
+        });
+        cx.subscribe_in(&id, window, |view, _, event, window, cx| {
+            if view.access.browser.advanced && matches!(event, InputEvent::PressEnter { .. }) {
+                view.start_browser(window, cx);
+            }
+        })
+        .detach();
+        let scroll = ScrollHandle::new();
+        let mut link_focus = || {
+            let handle = cx.focus_handle().tab_stop(true);
+            let scroll = scroll.clone();
+            cx.on_focus(&handle, window, move |view, _, cx| {
+                if !view.access.connected() {
+                    scroll.scroll_to_bottom();
+                    cx.notify();
+                }
+            })
+            .detach();
+            handle
+        };
+        let advanced = link_focus();
+        let personal = link_focus();
+        let remove = link_focus();
+        let change_language = link_focus();
+        let secondary = link_focus();
         Self {
+            scroll,
+            id,
+            browser: oauth::Browser::default(),
+            advanced,
+            personal,
+            remove,
             #[cfg(test)]
             fixture: scenarios::Fixture::default(),
             settings: settings::Settings::new(window, cx),
@@ -86,14 +134,18 @@ impl Access {
             saved_key: false,
             from_form: false,
             submit: cx.focus_handle().tab_stop(true),
-            secondary: cx.focus_handle().tab_stop(true),
-            change_language: cx.focus_handle().tab_stop(true),
+            secondary,
+            change_language,
             client: None,
         }
     }
 
     pub fn connected(&self) -> bool {
         self.step == Step::Connected
+    }
+
+    pub fn changing_grant(&self) -> bool {
+        self.client.is_some() && matches!(self.step, Step::Waiting | Step::Checking)
     }
 
     pub fn checking(&mut self) {
@@ -105,12 +157,22 @@ impl Access {
     }
 
     pub fn expire(&mut self, error: LoadError, window: &mut Window, cx: &mut Context<MonthView>) {
-        self.client = None;
+        self.cancel_browser();
+        if let Some(client) = self.client.take() {
+            client.disconnect();
+        }
+        self.browser.advanced = false;
+        self.browser.personal = !self.browser_session();
         self.step = Step::Form;
         self.retry_saved = false;
         self.clear(window, cx);
-        self.key.update(cx, |entry, cx| entry.focus(window, cx));
-        self.error = Some(Failure::Linear(error));
+        if self.browser_session() {
+            window.focus(&self.submit, cx);
+            self.error = Some(Failure::OAuth(mogu_oauth::Error::Reauthorize));
+        } else {
+            self.key.update(cx, |entry, cx| entry.focus(window, cx));
+            self.error = Some(Failure::Linear(error));
+        }
     }
 
     pub fn show_test_calendar(&mut self) {
@@ -127,7 +189,44 @@ impl Access {
 
 pub(super) fn explanation(error: Failure) -> String {
     use LoadError::*;
+    use mogu_oauth::Error;
     match error {
+        Failure::OAuth(e) => match e {
+            Error::ClientId => tr(
+                "공개 Client ID만 입력하세요. 키나 비밀값은 사용할 수 없습니다.",
+                "Enter only the public Client ID. Never enter keys or secrets.",
+            ),
+            Error::Denied => tr(
+                "승인을 거절했습니다. 필요할 때 다시 요청하세요.",
+                "Permission denied. You can try again later.",
+            ),
+            Error::Cancelled => tr("연결 요청을 취소했습니다.", "Authorization canceled."),
+            Error::Timeout => tr(
+                "승인 시간이 지났습니다. 다시 시도하세요.",
+                "Authorization timed out. Try again.",
+            ),
+            Error::AccountMismatch => tr(
+                "같은 사용자와 워크스페이스로 승인하세요.",
+                "Approve with the same user and workspace.",
+            ),
+            Error::Reauthorize => tr(
+                "연결이 만료되었습니다. 연결 해제 후 다시 승인하세요.",
+                "Access expired. Disconnect and authorize again.",
+            ),
+            Error::Storage => tr(
+                "저장소와 Client ID를 확인하고 다른 Mogu 창을 닫은 후 다시 시도하세요.",
+                "Check storage and the Client ID. Close other Mogu windows and retry.",
+            ),
+            Error::Loopback => tr(
+                "기기에서 승인을 받을 수 없습니다. 47821 포트를 확인하세요.",
+                "Cannot receive approval. Check local port 47821.",
+            ),
+            Error::RateLimited => tr("잠시 후 다시 시도하세요.", "Rate limited. Try again later."),
+            _ => tr(
+                "승인에 실패했습니다. 브라우저와 네트워크를 확인하고 다시 시도하세요.",
+                "Authorization failed. Check the browser and network, then retry.",
+            ),
+        },
         Failure::Credentials(StorageError::Read) => tr(
             "키를 읽을 수 없습니다. 기기의 자격 증명 저장소를 확인해 주세요.",
             "Couldn’t read your key. Check your system credential store.",
@@ -174,13 +273,32 @@ pub(super) fn explanation(error: Failure) -> String {
 }
 
 impl MonthView {
+    pub(super) fn request_edit_access(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.demo
+            || !matches!(self.access.step, Step::Connected | Step::Settings)
+            || !self.access.client.as_ref().is_some_and(|c| !c.can_edit())
+            || self.board.identity().is_none()
+        {
+            return;
+        }
+        self.access.error = None;
+        self.access.step = Step::Consent;
+        self.access.browser.advanced = false;
+        window.focus(&self.access.secondary, cx);
+        cx.notify();
+    }
+
     pub(super) fn authenticate(
         &mut self,
         stored: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.demo || self.access.step != Step::Form {
+        if self.demo
+            || self.access.step != Step::Form
+            || self.access.browser_session()
+            || self.access.browser.blocked
+        {
             return;
         }
         let entered = if stored {
@@ -242,17 +360,7 @@ impl MonthView {
                     Ok(Some((client, identity))) => {
                         view.access.saved_key = true;
                         view.access.clear(window, cx);
-                        let saved = view.local.prefs.filters(&identity);
-                        if view.local.prefs.select_account(&identity) {
-                            view.persist(cx);
-                        }
-                        if view.board.attach(epoch, identity, saved) {
-                            view.access.client = Some(client);
-                            view.access.step = Step::Connected;
-                            view.calendar.navigate(Navigation::Today, today());
-                            window.focus(&view.navigation_focus[1], cx);
-                            view.refresh(window, cx);
-                        }
+                        view.attach_client(client, identity, false, window, cx);
                     }
                     Ok(None) => view.access.saved_key = false,
                     Err(error @ Failure::Credentials(StorageError::Delete)) => {
@@ -261,6 +369,7 @@ impl MonthView {
                         window.focus(&view.access.submit, cx);
                     }
                     Err(error) => {
+                        view.access.browser.personal = true;
                         view.access.saved_key |= stored;
                         if matches!(
                             error,
@@ -273,7 +382,9 @@ impl MonthView {
                         view.access.error = Some(error);
                     }
                 }
-                if view.access.step == Step::Form {
+                if view.access.step == Step::Form && !view.access.browser.personal {
+                    window.focus(&view.access.submit, cx);
+                } else if view.access.step == Step::Form {
                     view.access.key.update(cx, |input, cx| {
                         input.set_disabled(false, cx);
                         input.focus(window, cx);
@@ -284,6 +395,33 @@ impl MonthView {
         })
         .detach();
         cx.notify();
+    }
+
+    fn attach_client(
+        &mut self,
+        client: Arc<LinearClient>,
+        identity: mogu_core::Identity,
+        preserve_month: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(old) = self.access.client.replace(client) {
+            old.disconnect();
+        }
+        if !preserve_month {
+            self.calendar.navigate(Navigation::Today, today());
+        }
+        self.request_lifetime = None;
+        let epoch = self.board.begin_session();
+        let saved = self.local.prefs.filters(&identity);
+        if self.local.prefs.select_account(&identity) {
+            self.persist(cx);
+        }
+        self.board.attach(epoch, identity, saved);
+        self.grid_changed(window, cx);
+        self.access.step = Step::Connected;
+        window.focus(&self.navigation_focus[1], cx);
+        self.refresh(window, cx);
     }
 
     fn disconnect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -302,7 +440,12 @@ impl MonthView {
         let epoch = self.board.begin_session();
         self.calendar.selected = None;
         self.grid_changed(window, cx);
-        self.access.client = None;
+        if let Some(client) = self.access.client.take() {
+            client.disconnect();
+        }
+        let previous_warning =
+            self.access.step == Step::DeleteFailed && self.access.browser.remote_warning;
+        let browser = self.access.remove_browser(self.client_id(), cx);
         self.access.step = Step::Deleting;
         self.access.error = None;
         self.access.clear(window, cx);
@@ -312,7 +455,12 @@ impl MonthView {
         let removal = self.access.fixture.remove(cx);
         let executor = cx.background_executor().clone();
         cx.spawn_in(window, async move |view, cx| {
+            let remote = browser.await;
+            // Local deletion can fail after the remote token was discarded.
+            // A retry cannot revoke that token or clear its warning.
+            let warn = previous_warning || matches!(remote, Ok(false));
             let result = async {
+                remote.map_err(|_| StorageError::Delete)?;
                 removal.await?;
                 if !cleared.ok_or(StorageError::Delete)?.await.unwrap_or(false) || !marked {
                     return Err(StorageError::Delete);
@@ -320,7 +468,8 @@ impl MonthView {
                 executor
                     .spawn(async move { marker.and_then(|m| m.finish()) })
                     .await
-                    .map_err(|_| StorageError::Delete)
+                    .map_err(|_| StorageError::Delete)?;
+                Ok::<_, StorageError>(())
             }
             .await;
             let _ = view.update_in(cx, |view, window, cx| {
@@ -329,15 +478,16 @@ impl MonthView {
                 }
                 match result {
                     Ok(()) => {
+                        view.access.browser = oauth::Browser::default();
+                        view.access.browser.remote_warning = warn;
                         view.access.step = Step::Form;
                         view.access.saved_key = false;
                         view.access.retry_saved = false;
                         view.access.from_form = false;
-                        view.access
-                            .key
-                            .update(cx, |input, cx| input.focus(window, cx));
+                        window.focus(&view.access.submit, cx);
                     }
                     Err(error) => {
+                        view.access.browser.remote_warning = warn;
                         view.access.error = Some(error.into());
                         view.access.step = Step::DeleteFailed;
                         window.focus(&view.access.submit, cx);
@@ -387,174 +537,12 @@ impl MonthView {
     fn cancel_disconnect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.access.from_form {
             self.access.step = Step::Form;
-            window.focus(&self.access.secondary, cx);
+            window.focus(&self.access.remove, cx);
         } else {
             self.access.step = Step::Settings;
             window.focus(&self.access.settings.disconnect, cx);
         }
         cx.notify();
-    }
-
-    pub(super) fn access_screen(&self, colors: Palette, cx: &mut Context<Self>) -> Div {
-        let stage = self.access.step;
-        if stage == Step::Settings {
-            return self.settings_screen(colors, cx);
-        }
-        let leaving = matches!(stage, Step::Confirm | Step::Deleting | Step::DeleteFailed);
-        let busy = matches!(stage, Step::Checking | Step::Deleting);
-        let heading = if leaving {
-            tr("Linear 연결을 해제할까요?", "Disconnect Linear?")
-        } else {
-            tr("Linear 연결", "Connect to Linear")
-        };
-        let copy = if leaving {
-            tr(
-                "이 기기에서 저장한 키와 불러온 이슈가 삭제됩니다. Linear 원본은 유지됩니다.",
-                "Your key and loaded issues will be removed from this device. Linear stays unchanged.",
-            )
-        } else {
-            tr(
-                "개인 API 키로 내 이슈의 마감일을 확인하세요. 키는 기기의 보안 저장소에만 저장됩니다.",
-                "See your issue deadlines with a personal API key. Your key stays in this device’s secure credential store.",
-            )
-        };
-        let label = match stage {
-            Step::Confirm => tr("연결 해제", "Disconnect"),
-            Step::Deleting => tr("삭제 중…", "Removing…"),
-            Step::Checking => tr("연결 확인 중…", "Connecting…"),
-            _ if self.access.error.is_some() => tr("다시 시도", "Retry"),
-            _ => tr("연결", "Connect"),
-        };
-        let cancel = tr("취소", "Cancel");
-        let remove = tr("저장한 키 삭제", "Remove saved key");
-        let lang = tr("English", "한국어");
-        let buttons = div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap(px(GAP))
-            .when(!leaving && !busy, |bar| {
-                bar.child(
-                    control("language", lang, &self.access.change_language, colors)
-                        .rounded(px(GAP))
-                        .hover(|s| s.bg(colors.subtle))
-                        .on_click(cx.listener(|view, _, window, cx| {
-                            view.local.prefs.language = tr("en", "ko").into();
-                            view.apply_preferences(window, cx);
-                            view.persist(cx);
-                            cx.notify();
-                        }))
-                        .child(Type::Button.apply(div()).p(px(GAP)).child(lang)),
-                )
-            })
-            .when(stage == Step::Form && self.access.saved_key, |bar| {
-                bar.child(
-                    control("remove-key", remove, &self.access.secondary, colors)
-                        .rounded(px(GAP))
-                        .hover(|s| s.bg(colors.subtle))
-                        .on_click(cx.listener(|view, _, window, cx| {
-                            view.access.from_form = true;
-                            view.access.step = Step::Confirm;
-                            window.focus(&view.access.secondary, cx);
-                            cx.notify();
-                        }))
-                        .child(Type::Button.apply(div()).p(px(GAP)).child(remove)),
-                )
-            })
-            .child(div().flex_1())
-            .when(stage == Step::Confirm, |bar| {
-                bar.child(
-                    control("cancel", cancel, &self.access.secondary, colors)
-                        .rounded(px(GAP))
-                        .hover(|s| s.bg(colors.subtle))
-                        .on_click(
-                            cx.listener(|view, _, window, cx| view.cancel_disconnect(window, cx)),
-                        )
-                        .child(Type::Button.apply(div()).p(px(GAP)).child(cancel)),
-                )
-            })
-            .when_else(
-                busy,
-                |bar| bar.child(Type::Button.apply(div()).p(px(GAP)).child(label)),
-                |bar| {
-                    bar.child(
-                        control("continue", label, &self.access.submit, colors)
-                            .rounded(px(12.))
-                            .hover(|s| s.bg(colors.subtle))
-                            .on_click(cx.listener(move |view, _, window, cx| {
-                                if leaving {
-                                    view.disconnect(window, cx);
-                                } else {
-                                    view.authenticate(view.access.retry_saved, window, cx);
-                                }
-                            }))
-                            .child(button_face(label, None, colors)),
-                    )
-                },
-            );
-        Type::Body
-            .apply(div().font(theme::system_font()))
-            .size_full()
-            .flex()
-            .bg(colors.surface)
-            .text_color(colors.text)
-            .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
-                if view.access.step == Step::Confirm && event.keystroke.key == "escape" {
-                    view.cancel_disconnect(window, cx);
-                    cx.stop_propagation();
-                }
-            }))
-            .child(
-                div()
-                    .id("access-scroll")
-                    .overflow_y_scroll()
-                    .size_full()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .p(px(16.))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_none()
-                            .my_auto()
-                            .flex_col()
-                            .w_full()
-                            .max_w(px(384.))
-                            .gap(px(16.))
-                            .child(
-                                svg()
-                                    .data(include_bytes!("../../../logo/svg/mogu-symbol-black.svg"))
-                                    .text_color(colors.logo)
-                                    .size(px(44.)),
-                            )
-                            .child(Type::Month.apply(div()).child(heading))
-                            .child(div().text_color(colors.muted).child(copy))
-                            .when(!leaving, |s| {
-                                s.child(
-                                    Input::new(&self.access.key)
-                                        .content_type(InputContentType::Password)
-                                        .h(px(40.))
-                                        .disabled(busy),
-                                )
-                            })
-                            .when(self.local.warning, |s| {
-                                s.child(div().text_color(colors.warning).child(tr(
-                                    "기기 설정을 읽거나 저장하지 못했습니다.",
-                                    "Couldn’t read or save settings.",
-                                )))
-                            })
-                            .when_some(
-                                self.access.error.filter(|_| stage != Step::Confirm),
-                                |s, error| {
-                                    s.child(
-                                        div().text_color(colors.error).child(explanation(error)),
-                                    )
-                                },
-                            )
-                            .child(buttons),
-                    ),
-            )
     }
 }
 
@@ -581,6 +569,9 @@ mod tests {
             cx.update_window(handle, |_, window, cx| {
                 window.render_frame(cx);
                 assert_eq!(window.scale_factor(), scale);
+                if window.try_find("personal").is_some() {
+                    window.click("personal", cx);
+                }
                 assert!(view.read(cx).access.key.read(cx).presentation().is_masked());
                 window.click("continue", cx);
                 let view = view.read(cx);

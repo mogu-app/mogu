@@ -213,7 +213,7 @@ impl Render for MonthView {
         }
         let colors = self.mode.resolve(window.appearance(), self.accent);
         if !self.access.connected() {
-            return self.access_screen(colors, cx);
+            return self.access_screen(window, colors, cx);
         }
         let language = locale();
         let (title, label) = month_heading(self.calendar.month.first(), &language);

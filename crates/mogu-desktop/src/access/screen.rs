@@ -1,0 +1,442 @@
+use super::*;
+
+fn preview(c: Palette) -> Div {
+    let issue = |id: &'static str, title: &'static str, color: u32| {
+        div()
+            .flex()
+            .items_center()
+            .gap(px(5.))
+            .mt(px(3.))
+            .child(div().flex_none().size(px(7.)).rounded_full().bg(rgb(color)))
+            .child(div().flex_none().text_color(c.muted).child(id))
+            .child(div().truncate().child(title))
+    };
+    let cell = |n: usize| {
+        div()
+            .h(px(105.))
+            .border_t_1()
+            .border_color(c.divider)
+            .p(px(8.))
+            .child(
+                Type::Date
+                    .apply(div())
+                    .flex()
+                    .gap(px(6.))
+                    .child(n.to_string())
+                    .when(n == 25, |s| {
+                        s.text_color(c.holiday).child(tr("성탄절", "Christmas"))
+                    }),
+            )
+            .when(n == 17, |s| {
+                s.child(issue("APP-14", tr("알림 설정", "Notifications"), 0xd98712))
+            })
+            .when(n == 24, |s| {
+                s.child(issue("API-1", tr("마감일 조회", "Due dates"), 0x8c939f))
+                    .child(issue("APP-1", tr("월간 화면", "Month view"), 0x8962e5))
+                    .child(issue("APP-2", "Prototype", 0x8c939f))
+            })
+    };
+    let day = |name: &'static str, n: usize| {
+        div()
+            .flex_1()
+            .min_w_0()
+            .when(n != 17, |s| s.border_l_1().border_color(c.divider))
+            .child(div().p(px(9.)).text_color(c.muted).child(name))
+            .child(cell(n))
+            .child(cell(n + 7))
+    };
+    let caption = tr("12월 월간 달력 예시", "Sample December calendar");
+    Type::Caption
+        .apply(div())
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .flex_1()
+        .min_w_0()
+        .h_full()
+        .bg(c.adjacent)
+        .child(
+            div()
+                .relative()
+                .w_full()
+                .max_w(px(500.))
+                .h(px(390.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    div()
+                        .absolute()
+                        .size(px(384.))
+                        .rounded_full()
+                        .bg(rgb(0xffd84d)),
+                )
+                .child(
+                    div()
+                        .id("preview")
+                        .test_support()
+                        .aria_label(caption)
+                        .relative()
+                        .w(relative(0.91))
+                        .rounded(px(14.))
+                        .border_1()
+                        .border_color(c.divider)
+                        .bg(c.surface)
+                        .shadow_lg()
+                        .overflow_hidden()
+                        .child(
+                            div()
+                                .flex()
+                                .p(px(14.))
+                                .items_center()
+                                .justify_between()
+                                .child(
+                                    Type::Month
+                                        .apply(div())
+                                        .text_size(px(20.))
+                                        .child("2026. 12"),
+                                )
+                                .child(
+                                    div()
+                                        .rounded_full()
+                                        .bg(c.subtle)
+                                        .px(px(10.))
+                                        .py(px(4.))
+                                        .child(tr("내 이슈", "My issues")),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .border_t_1()
+                                .border_color(c.divider)
+                                .child(day(tr("목", "Thu"), 17))
+                                .child(day(tr("금", "Fri"), 18))
+                                .child(day(tr("토", "Sat"), 19)),
+                        ),
+                ),
+        )
+        .child(div().mt(px(12.)).text_color(c.muted).child(caption))
+}
+
+impl MonthView {
+    pub(crate) fn access_screen(
+        &self,
+        window: &Window,
+        colors: Palette,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let a = &self.access;
+        let stage = a.step;
+        if stage == Step::Settings {
+            return self.settings_screen(colors, cx);
+        }
+        let form = stage == Step::Form;
+        let consent = stage == Step::Consent;
+        let leaving = matches!(stage, Step::Confirm | Step::DeleteFailed | Step::Deleting);
+        let personal = form && a.browser.personal;
+        let advanced = (form || consent) && a.browser.advanced;
+        let needs_id = self.client_id().is_none() && !advanced;
+        let can_configure = !a.browser_session() && !personal;
+        let waiting = stage == Step::Waiting;
+        let busy = matches!(stage, Step::Deleting | Step::Checking);
+        let heading = match stage {
+            Step::Checking => tr("연결 확인 중…", "Checking connection…"),
+            Step::Deleting => tr("연결 해제 중…", "Disconnecting…"),
+            Step::Waiting => tr("브라우저에서 승인해 주세요", "Approve in your browser"),
+            Step::Consent if !a.browser_session() => {
+                tr("브라우저로 연결하기", "Connect in your browser")
+            }
+            Step::Consent => tr("편집을 허용할까요?", "Allow editing?"),
+            _ if leaving => tr("Linear 연결을 해제할까요?", "Disconnect Linear?"),
+            _ if form && a.browser_session() => tr("연결을 확인해 주세요", "Check your connection"),
+            _ if personal => tr("개인 키로 조회하기", "View with a personal key"),
+            _ => tr("마감일을 한눈에", "Deadlines at a glance"),
+        };
+        let copy = match stage {
+            Step::Waiting => tr(
+                "승인 대기 중 · 5분 이내에 Linear에서 워크스페이스와 권한을 확인하세요.",
+                "Waiting for approval. Check the workspace and permissions in Linear within five minutes.",
+            ),
+            Step::Consent if !a.browser_session() => tr(
+                "개인 키는 조회 전용입니다. 같은 계정과 워크스페이스로 읽기(read)를 승인한 뒤 편집 권한을 별도로 선택하세요.",
+                "Personal keys are read-only. Approve read access for the same user and workspace first, then choose whether to allow editing.",
+            ),
+            Step::Consent => tr(
+                "read,issues:create는 이슈 조회·생성·수정, 첨부 생성, 파일 업로드, 구독·해제를 허용합니다. Mogu는 이슈 생성과 상태 변경에만 쓰기 권한을 씁니다. 승인 후 달력에서 다시 실행하세요.",
+                "read,issues:create allows reading, creating and updating issues, adding attachments, file uploads, and subscribing or unsubscribing. Mogu only writes new issues and status changes. After approval, repeat your action in the calendar.",
+            ),
+            _ if leaving => tr(
+                "기기에 저장한 연결 정보와 개인 키, 불러온 이슈를 삭제합니다. Linear 이슈는 유지됩니다.",
+                "Removes saved connections, personal keys and loaded issues from this device. Linear issues stay unchanged.",
+            ),
+            _ if busy => "",
+            _ if form && a.browser_session() => tr(
+                "저장된 권한으로 계정 확인을 다시 시도하거나 연결을 해제하세요.",
+                "Retry account verification with the saved grant or disconnect.",
+            ),
+            _ if form && a.browser.blocked && needs_id => tr(
+                "이전 연결을 확인할 수 없습니다. 기존 공개 Client ID를 입력하거나 연결을 해제하세요.",
+                "Cannot check the previous connection. Enter the original public Client ID or disconnect.",
+            ),
+            _ if personal => tr(
+                "읽기 권한이 있는 개인 API 키를 입력하세요.",
+                "Enter a Personal API Key with read access.",
+            ),
+            _ => tr(
+                "Linear를 연결하면 이번 달 내 이슈가 보여요.",
+                "Connect Linear to see your issues this month.",
+            ),
+        };
+        let label = match stage {
+            Step::Confirm => tr("연결 해제", "Disconnect"),
+            Step::RestoreFailed | Step::DeleteFailed => tr("다시 시도", "Retry"),
+            _ if personal => {
+                if a.error.is_some() {
+                    tr("다시 시도", "Retry")
+                } else {
+                    tr("연결", "Connect")
+                }
+            }
+            _ if needs_id => tr("Client ID 설정", "Set up Client ID"),
+            _ if a.browser.blocked || a.error.is_some() => tr("다시 시도", "Retry"),
+            Step::Consent if a.browser_session() => {
+                tr("편집 승인 요청 ↗", "Request editing access ↗")
+            }
+            _ => tr("Linear 연결하기 ↗", "Connect Linear ↗"),
+        };
+        let link = |id: &'static str, label: &'static str, focus: &FocusHandle| {
+            control(id, label, focus, colors)
+                .rounded(px(GAP))
+                .hover(|s| s.bg(colors.subtle))
+                .child(Type::Button.apply(div()).p(px(4.)).child(label))
+        };
+        let cancel = if consent {
+            tr("조회로 돌아가기", "Return to calendar")
+        } else {
+            tr("취소", "Cancel")
+        };
+        let remove = if a.browser_session() || a.browser.blocked {
+            tr("연결 해제", "Disconnect")
+        } else {
+            tr("저장한 키 삭제", "Remove saved key")
+        };
+        let links = div()
+            .flex()
+            .items_center()
+            .flex_wrap()
+            .gap(px(4.))
+            .when((form || consent) && can_configure && !advanced, |s| {
+                s.child(
+                    link("advanced", tr("고급 설정", "Advanced"), &a.advanced)
+                        .on_click(cx.listener(|v, _, w, cx| v.show_advanced(w, cx))),
+                )
+            })
+            .when(form && can_configure && !a.browser.blocked, |s| {
+                s.child(
+                    link(
+                        "personal",
+                        tr("개인 키로 조회", "Personal key"),
+                        &a.personal,
+                    )
+                    .on_click(cx.listener(|v, _, w, cx| {
+                        v.access.scroll.set_offset(point(px(0.), px(0.)));
+                        v.access.browser.advanced = false;
+                        v.access.browser.personal = true;
+                        v.access.error = None;
+                        v.access.key.update(cx, |i, cx| i.focus(w, cx));
+                        cx.notify();
+                    })),
+                )
+            })
+            .when(form, |s| {
+                s.child(
+                    link("language", tr("English", "한국어"), &a.change_language).on_click(
+                        cx.listener(|v, _, w, cx| {
+                            v.local.prefs.language = tr("en", "ko").into();
+                            v.apply_preferences(w, cx);
+                            v.persist(cx);
+                            cx.notify();
+                        }),
+                    ),
+                )
+            })
+            .when(
+                form && (a.saved_key || a.browser_session() || a.browser.blocked),
+                |s| {
+                    s.child(link("remove-key", remove, &a.remove).on_click(cx.listener(
+                        |v, _, w, cx| {
+                            v.access.from_form = true;
+                            v.access.step = Step::Confirm;
+                            w.focus(&v.access.secondary, cx);
+                            cx.notify();
+                        },
+                    )))
+                },
+            )
+            .when(
+                stage == Step::Confirm || consent || waiting || personal || advanced,
+                |s| {
+                    s.child(
+                        link("cancel", cancel, &a.secondary)
+                            .on_click(cx.listener(|v, _, w, cx| v.access_back(w, cx))),
+                    )
+                },
+            );
+        let body = div()
+            .flex()
+            .flex_none()
+            .my_auto()
+            .flex_col()
+            .w_full()
+            .max_w(px(368.))
+            .gap(px(12.))
+            .child(
+                svg()
+                    .data(include_bytes!(
+                        "../../../../logo/svg/mogu-logo-horizontal-black.svg"
+                    ))
+                    .text_color(colors.logo)
+                    .w(px(108.))
+                    .h(px(34.))
+                    .mb(px(14.)),
+            )
+            .child(
+                Type::Month
+                    .apply(div())
+                    .id("access-heading")
+                    .test_support()
+                    .aria_label(heading)
+                    .child(heading),
+            )
+            .when(!copy.is_empty(), |s| {
+                s.child(
+                    div()
+                        .id("access-copy")
+                        .test_support()
+                        .aria_label(copy)
+                        .text_color(colors.muted)
+                        .child(copy),
+                )
+            });
+        let instructions = tr(
+            "등록한 Linear OAuth 앱의 공개 Client ID만 입력하세요. 비밀값이나 개인 키는 넣지 마세요. 앱에 다음 리디렉션 주소를 등록하세요.",
+            "Use only your registered Linear OAuth app’s public Client ID. Never enter a secret or key. Register this redirect URI.",
+        );
+        let local_warning = tr(
+            "기기 설정을 읽거나 저장하지 못했습니다.",
+            "Couldn’t read or save settings.",
+        );
+        let remote_warning = tr(
+            "기기에서 삭제했습니다. Linear에서 앱 권한 해제를 확인하세요.",
+            "Removed locally. Check app revocation in Linear.",
+        );
+        let body = body
+            .when(advanced, |s| {
+                s.child(Type::Caption.apply(div()).child(instructions))
+                    .child(Type::Caption.apply(div()).child(mogu_oauth::REDIRECT_URI))
+                    .child(Input::new(&a.id).h(px(40.)))
+            })
+            .when(personal, |s| {
+                s.child(
+                    Input::new(&a.key)
+                        .content_type(InputContentType::Password)
+                        .h(px(40.)),
+                )
+            })
+            .when(self.local.warning, |s| {
+                s.child(div().text_color(colors.warning).child(local_warning))
+            })
+            .when(a.browser.remote_warning && form, |s| {
+                s.child(div().text_color(colors.warning).child(remote_warning))
+            })
+            .when_some(a.error.filter(|_| stage != Step::Confirm), |s, error| {
+                s.child(div().text_color(colors.error).child(explanation(error)))
+            });
+        let read_only = tr(
+            "브라우저에서는 읽기 권한만 요청해요.",
+            "Browser sign-in requests read access only.",
+        );
+        let privacy = tr(
+            "표시 기간에 읽을 수 있는 이슈를 가져와 기기에서 필터링합니다. 인증 정보는 OS 보안 저장소에 보관합니다.",
+            "Mogu fetches accessible issues for the visible dates and filters on this device. Credentials stay in the OS secure store.",
+        );
+        let independent = tr(
+            "Mogu는 Linear와 연동하는 독립 캘린더입니다.",
+            "Mogu is an independent calendar for Linear.",
+        );
+        let body = body
+            .when(!busy && !waiting, |s| {
+                s.child(
+                    control("continue", label, &a.submit, colors)
+                        .rounded(px(12.))
+                        .on_click(cx.listener(move |view, _, window, cx| {
+                            if stage == Step::RestoreFailed {
+                                view.restore_connection(window, cx);
+                                cx.notify();
+                            } else if leaving {
+                                view.disconnect(window, cx);
+                            } else if personal {
+                                view.authenticate(view.access.retry_saved, window, cx);
+                            } else {
+                                view.start_browser(window, cx);
+                            }
+                        }))
+                        .child(button_face(label, None, colors).h(px(44.))),
+                )
+            })
+            .when(form || consent && !a.browser_session(), |s| {
+                s.child(
+                    Type::Caption
+                        .apply(div())
+                        .text_color(colors.muted)
+                        .when(!personal && !a.browser_session(), |s| {
+                            s.child(div().child(read_only))
+                        })
+                        .child(div().child(privacy)),
+                )
+            })
+            .child(links)
+            .when(!leaving && !busy, |s| {
+                s.child(
+                    Type::Caption
+                        .apply(div())
+                        .mt(px(12.))
+                        .text_color(colors.muted)
+                        .child(independent),
+                )
+            });
+        let wide =
+            window.viewport_size().width >= px(900.) && window.viewport_size().height >= px(500.);
+        Type::Body
+            .apply(div().font(theme::system_font()))
+            .size_full()
+            .flex()
+            .bg(colors.surface)
+            .text_color(colors.text)
+            .on_key_down(cx.listener(|v, e: &KeyDownEvent, w, cx| {
+                if e.keystroke.key == "escape"
+                    && !v.access.key.read(cx).is_composing()
+                    && !v.access.id.read(cx).is_composing()
+                {
+                    v.access_back(w, cx);
+                    cx.stop_propagation();
+                }
+            }))
+            .child(
+                div()
+                    .id("access-scroll")
+                    .track_scroll(&a.scroll)
+                    .overflow_y_scroll()
+                    .flex_1()
+                    .h_full()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .p(px(24.))
+                    .child(body),
+            )
+            .when(wide && !leaving, |s| s.child(preview(colors)))
+    }
+}

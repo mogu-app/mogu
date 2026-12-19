@@ -4,6 +4,7 @@ use mogu_core::LoadError;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Failure {
+    OAuth(mogu_oauth::Error),
     Credentials(StorageError),
     Linear(LoadError),
 }

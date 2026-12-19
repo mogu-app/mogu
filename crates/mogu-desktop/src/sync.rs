@@ -74,13 +74,13 @@ impl MonthView {
                 view.local.prefs = prefs.unwrap_or_default();
                 view.apply_preferences(window, cx);
                 view.access.form();
-                view.authenticate(true, window, cx);
+                view.restore_connection(window, cx);
             });
         })
         .detach();
     }
 
-    fn enqueue_save(&mut self) -> Option<oneshot::Receiver<bool>> {
+    pub(super) fn enqueue_save(&mut self) -> Option<oneshot::Receiver<bool>> {
         let writer = self.local.writer.as_ref()?;
         let (reply, result) = oneshot::channel();
         self.local.revision += 1;
@@ -172,7 +172,7 @@ impl MonthView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.board.finish(key, result, SystemTime::now()) {
+        if self.access.changing_grant() || !self.board.finish(key, result, SystemTime::now()) {
             return;
         }
         self.request_lifetime = None;
