@@ -6,6 +6,8 @@ use std::collections::{HashMap, HashSet};
 mod motion;
 mod panel;
 mod resize;
+mod schedule;
+pub(super) use schedule::Schedule;
 mod smoke;
 mod source;
 #[cfg(test)]
@@ -24,6 +26,7 @@ pub(super) struct Grid {
     // Writes belong to this session, independent of the visible month and panel.
     pending_states: HashMap<String, std::sync::Arc<mogu_core::WorkflowState>>,
     panel: Option<Panel>,
+    split: panel::Split,
     panel_width: Option<Pixels>,
     focus: HashMap<String, FocusHandle>,
     overlay: bool,
@@ -53,7 +56,7 @@ struct Panel {
     failed: bool,
 }
 
-fn status_dot(issue: &Issue, colors: Palette, adjacent: bool) -> Div {
+fn status_dot<D>(issue: &Issue<D>, colors: Palette, adjacent: bool) -> Div {
     let background = if adjacent {
         colors.adjacent
     } else {
@@ -278,6 +281,11 @@ impl MonthView {
         {
             self.grid = Grid {
                 wheel: std::mem::take(&mut self.grid.wheel),
+                split: if self.grid.epoch == self.board.epoch() {
+                    std::mem::take(&mut self.grid.split)
+                } else {
+                    Default::default()
+                },
                 panel_width: self
                     .grid
                     .panel_width
@@ -310,7 +318,18 @@ impl MonthView {
                 self.calendar.selected = Some(panel.date);
                 return;
             }
-        } else if !self.board.on_day(panel.date).is_empty() {
+        } else {
+            if self.grid.focus.iter().any(|(key, handle)| {
+                handle.is_focused(window)
+                    && key.strip_prefix("list-").is_some_and(|id| {
+                        !self
+                            .board
+                            .visible_issue(id)
+                            .is_some_and(|i| i.due_date == panel.date)
+                    })
+            }) {
+                self.focus_panel(window, cx);
+            }
             return;
         }
         panel.entry.clear();
@@ -506,24 +525,43 @@ impl MonthView {
                                 div().flex().flex_1().gap(px(1.)).children(
                                     week.iter().enumerate().map(|(col, &day)| {
                                         let items = rows.next().unwrap();
+                                        let scroll = self.grid.scroll.clone();
+                                        let right = area.width - panel.width;
                                         div()
-                                            .relative()
-                                            .flex()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .overflow_hidden()
-                                            .bg(colors.surface)
-                                            .child(self.cell(
-                                                row * 7 + col,
-                                                day,
-                                                local_date,
-                                                &language,
-                                                colors,
-                                                cx,
-                                            ))
-                                            .when(!items.is_empty(), |s| {
-                                                s.child(item_stack().children(items))
-                                            })
+                                        .relative()
+                                        .flex()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .overflow_hidden()
+                                        .bg(colors.surface)
+                                        // The preview lays out before hover styles are painted.
+                                        .on_drag_move(
+                                            move |e: &DragMoveEvent<schedule::DragIssue>, _, cx| {
+                                                let p = e.event.position;
+                                                if p.x < right
+                                                    && e.bounds.contains(&p)
+                                                    && scroll.bounds().contains(&p)
+                                                {
+                                                    e.drag(cx).mark(day, p);
+                                                }
+                                            },
+                                        )
+                                        .on_drop(cx.listener(
+                                            move |view, drag: &schedule::DragIssue, w, cx| {
+                                                view.drop_issue(drag, day, w, cx);
+                                            },
+                                        ))
+                                        .child(self.cell(
+                                            row * 7 + col,
+                                            day,
+                                            local_date,
+                                            &language,
+                                            colors,
+                                            cx,
+                                        ))
+                                        .when(!items.is_empty(), |s| {
+                                            s.child(item_stack().children(items))
+                                        })
                                     }),
                                 )
                             })),
@@ -538,9 +576,15 @@ impl MonthView {
             .flex()
             .size_full()
             .overflow_hidden()
+            .capture_key_down(|event, window, cx| {
+                if event.keystroke.key == "escape" && cx.stop_active_drag(window) {
+                    cx.stop_propagation();
+                }
+            })
             .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
                 if view.grid.panel.is_some()
                     && event.keystroke.key == "escape"
+                    && !view.searching_with_ime(window, cx)
                     && !event.keystroke.modifiers.modified()
                 {
                     view.back(window, cx);
@@ -559,7 +603,7 @@ impl MonthView {
                     .child(content),
             )
             .when(open, |s| {
-                s.child(self.panel(panel, window.viewport_size(), colors, cx))
+                s.child(self.panel(panel, area, window, colors, cx))
             })
     }
 
@@ -598,7 +642,7 @@ impl MonthView {
             .size_full()
             .p(px(theme::DAY_PADDING))
             .border_2()
-            .border_color(if selected {
+            .border_color(if selected && !cx.has_active_drag() {
                 colors.accent.stroke
             } else {
                 transparent_black().into()
@@ -681,7 +725,7 @@ impl MonthView {
         )
         .aria_selected(selected)
         // Hover replaces the tint so the two backgrounds never stack behind text.
-        .when(current && selected, |s| {
+        .when(current && selected && !cx.has_active_drag(), |s| {
             s.bg(colors.accent.fill.alpha(0.06))
         })
         .when(!current, |s| s.bg(colors.adjacent))
@@ -691,6 +735,11 @@ impl MonthView {
             } else {
                 colors.surface
             })
+        })
+        .drag_over::<schedule::DragIssue>(move |style, _, _, _| {
+            style
+                .border_color(colors.accent.stroke)
+                .bg(colors.accent.fill.alpha(0.12))
         })
         .flex_1()
         .h_full()

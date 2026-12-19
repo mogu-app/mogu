@@ -85,6 +85,42 @@ pub fn issues() -> Vec<Issue> {
         .collect()
 }
 
+pub(super) fn dated<D, T>(row: Issue<D>, due_date: T) -> Issue<T> {
+    Issue {
+        id: row.id,
+        identifier: row.identifier,
+        title: row.title,
+        due_date,
+        state: row.state,
+        state_id: row.state_id,
+        state_color: row.state_color,
+        team: row.team,
+        assignee: row.assignee,
+        project: row.project,
+        url: row.url,
+    }
+}
+
+pub(super) fn undated() -> Vec<mogu_core::UndatedIssue> {
+    let sample = issues();
+    [
+        (0, "APP-18", "캘린더 단축키 안내"),
+        (1, "APP-21", "Review onboarding copy"),
+        (2, "APP-32", "주간 리포트"),
+        (3, "API-8", "연결 오류 안내"),
+    ]
+    .into_iter()
+    .map(|(idx, id, title)| Issue {
+        id: id.to_owned(),
+        identifier: id.to_owned(),
+        title: title.to_owned(),
+        due_date: (),
+        url: format!("https://linear.app/demo/issue/{id}"),
+        ..dated(sample[idx].clone(), ())
+    })
+    .collect()
+}
+
 impl MonthView {
     pub(super) fn start_demo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.demo = true;

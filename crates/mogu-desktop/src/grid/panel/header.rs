@@ -29,7 +29,11 @@ impl MonthView {
             .flex_none()
             .p(px(5.))
             .rounded(px(6.))
-            .when(day.is_none(), |s| s.opacity(0.4).cursor_default())
+            .when(day.is_none(), |s| {
+                s.opacity(0.4)
+                    .cursor_default()
+                    .on_mouse_down(MouseButton::Left, |_, w, _| w.prevent_default())
+            })
             .when_some(day, |s, day| {
                 s.hover(|s| s.bg(colors.subtle)).on_click(cx.listener(
                     move |view, _, window, cx| {

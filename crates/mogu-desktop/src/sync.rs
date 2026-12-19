@@ -137,7 +137,9 @@ impl MonthView {
     pub(super) fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.demo {
             if let Some(key) = self.board.request(self.calendar.month.range()) {
-                self.receive(key, Ok(super::demo::issues()), window, cx);
+                let mut issues = super::demo::issues();
+                issues.extend_from_slice(self.schedule.demo_assigned(&self.board));
+                self.receive(key, Ok(issues), window, cx);
             }
             return;
         }
@@ -252,6 +254,7 @@ impl MonthView {
                     .hover(|s| s.bg(colors.subtle))
                     .on_click(cx.listener(|view, _, window, cx| {
                         if !view.board.loading() {
+                            view.schedule.invalidate();
                             view.refresh(window, cx);
                         }
                     }))

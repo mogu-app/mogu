@@ -86,11 +86,8 @@ fn split_survives_empty_day_navigation_detail_and_resize(cx: &mut TestAppContext
                 .bounds()
                 .contains(&w.find("day-empty").bounds().center())
         );
-        view.update(cx, |v, cx| {
-            v.grid.split.collapsed = true;
-            cx.notify();
-        });
         w.render_frame(cx);
+        w.click("undated-toggle", cx);
         assert_eq!(height(w), px(44.));
         assert!(w.try_find("panel-split").is_none());
     })
@@ -98,16 +95,18 @@ fn split_survives_empty_day_navigation_detail_and_resize(cx: &mut TestAppContext
 
     cx.simulate_window_resize(handle, size(px(1440.), px(960.)));
     cx.update_window(handle, |_, w, cx| {
-        view.update(cx, |v, cx| {
-            v.grid.split.collapsed = false;
-            cx.notify();
-        });
         w.render_frame(cx);
+        w.click("undated-toggle", cx);
         assert_eq!(height(w), preferred);
         w.double_click("panel-split", cx);
         assert_eq!(height(w), preferred + px(96.));
         w.press("escape", cx);
         assert_eq!(w.find(empty).focused(), Some(true));
+        let first = view.read(cx).calendar.month.visible_dates().next().unwrap();
+        w.click(first.num_days_from_ce(), cx);
+        w.click("panel-previous-day", cx);
+        assert_eq!(w.find("panel-close").focused(), Some(true));
+        assert_eq!(view.read(cx).calendar.selected, Some(first));
     })
     .unwrap();
 }

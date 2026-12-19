@@ -32,6 +32,7 @@ struct MonthView {
     filters: filters::FilterBar,
     compose: compose::Composer,
     grid: grid::Grid,
+    schedule: grid::Schedule,
     refresh_focus: FocusHandle,
     recover_focus: FocusHandle,
     launch: Launch,
@@ -145,6 +146,7 @@ impl MonthView {
             filters: filters::FilterBar::new(cx),
             compose: compose::Composer::default(),
             grid: grid::Grid::default(),
+            schedule: grid::Schedule::default(),
             refresh_focus: cx.focus_handle().tab_stop(true),
             recover_focus: cx.focus_handle().tab_stop(true),
             launch: Launch::Normal,
@@ -216,6 +218,7 @@ impl Render for MonthView {
         }
         let colors = self.mode.resolve(window.appearance(), self.accent);
         self.sync_composer();
+        self.sync_schedule(window, cx);
         if !self.access.connected() {
             return self.access_screen(window, colors, cx);
         }
@@ -287,6 +290,7 @@ impl Render for MonthView {
                 .child(self.filter_bar(window, colors, cx))
                 .child(div().flex_none().h(px(1.)).bg(colors.divider))
                 .child(self.status(colors, cx))
+                .children(self.schedule_notice(colors, cx))
             })
             .child(self.render_grid(window, colors, cx))
             .children(self.compose_layer(window, colors, cx))

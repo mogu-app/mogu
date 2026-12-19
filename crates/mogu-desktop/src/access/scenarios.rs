@@ -139,7 +139,8 @@ impl Fixture {
                     "hasNextPage": more, "endCursor":more.then_some("page-two")
                 }});
             } else if query.starts_with("query Undated(") {
-                data["issues"] = json!({"nodes":[],"pageInfo":{"hasNextPage":false}});
+                data["issues"] =
+                    json!({"nodes":[],"pageInfo":{"hasNextPage":false,"endCursor":null}});
             } else if query.starts_with("query Teams(") {
                 data["teams"] = json!({"nodes":[],"pageInfo":{"hasNextPage":false}});
             } else {

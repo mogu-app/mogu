@@ -164,15 +164,15 @@ impl MonthView {
         let expanded = a.browser.scope_details;
         let read = tr("이슈와 마감일을 확인해요.", "View issues and due dates.");
         let edit = tr(
-            "이슈를 만들고 상태를 바꿀 수 있어요.",
-            "Create issues and change their status.",
+            "이슈 생성, 상태 변경과 마감일 지정이 가능해요.",
+            "Create issues, change status and set due dates.",
         );
         let description = if a.browser.initial_edit { edit } else { read };
         let info = tr("권한 안내", "Permissions");
         let details = if a.browser.initial_edit {
             tr(
-                "Linear의 read,issues:create에는 일반 이슈 수정, 첨부 생성, 파일 업로드, 구독·해제도 포함돼요. Mogu는 이슈 생성과 상태 변경에만 쓰기 권한을 사용해요.",
-                "Linear’s read,issues:create also allows updating issues, adding attachments, file uploads, and subscribing or unsubscribing. Mogu only creates issues and changes their status.",
+                "Linear의 read,issues:create에는 일반 이슈 수정, 첨부 생성, 파일 업로드, 구독·해제도 포함돼요. Mogu는 이슈 생성, 상태 변경과 마감일 지정·취소에만 쓰기 권한을 사용해요.",
+                "Linear’s read,issues:create also allows updating issues, adding attachments, file uploads, and subscribing or unsubscribing. Mogu only creates issues, changes status and sets or clears due dates.",
             )
         } else {
             tr(
@@ -181,8 +181,8 @@ impl MonthView {
             )
         };
         let privacy = tr(
-            "표시 기간의 이슈는 기기에서 필터링하고, 인증 정보는 OS 보안 저장소에 보관해요.",
-            "Mogu filters issues for the visible dates on this device and keeps credentials in the OS secure store.",
+            "달력과 마감일 미지정 목록은 기기에서 필터링하고, 인증 정보는 OS 보안 저장소에 보관해요.",
+            "Mogu filters calendar and undated issues on this device and keeps credentials in the OS secure store.",
         );
         let independent = tr(
             "Mogu는 Linear와 연동하는 독립 캘린더입니다.",
@@ -358,8 +358,8 @@ impl MonthView {
                 "Waiting for approval. Check the workspace and permissions in Linear within five minutes.",
             ),
             Step::Consent => tr(
-                "같은 계정과 워크스페이스에서 조회와 편집을 함께 승인하세요. read,issues:create는 이슈 조회·생성·수정, 첨부 생성, 파일 업로드, 구독·해제를 허용합니다. Mogu는 이슈 생성과 상태 변경에만 쓰기 권한을 씁니다. 승인 후 달력에서 다시 실행하세요.",
-                "Approve viewing and editing for the same account and workspace. read,issues:create allows reading, creating and updating issues, adding attachments, file uploads, and subscribing or unsubscribing. Mogu only writes new issues and status changes. After approval, repeat your action in the calendar.",
+                "같은 계정과 워크스페이스에서 조회와 편집을 함께 승인하세요. read,issues:create는 이슈 조회·생성·수정, 첨부 생성, 파일 업로드, 구독·해제를 허용합니다. Mogu는 이슈 생성, 상태 변경과 마감일 지정·취소에만 쓰기 권한을 씁니다. 승인 후 달력에서 다시 실행하세요.",
+                "Approve viewing and editing for the same account and workspace. read,issues:create allows reading, creating and updating issues, adding attachments, file uploads, and subscribing or unsubscribing. Mogu only creates issues, changes status and sets or clears due dates. After approval, repeat your action in the calendar.",
             ),
             _ if leaving => tr(
                 "기기에 저장한 연결 정보와 개인 키, 불러온 이슈를 삭제합니다. Linear 이슈는 유지됩니다.",
@@ -575,8 +575,8 @@ impl MonthView {
                 s.child(div().text_color(colors.error).child(explanation(error)))
             });
         let privacy = tr(
-            "표시 기간에 읽을 수 있는 이슈를 가져와 기기에서 필터링합니다. 인증 정보는 OS 보안 저장소에 보관합니다.",
-            "Mogu fetches accessible issues for the visible dates and filters on this device. Credentials stay in the OS secure store.",
+            "달력과 마감일 미지정 목록은 기기에서 필터링합니다. 인증 정보는 OS 보안 저장소에 보관합니다.",
+            "Mogu filters calendar and undated issues on this device. Credentials stay in the OS secure store.",
         );
         let independent = tr(
             "Mogu는 Linear와 연동하는 독립 캘린더입니다.",
