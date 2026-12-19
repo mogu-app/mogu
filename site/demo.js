@@ -161,7 +161,10 @@ function openPanel(day, issue, origin) {
 function renderPanel() {
   $(".selected")?.classList.remove("selected");
   panel.hidden = !selection;
-  if (!selection) return;
+  if (!selection) {
+    $("#content").replaceChildren();
+    return;
+  }
   const {day, issue} = selection;
   document.querySelector('[data-day="' + day + '"]').classList.add("selected");
   const content = $("#content");
