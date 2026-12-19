@@ -52,14 +52,25 @@ class CandidateTests(unittest.TestCase):
                     pr["base"]["sha"] = base
                     with patch.object(wf, "desktop_version", return_value="0.1.0"), \
                             patch.object(wf, "desktop_version_at", return_value="0.0.9"):
-                        for source in ("main", "develop"):
-                            wf.git("switch", "-q", "--detach", source)
-                            wf.git("commit", "--allow-empty", "-qm", "fix")
-                            pr["head"]["sha"] = wf.git("rev-parse", "HEAD")
-                            if source == "main":
-                                policy.check(pr)
-                            else:
-                                with self.assertRaises(SystemExit):
-                                    policy.check(pr)
+                        wf.git("switch", "-q", "--detach", "main")
+                        wf.git("commit", "--allow-empty", "-qm", "urgent fix")
+                        pr["head"]["sha"] = wf.git("rev-parse", "HEAD")
+                        policy.check(pr)
+                        wf.git("merge", "--no-edit", "develop")
+                        pr["head"]["sha"] = wf.git("rev-parse", "HEAD")
+                        with self.assertRaises(SystemExit):
+                            policy.check(pr)
+                        # CI sees only the remote. A local publisher can be ahead of it.
+                        wf.git("branch", "-m", "develop", "pending")
+                        with self.assertRaises(SystemExit):
+                            policy.check(pr)
+                        wf.git("update-ref", "refs/remotes/origin/develop", base)
+                        wf.git("branch", "-m", "pending", "develop")
+                        with self.assertRaises(SystemExit):
+                            policy.check(pr)
+                        wf.git("branch", "-m", "develop", "pending")
+                        wf.git("update-ref", "-d", "refs/remotes/origin/develop")
+                        pr["head"]["sha"] = wf.git("rev-parse", "HEAD^1")
+                        policy.check(pr)
             finally:
                 os.chdir(old)

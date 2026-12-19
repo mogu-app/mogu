@@ -279,12 +279,28 @@ class LocalWorkflowTests(unittest.TestCase):
         pr = dict(ready(), headRefName="hotfix/v0.0.3", headRefOid=head)
         with patch.object(wf, "desktop_version", return_value="0.0.3"), \
                 patch.object(wf, "gh", side_effect=[json.dumps([pr]), "merged"]) as gh, \
+                patch.object(wf, "require_available_release") as available, \
                 patch.object(wf, "require_develop_retention") as retention, redirect_stdout(StringIO()):
             wf.merge("example/project", pr, head)
+            available.assert_called_once_with("example/project", "v0.0.3")
             retention.assert_not_called()
             gh.assert_called_with("example/project", "pr", "merge", "123", "--squash",
                                   "--match-head-commit", head)
         self.assertEqual(wf.git("rev-parse", "origin/main"), self.original)
+
+    def test_hotfix_rejects_unpublished_develop_before_pushing(self):
+        with redirect_stdout(StringIO()):
+            wf.start("v0.0.3", self.primary.parent / "urgent", self.primary, hotfix=True)
+        os.chdir(self.primary.parent / "urgent")
+        wf.git("merge", "--ff-only", "develop")
+        wf.git("commit", "--allow-empty", "-qm", "fix")
+        args = SimpleNamespace(version="v0.0.3", body_file=Path("-"))
+        with patch.object(wf, "desktop_version", return_value="0.0.3"), \
+                patch.object(wf, "push") as push, patch.object(wf, "gh") as gh:
+            with self.assertRaisesRegex(SystemExit, "origin/main"):
+                wf.release(args, lambda: None)
+            push.assert_not_called()
+            gh.assert_not_called()
 
     def test_merge_uses_reviewed_snapshot_and_requires_retention(self):
         head = self.integrate()
@@ -299,12 +315,18 @@ class LocalWorkflowTests(unittest.TestCase):
 
         with patch.object(wf, "desktop_version", side_effect=version), \
                 patch.object(wf, "gh", return_value=json.dumps([pr])) as gh, \
+                patch.object(wf, "require_available_release") as available, \
                 patch.object(wf, "require_develop_retention") as retention, redirect_stdout(StringIO()):
             retention.side_effect = SystemExit("auto delete")
             with self.assertRaisesRegex(SystemExit, "auto delete"):
                 wf.merge("example/project", pr, head)
             self.assertEqual([c.args[2] for c in gh.call_args_list], ["list"])
             retention.side_effect = None
+            available.side_effect = SystemExit("release or draft already exists")
+            with self.assertRaisesRegex(SystemExit, "draft"):
+                wf.merge("example/project", pr, head)
+            self.assertTrue(all(c.args[2] == "list" for c in gh.call_args_list))
+            available.side_effect = None
             wf.merge("example/project", pr, head)
             retention.assert_called_with("example/project")
             gh.assert_called_with("example/project", "pr", "merge", "123", "--squash",

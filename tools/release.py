@@ -36,11 +36,7 @@ def publish(folder):
     files = verified_assets(folder, version)
 
     repo = os.environ["GITHUB_REPOSITORY"]
-    # Include drafts, which may not have a tag yet.
-    releases = workflow.output("gh", "api", f"repos/{repo}/releases?per_page=100",
-                               "--paginate", "--jq", ".[].tag_name")
-    if tag in releases.splitlines():
-        raise SystemExit(f"A release or draft already exists for {tag}.")
+    workflow.require_available_release(repo, tag)
 
     # Create-only reservation. A racing push or pre-existing tag must stop publication.
     created = workflow.output("gh", "api", f"repos/{repo}/git/refs", "--method", "POST",

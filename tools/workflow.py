@@ -178,6 +178,15 @@ def require_desktop_version(version, actual):
         raise SystemExit(f"Release {version} does not match mogu-desktop v{actual}.")
 
 
+def require_isolated_hotfix(base, head):
+    # CI sees origin/develop. The publisher may also have unpublished local work.
+    refs = git("for-each-ref", "--format=%(refname)", "refs/heads/develop",
+               "refs/remotes/" + DEVELOP)
+    for ref in refs.splitlines():
+        for common in git("merge-base", "--all", ref, head).splitlines():
+            require_ancestor(common, base)
+
+
 def check_release_source(branch, commit, version, *, publishing_hotfix=False):
     if publishing_hotfix:
         fetch("main")
@@ -186,6 +195,8 @@ def check_release_source(branch, commit, version, *, publishing_hotfix=False):
         if commit != git("rev-parse", "refs/remotes/origin/" + branch):
             raise SystemExit(f"Expected the current published head of {branch}.")
     require_ancestor(BASE, commit)
+    if branch != "develop":
+        require_isolated_hotfix(BASE, commit)
     if not git("diff", "--name-only", BASE, commit):
         raise SystemExit("No changes relative to origin/main.")
     if git("ls-remote", "--tags", "origin", "refs/tags/" + version):
@@ -274,6 +285,14 @@ def require_develop_retention(repo):
                          "settings before merging to preserve develop.")
 
 
+def require_available_release(repo, tag):
+    # Include drafts, which may not have a tag yet.
+    releases = output("gh", "api", f"repos/{repo}/releases?per_page=100",
+                      "--paginate", "--jq", ".[].tag_name")
+    if tag in releases.splitlines():
+        raise SystemExit(f"A release or draft already exists for {tag}.")
+
+
 def merge(repo, pr, reviewed):
     version = check_merge(pr, reviewed)
     branch = pr["headRefName"]
@@ -284,6 +303,7 @@ def merge(repo, pr, reviewed):
         raise SystemExit("Expected the same open release pull request.")
     if branch == "develop":
         require_develop_retention(repo)
+    require_available_release(repo, version)
     print(gh(repo, "pr", "merge", str(pr["number"]), "--squash",
              "--match-head-commit", reviewed))
 

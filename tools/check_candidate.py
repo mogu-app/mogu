@@ -37,10 +37,7 @@ def check(pr):
     previous = "v" + wf.desktop_version_at(base)
     validate(pr, candidate, previous, wf.git("tag", "--list", "v*").splitlines())
     if pr["head"]["ref"].startswith("hotfix/"):
-        # Sharing unpublished ancestry with develop would ship unrelated work.
-        common = wf.git("merge-base", "--all", wf.DEVELOP, head)
-        for ref in common.splitlines():
-            wf.require_ancestor(ref, base)
+        wf.require_isolated_hotfix(base, head)
 
 
 if __name__ == "__main__":
