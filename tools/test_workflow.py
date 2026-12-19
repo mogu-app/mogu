@@ -136,7 +136,36 @@ class LocalWorkflowTests(unittest.TestCase):
         wf.git("push", "-q", "origin", "develop")
         return head
 
-    def test_work_is_local_until_develop_publish_and_release_is_explicit(self):
+    def test_desktop_version_requires_workspace_and_one_matching_package(self):
+        with self.assertRaisesRegex(SystemExit, "Cargo.toml"):
+            wf.desktop_version()
+        Path("Cargo.toml").touch()
+        desktop = {"name": "mogu-desktop", "version": "0.0.3"}
+        other = {"name": "mogu-core", "version": "0.0.1"}
+        with patch.object(wf.shutil, "which", return_value="cargo"), patch.object(wf, "output") as run:
+            run.return_value = json.dumps({"packages": [other, desktop]})
+            self.assertEqual(wf.desktop_version(), "0.0.3")
+            run.assert_called_once_with("cargo", "metadata", "--locked", "--no-deps", "--format-version=1")
+            for packages in ([], [other], [desktop, desktop], [{"name": "mogu-desktop"}]):
+                run.return_value = json.dumps({"packages": packages})
+                with self.subTest(packages=packages), self.assertRaises(SystemExit):
+                    wf.desktop_version()
+
+    def test_release_version_mismatch_stops_before_network_or_push(self):
+        self.integrate()
+        Path("pending").unlink()
+        args = SimpleNamespace(version="v0.0.4", body_file=Path("-"))
+        with patch.object(wf, "desktop_version", return_value="0.0.3"), \
+                patch.object(wf, "fetch") as fetch, patch.object(wf, "gh") as gh, \
+                patch.object(wf, "validated_push") as push:
+            with self.assertRaisesRegex(SystemExit, "does not match mogu-desktop v0.0.3"):
+                wf.release(args, lambda: None)
+            fetch.assert_not_called()
+            gh.assert_not_called()
+            push.assert_not_called()
+
+    @patch.object(wf, "desktop_version", return_value="0.0.3")
+    def test_work_is_local_until_develop_publish_and_release_is_explicit(self, version):
         self.assertEqual(wf.git("rev-parse", "HEAD"), self.base)
         self.assertFalse(Path("pending").exists())
         os.chdir(self.primary)
@@ -164,6 +193,7 @@ class LocalWorkflowTests(unittest.TestCase):
         with patch.object(wf, "gh", return_value=json.dumps([ready()])) as gh, redirect_stdout(StringIO()):
             wf.release(args, lambda: None)
             self.assertEqual([c.args[2] for c in gh.call_args_list], ["list"])
+            version.return_value = "0.0.4"
             args.version = "v0.0.4"
             with self.assertRaises(SystemExit):
                 wf.release(args, lambda: None)
@@ -176,7 +206,7 @@ class LocalWorkflowTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             wf.publish(change)
         self.assertNotEqual(wf.git("rev-parse", "HEAD"), wf.git("rev-parse", "origin/develop"))
-        with patch.object(wf, "gh") as gh:
+        with patch.object(wf, "gh") as gh, patch.object(wf, "desktop_version", return_value="0.0.4"):
             for version in ("latest", "v01.2.3", "v0.0.4"):
                 with self.subTest(version=version), self.assertRaises(SystemExit):
                     wf.release(SimpleNamespace(version=version), lambda: None)
