@@ -16,13 +16,13 @@ pub struct Identity {
     pub viewer: Named,
 }
 
-/// Only issues with a calendar due date reach the display model.
+/// The calendar requires a Date. Only the unscheduled list can omit it.
 #[derive(Clone, PartialEq, Eq)]
-pub struct Issue {
+pub struct Issue<D = Date> {
     pub id: String,
     pub identifier: String,
     pub title: String,
-    pub due_date: Date,
+    pub due_date: D,
     pub state: String,
     /// Name alone is enough for display, never for addressing a transition.
     pub state_id: Option<String>,
@@ -32,6 +32,9 @@ pub struct Issue {
     pub project: Option<Named>,
     pub url: String,
 }
+
+/// An explicitly null due date, distinct from a malformed calendar issue.
+pub type UndatedIssue = Issue<()>;
 
 /// A workflow belongs to a team. Names are user-defined and may repeat.
 #[derive(Clone, PartialEq, Eq)]

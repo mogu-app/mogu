@@ -8,7 +8,7 @@ pub use board::{Board, UNASSIGNED};
 
 mod model;
 pub use model::{
-    CreateIssue, Filters, Identity, Issue, LoadError, Named, RequestKey, TeamOptions,
+    CreateIssue, Filters, Identity, Issue, LoadError, Named, RequestKey, TeamOptions, UndatedIssue,
     WorkflowState, workflow_color,
 };
 
