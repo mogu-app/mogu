@@ -23,6 +23,7 @@ struct State {
     authorizations: Vec<bool>,
     approval: Option<futures::channel::oneshot::Sender<mogu_oauth::Result<()>>>,
     oauth_delete_failed: bool,
+    revoke_failed: bool,
     oauth_open_failed: bool,
     verify_failed: bool,
     identity_failed: bool,
@@ -174,8 +175,7 @@ impl Fixture {
         if state.oauth_delete_failed {
             return Err(mogu_oauth::Error::Storage);
         }
-        state.grant = None;
-        Ok(true)
+        Ok(state.grant.take().is_none() || !state.revoke_failed)
     }
 
     pub(super) fn authorize(
@@ -866,6 +866,31 @@ fn missing_client_id_blocks_cross_account_restore_and_removes_hidden_grant(
         assert!(view.read(cx).access.step == Step::Waiting);
         w.click("cancel", cx);
     });
+}
+
+#[gpui_kit::test]
+fn failed_revocation_warning_survives_local_deletion_retry(cx: &mut TestAppContext) {
+    let (device, app) = start(cx);
+    app.click(cx, "advanced");
+    app.input_id(cx, "Example123");
+    device.answer(cx, Ok(()));
+    {
+        let mut state = device.0.lock().unwrap();
+        state.revoke_failed = true;
+        state.fail_delete = true;
+    }
+    app.click(cx, "account");
+    app.click(cx, "disconnect");
+    app.click(cx, "continue");
+    assert!(device.marker().pending().unwrap());
+    assert!(device.0.lock().unwrap().grant.is_none());
+    device.0.lock().unwrap().fail_delete = false;
+    app.click(cx, "continue");
+    app.run(cx, |view, _, cx| {
+        assert!(view.read(cx).access.step == Step::Form);
+        assert!(view.read(cx).access.browser.remote_warning);
+    });
+    assert!(!device.marker().pending().unwrap());
 }
 
 #[gpui_kit::test]

@@ -443,6 +443,8 @@ impl MonthView {
         if let Some(client) = self.access.client.take() {
             client.disconnect();
         }
+        let previous_warning =
+            self.access.step == Step::DeleteFailed && self.access.browser.remote_warning;
         let browser = self.access.remove_browser(self.client_id(), cx);
         self.access.step = Step::Deleting;
         self.access.error = None;
@@ -453,8 +455,12 @@ impl MonthView {
         let removal = self.access.fixture.remove(cx);
         let executor = cx.background_executor().clone();
         cx.spawn_in(window, async move |view, cx| {
+            let remote = browser.await;
+            // Local deletion can fail after the remote token was discarded.
+            // A retry cannot revoke that token or clear its warning.
+            let warn = previous_warning || matches!(remote, Ok(false));
             let result = async {
-                let remote = browser.await.map_err(|_| StorageError::Delete)?;
+                remote.map_err(|_| StorageError::Delete)?;
                 removal.await?;
                 if !cleared.ok_or(StorageError::Delete)?.await.unwrap_or(false) || !marked {
                     return Err(StorageError::Delete);
@@ -463,7 +469,7 @@ impl MonthView {
                     .spawn(async move { marker.and_then(|m| m.finish()) })
                     .await
                     .map_err(|_| StorageError::Delete)?;
-                Ok::<_, StorageError>(remote)
+                Ok::<_, StorageError>(())
             }
             .await;
             let _ = view.update_in(cx, |view, window, cx| {
@@ -471,9 +477,9 @@ impl MonthView {
                     return;
                 }
                 match result {
-                    Ok(remote) => {
+                    Ok(()) => {
                         view.access.browser = oauth::Browser::default();
-                        view.access.browser.remote_warning = !remote;
+                        view.access.browser.remote_warning = warn;
                         view.access.step = Step::Form;
                         view.access.saved_key = false;
                         view.access.retry_saved = false;
@@ -481,6 +487,7 @@ impl MonthView {
                         window.focus(&view.access.submit, cx);
                     }
                     Err(error) => {
+                        view.access.browser.remote_warning = warn;
                         view.access.error = Some(error.into());
                         view.access.step = Step::DeleteFailed;
                         window.focus(&view.access.submit, cx);
