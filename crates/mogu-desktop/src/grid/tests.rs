@@ -687,3 +687,98 @@ fn wheel_burst_stays_inside_grid_until_a_pause(cx: &mut TestAppContext) {
     .unwrap();
     assert_eq!(wheel(cx, 0.75), december);
 }
+
+#[gpui_kit::test]
+fn slide_connects_shared_weeks_and_reverses_in_place(cx: &mut TestAppContext) {
+    let (handle, view) = open(cx);
+    let shared = day().iter_days().nth(3).unwrap().num_days_from_ce();
+    let first = day().num_days_from_ce() - 25;
+    let step = |cx: &mut TestAppContext, ms, wheel: f32| {
+        cx.executor().advance_clock(Duration::from_millis(ms));
+        cx.update_window(handle, |_, w, cx| {
+            w.simulate_next_frame(cx);
+            w.render_frame(cx);
+            if wheel != 0. {
+                w.scroll("calendar-scroll", ScrollDelta::Lines(point(0., wheel)), cx);
+            }
+            let current = view.read(cx);
+            let y = w.find(shared).bounds().top();
+            if current.grid.slide.is_some() {
+                if current.calendar.month.contains(day()) {
+                    let last = w.find(shared + 6).bounds();
+                    let leaving = w.find(("leaving", (shared + 7) as u32)).bounds();
+                    assert!((leaving.top() - last.bottom()).abs() < px(1.1));
+                } else {
+                    assert!(w.try_find("issue-API-1").is_none());
+                    let before = w.find(("leaving", (shared - 7) as u32)).bounds();
+                    assert!((y - before.bottom()).abs() < px(2.));
+                }
+            }
+            y
+        })
+        .unwrap()
+    };
+    let start = step(cx, 0, 0.);
+    let entered = step(cx, 0, -1.);
+    assert!((entered - start).abs() <= px(1.));
+    let during = step(cx, 55, 0.);
+    assert!(during < entered);
+    let reverse = step(cx, 0, 1.);
+    assert!((reverse - during).abs() <= px(1.));
+    let back = step(cx, 50, 0.);
+    assert!(back > reverse && back < start);
+    assert_eq!(step(cx, 250, 0.), start);
+    cx.update_window(handle, |_, w, cx| {
+        assert!(view.read(cx).grid.slide.is_none());
+        assert!(w.try_find(("leaving", (shared + 7) as u32)).is_none());
+        assert!(w.find(first).bounds().top() < start);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn reduced_motion_filters_and_session_change_end_the_slide(cx: &mut TestAppContext) {
+    let (handle, view) = open(cx);
+    cx.update_window(handle, |_, w, cx| {
+        let scroll = |w: &mut Window, cx: &mut App, amount| {
+            w.scroll("calendar-scroll", ScrollDelta::Lines(point(0., amount)), cx);
+            view.read(cx).grid.slide.is_some()
+        };
+        cx.set_reduce_motion(true);
+        assert!(!scroll(w, cx, -1.));
+        assert!(!view.read(cx).calendar.month.contains(day()));
+        cx.set_reduce_motion(false);
+        assert!(scroll(w, cx, 1.));
+        w.click("mine", cx);
+        assert!(view.read(cx).grid.slide.is_none());
+        assert!(scroll(w, cx, -1.));
+        view.update(cx, |v, cx| {
+            v.start_demo(w, cx);
+            assert!(v.grid.slide.is_none());
+        });
+        assert!(scroll(w, cx, 1.));
+        cx.set_reduce_motion(true);
+        w.render_frame(cx);
+        assert!(view.read(cx).grid.slide.is_none());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn sustained_wheel_can_continue_without_a_dead_pause(cx: &mut TestAppContext) {
+    let (handle, view) = open(cx);
+    let month = |cx: &mut TestAppContext| {
+        cx.update_window(handle, |_, w, cx| {
+            w.scroll("calendar-scroll", ScrollDelta::Lines(point(0., -0.75)), cx);
+            view.read(cx).calendar.month
+        })
+        .unwrap()
+    };
+    let january = month(cx);
+    for _ in 0..3 {
+        cx.executor().advance_clock(Duration::from_millis(60));
+        assert_eq!(month(cx), january);
+    }
+    cx.executor().advance_clock(Duration::from_millis(60));
+    assert_eq!(month(cx), january.next().unwrap());
+}

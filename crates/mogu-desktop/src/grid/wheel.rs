@@ -9,7 +9,9 @@ pub(super) enum Wheel {
     Idle,
     Lines {
         down: bool,
+        start: Instant,
         last: Instant,
+        distance: f32,
         navigated: bool,
     },
     Tracking(Point<Pixels>),
@@ -44,22 +46,33 @@ impl Wheel {
                 }
                 let down = delta.y < 0.;
                 // A wheel notch may arrive as several fractional line events.
-                // Keep the first event's target until a pause or reversal.
+                // A sustained wheel roll can continue after the current slide.
+                // A burst used by the inner grid stays there until a pause.
                 if let Self::Lines {
                     down: previous,
+                    start,
                     last,
-                    ..
+                    distance,
+                    navigated,
                 } = self
                     && *previous == down
                     && now.duration_since(*last) < WHEEL_PAUSE
                 {
                     *last = now;
-                    return None;
+                    *distance += delta.y.abs();
+                    if !*navigated
+                        || *distance < 3.
+                        || now.duration_since(*start) < super::motion::DURATION
+                    {
+                        return None;
+                    }
                 }
                 let navigated = !can_scroll(scroll, down);
                 *self = Self::Lines {
                     down,
+                    start: now,
                     last: now,
+                    distance: 0.,
                     navigated,
                 };
                 if !navigated {
@@ -136,7 +149,16 @@ impl MonthView {
                 .values()
                 .chain(&self.day_focus)
                 .any(|f| f.is_focused(window));
+            let target = match action {
+                Navigation::Previous => month.previous(),
+                Navigation::Next => month.next(),
+                Navigation::Today => None,
+            };
+            let slide = target.and_then(|target| super::motion::Slide::capture(self, target, cx));
             self.navigate(action, window, cx);
+            if self.calendar.month != month {
+                self.grid.slide = slide;
+            }
             if grid_focus && self.calendar.month != month {
                 let first = self.calendar.month.first().weekday().num_days_from_sunday();
                 window.focus(&self.day_focus[first as usize], cx);
