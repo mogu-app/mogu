@@ -157,6 +157,7 @@ enum Health {
 #[derive(Default)]
 struct State {
     health: Health,
+    pending_revocation: Option<Revocation>,
     credentials: Option<Credentials>,
     revision: Arc<()>,
     // Changes on disconnect, but survives a routine refresh during consent.
@@ -326,17 +327,22 @@ impl Session {
     }
 
     /// Immediately invalidate local work and delete the OS entry. On storage
-    /// error keep the app disconnected and retry deletion before reopening.
+    /// error retry disconnect on this same Session. It retains the revocation
+    /// handle, including any refresh in flight, and blocks new authorization
+    /// until the OS entry is removed. Do not reopen from the stale entry.
     /// Run the returned remote revocation on a worker before reconnecting.
     pub fn disconnect(&self) -> Result<Option<Revocation>> {
         let mut state = self.state()?;
-        let old = std::mem::take(&mut *state);
+        if state.pending_revocation.is_none() {
+            let old = std::mem::take(&mut *state);
+            state.pending_revocation = old.credentials.map(|c| Revocation {
+                http: self.http.clone(),
+                refresh: c.refresh,
+                connection: old.connection,
+            });
+        }
         self.store.delete()?;
-        Ok(old.credentials.map(|c| Revocation {
-            http: self.http.clone(),
-            refresh: c.refresh,
-            connection: old.connection,
-        }))
+        Ok(state.pending_revocation.take())
     }
 }
 

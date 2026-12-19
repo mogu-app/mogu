@@ -33,6 +33,9 @@ impl SecureStore for Store {
         Ok(())
     }
     fn delete(&self) -> Result<()> {
+        if self.fail.load(Ordering::SeqCst) {
+            return Err(Error::Storage);
+        }
         *self.entry.lock().unwrap() = None;
         Ok(())
     }
@@ -319,6 +322,69 @@ fn disconnect_invalidates_inflight_refresh_and_revokes_rotated_pair() {
         session.refresh_after_unauthorized(&old),
         Err(Error::Cancelled)
     ));
+}
+
+#[test]
+fn delete_retry_preserves_revocation_and_blocks_reconnection() {
+    let store = Store::default();
+    let session = mock(&store, |req| {
+        assert_eq!(req.uri().path(), "/oauth/revoke");
+        assert!(field(req.body(), "token") == "first");
+        response(200, json!({}))
+    });
+    let old = seed(&session);
+    store.fail.store(true, Ordering::SeqCst);
+    for _ in 0..2 {
+        assert!(matches!(session.disconnect(), Err(Error::Storage)));
+        assert!(!session.is_current(&old));
+        assert!(!session.has_credentials().unwrap());
+        assert!(matches!(session.access(), Err(Error::Reauthorize)));
+        assert!(matches!(session.begin_read(None), Err(Error::Storage)));
+        assert!(matches!(
+            session.begin_edit_after_consent(),
+            Err(Error::Storage)
+        ));
+        assert!(store.load().unwrap().is_some());
+    }
+    store.fail.store(false, Ordering::SeqCst);
+    session.disconnect().unwrap().unwrap().revoke().unwrap();
+    assert!(store.load().unwrap().is_none());
+    assert!(session.disconnect().unwrap().is_none());
+}
+
+#[test]
+fn refresh_finishing_between_failed_delete_and_retry_is_revoked() {
+    let store = Store::default();
+    let gate = Arc::new(Barrier::new(2));
+    let pause = gate.clone();
+    let session = mock(&store, move |req| match req.uri().path() {
+        "/oauth/token" => {
+            pause.wait();
+            pause.wait();
+            response(200, tokens("read"))
+        }
+        "/graphql" => identity("me", "team"),
+        "/oauth/revoke" => {
+            assert!(field(req.body(), "token") == "rotated");
+            response(200, json!({}))
+        }
+        _ => panic!(),
+    });
+    let old = seed(&session);
+    thread::scope(|scope| {
+        let job = scope.spawn(|| session.refresh_after_unauthorized(&old));
+        gate.wait();
+        store.fail.store(true, Ordering::SeqCst);
+        let result = session.disconnect();
+        gate.wait();
+        assert!(matches!(result, Err(Error::Storage)));
+        assert!(matches!(job.join().unwrap(), Err(Error::Cancelled)));
+    });
+    assert!(!session.is_current(&old));
+    assert!(matches!(session.access(), Err(Error::Reauthorize)));
+    store.fail.store(false, Ordering::SeqCst);
+    session.disconnect().unwrap().unwrap().revoke().unwrap();
+    assert!(store.load().unwrap().is_none());
 }
 
 #[test]

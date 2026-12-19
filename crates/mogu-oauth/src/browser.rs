@@ -54,6 +54,9 @@ impl Session {
 
     fn begin(self: &Arc<Self>, scope: Scope, expected: Option<Account>) -> Result<Authorization> {
         let current = self.state()?;
+        if current.pending_revocation.is_some() {
+            return Err(Error::Storage);
+        }
         let expected = match (scope, &current.credentials) {
             (Scope::Read, None) => expected,
             (Scope::Edit, Some(c)) if c.scope == Scope::Read => Some(c.account.clone()),
