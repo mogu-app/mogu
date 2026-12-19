@@ -749,6 +749,30 @@ fn browser_retry_and_approval_only_replace_the_session(cx: &mut TestAppContext) 
 }
 
 #[gpui_kit::test]
+fn initial_selection_never_adopts_another_instances_grant(cx: &mut TestAppContext) {
+    let (device, app) = start(cx);
+    app.click(cx, "advanced");
+    device.0.lock().unwrap().grant = Some(mogu_linear::OAuthAccess::Issues);
+    app.input_id(cx, "Example123");
+    app.run(cx, |view, _, cx| {
+        let v = view.read(cx);
+        assert!(v.access.client.is_none());
+        assert_eq!(
+            v.access.error,
+            Some(Failure::OAuth(mogu_oauth::Error::AlreadyConnected))
+        );
+        assert!(!v.access.browser.initial_edit);
+        assert!(v.local.prefs.oauth_client_id().is_none());
+    });
+    let state = device.0.lock().unwrap();
+    assert!(state.authorizations.is_empty());
+    assert!(matches!(
+        state.grant,
+        Some(mogu_linear::OAuthAccess::Issues)
+    ));
+}
+
+#[gpui_kit::test]
 fn initial_scope_is_explicit_and_authorizes_once(cx: &mut TestAppContext) {
     let (device, app) = start(cx);
     app.run(cx, |view, w, cx| {

@@ -80,6 +80,7 @@ pub(super) struct Browser {
     pub(super) initial_edit: bool,
     pub personal: bool,
     pub blocked: bool,
+    recovering_store: bool,
     pub remote_warning: bool,
 }
 
@@ -183,7 +184,10 @@ impl MonthView {
                                 view.access.step = Step::DeleteFailed;
                             }
                             Failure::Credentials(_) => view.access.step = Step::RestoreFailed,
-                            _ => view.access.browser.blocked = true,
+                            _ => {
+                                view.access.browser.blocked = true;
+                                view.access.browser.recovering_store = true;
+                            }
                         }
                         view.access.error = Some(error);
                         window.focus(&view.access.submit, cx);
@@ -275,7 +279,13 @@ impl MonthView {
                         view.access.browser.blocked = true;
                         view.browser_failed(Failure::OAuth(e), window, cx);
                     }
+                    // A different instance may have saved a grant while the
+                    // picker was open. It is not consent for this connection.
+                    Ok((_, true, _)) if !view.access.browser.recovering_store => {
+                        view.browser_failed(Failure::OAuth(Error::AlreadyConnected), window, cx);
+                    }
                     Ok((session, exists, id)) => {
+                        view.access.browser.recovering_store = false;
                         view.access.browser.blocked = false;
                         view.local.prefs.set_oauth_client_id(&id);
                         view.launch_browser(session, expected, exists, request, window, cx);

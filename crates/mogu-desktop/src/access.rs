@@ -217,6 +217,10 @@ pub(super) fn explanation(error: Failure) -> String {
                 "승인 시간이 지났습니다. 다시 시도하세요.",
                 "Authorization timed out. Try again.",
             ),
+            Error::AlreadyConnected => tr(
+                "다른 창에서 저장한 연결이 있습니다. 앱을 다시 열어 연결을 확인하세요.",
+                "Another window saved a connection. Reopen Mogu to check it.",
+            ),
             Error::AccountMismatch => tr(
                 "같은 사용자와 워크스페이스로 승인하세요.",
                 "Approve with the same user and workspace.",
