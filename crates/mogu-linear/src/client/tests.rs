@@ -56,6 +56,7 @@ fn mock(replies: Vec<Reply>) -> LinearClient {
             assert_eq!(query, IDENTITY);
         } else {
             assert_eq!(query, ISSUES);
+            assert!(query.contains("state { id name color }"));
             assert!(query.contains("includeArchived: false"));
             assert!(query.contains("filter: { dueDate: { gte: $first, lte: $last } }"));
             let after = if index == 1 {
@@ -78,10 +79,13 @@ fn complete_read_preserves_names_and_dates_and_deduplicates() {
     fn shareable<T: Send + Sync>() {}
     shareable::<LinearClient>();
     let mut first = node("1", "2026-11-29");
+    first["state"]["id"] = json!("custom");
+    first["state"]["color"] = json!("#009aF0");
     first["assignee"] = json!({"id":"me","name":"가상 사용자"});
     first["project"] = json!({"id":"p","name":" Project "});
     let mut last = node("2", "2027-01-02");
     last["state"]["name"] = json!("Canceled");
+    last["state"]["color"] = json!("invalid");
     let mut undated = node("3", "2026-12-10");
     undated["dueDate"] = Value::Null;
     let client = mock(vec![
@@ -94,12 +98,15 @@ fn complete_read_preserves_names_and_dates_and_deduplicates() {
     let issues = client.issues(range()).unwrap();
     assert_eq!(issues.len(), 2);
     let a = &issues[0];
+    assert_eq!(a.state_id.as_deref(), Some("custom"));
+    assert_eq!(a.state_color, Some(0x009af0));
     assert_eq!(a.due_date, range().first);
     assert!(a.state == "완료" && a.identifier == "TEST-1" && a.title == "제목");
     assert!(a.team.id == "t" && a.team.name == "팀");
     assert_eq!(a.assignee.as_ref().unwrap().name, "가상 사용자");
     assert_eq!(a.project.as_ref().unwrap().name, " Project ");
     let b = &issues[1];
+    assert_eq!((b.state_id.as_deref(), b.state_color), (None, None));
     assert_eq!(b.due_date, range().last);
     assert!(b.state == "Canceled" && b.assignee.is_none() && b.project.is_none());
 }

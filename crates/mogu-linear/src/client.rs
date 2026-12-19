@@ -19,7 +19,7 @@ const ISSUES: &str = r#"query Calendar($first: TimelessDateOrDuration!, $last: T
          filter: { dueDate: { gte: $first, lte: $last } }) {
     nodes {
       id identifier title dueDate url
-      state { name }
+      state { id name color }
       team { id name }
       assignee { id name }
       project { id name }
@@ -205,6 +205,10 @@ fn issue(node: &Value, range: DateRange) -> Result<Option<Issue>, LoadError> {
         title: title.into(),
         due_date,
         state: state.into(),
+        state_id: required(&node["state"], "id").ok().map(String::from),
+        state_color: node["state"]["color"]
+            .as_str()
+            .and_then(mogu_core::workflow_color),
         team,
         assignee,
         project,
