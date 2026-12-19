@@ -368,8 +368,16 @@ impl Feedback {
             )
             .child(div().flex_1().min_w_0().child(message))
             .when_some(action, |s, (label, action)| {
+                // A refresh can finish between mouse-down and mouse-up. Keep
+                // GPUI's pressed state local to the original operation.
+                let id = match &action {
+                    Action::Open => "panel-reload-states",
+                    Action::Refresh => "panel-refresh",
+                    Action::Save(c) if c.undo => "panel-undo",
+                    Action::Save(_) => "panel-retry",
+                };
                 s.child(
-                    control("panel-action", label, focus, colors)
+                    control(id, label, focus, colors)
                         .flex_none()
                         .rounded(px(6.))
                         .bg(colors.surface)

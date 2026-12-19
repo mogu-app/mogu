@@ -173,13 +173,14 @@ fn rejection_explicit_retry_sync_and_undo(cx: &mut TestAppContext) {
         assert!(w.find("state-feedback").label().unwrap().contains("권한"));
         assert!(f.server.lock().unwrap().writes.is_empty());
         f.server.lock().unwrap().deny = false;
-        w.click("panel-action", cx);
+        w.click("panel-retry", cx);
     });
     f.run(cx, |w, cx| {
         assert_eq!(w.find("detail-state").label(), Some("검수 중"));
         assert!(w.find("issue-APP-1").label().unwrap().contains("검수 중"));
         assert!(f.view.read(cx).board.filters().is_mine("viewer"));
-        w.click("panel-action", cx);
+        assert!(w.try_find("panel-refresh").is_none());
+        w.click("panel-undo", cx);
     });
     f.run(cx, |w, _| {
         assert_eq!(w.find("detail-state").label(), Some("In Progress"))
@@ -195,7 +196,7 @@ fn undo_respects_another_users_same_named_state(cx: &mut TestAppContext) {
     f.choose(cx);
     f.run(cx, |w, cx| {
         f.server.lock().unwrap().state = "peer".into();
-        w.click("panel-action", cx);
+        w.click("panel-undo", cx);
     });
     f.run(cx, |w, cx| {
         assert!(
@@ -225,8 +226,8 @@ fn uncertain_response_is_read_back_without_resubmitting(cx: &mut TestAppContext)
     f.choose(cx);
     f.run(cx, |w, cx| {
         assert_eq!(w.find("detail-state").label(), Some("검수 중"));
-        assert_eq!(w.find("panel-action").label(), Some("새로고침"));
-        w.click("panel-action", cx);
+        assert_eq!(w.find("panel-refresh").label(), Some("새로고침"));
+        w.click("panel-refresh", cx);
     });
     cx.run_until_parked();
     assert_eq!(f.server.lock().unwrap().writes, ["qa"]);
@@ -433,7 +434,7 @@ fn missing_current_choice_blocks_selection_until_refresh(cx: &mut TestAppContext
                 .picker
                 .is_none()
         );
-        w.click("panel-action", cx);
+        w.click("panel-refresh", cx);
     });
     f.run(cx, |w, cx| w.click("panel-state", cx));
     f.run(cx, |w, cx| {
