@@ -782,12 +782,7 @@ fn initial_scope_is_explicit_and_authorizes_once(cx: &mut TestAppContext) {
     });
     app.run(cx, |view, w, cx| {
         assert!(view.read(cx).access.browser.initial_edit);
-        assert!(
-            w.find("scope-description")
-                .label()
-                .unwrap()
-                .contains("issues:create")
-        );
+        assert!(w.try_find("scope-details").is_none());
         w.press("left", cx);
         assert!(!view.read(cx).access.browser.initial_edit);
         w.press("right", cx);
@@ -813,6 +808,32 @@ fn initial_scope_is_explicit_and_authorizes_once(cx: &mut TestAppContext) {
     app.run(cx, |view, _, cx| {
         assert!(!view.read(cx).access.browser.initial_edit)
     });
+}
+
+#[gpui_kit::test]
+fn scope_info_never_starts_authorization_or_survives_a_screen_change(cx: &mut TestAppContext) {
+    let (device, app) = start(cx);
+    app.run(cx, |view, w, cx| {
+        w.click("scope-edit", cx);
+        w.click("scope-info", cx);
+        assert!(
+            w.find("scope-details")
+                .label()
+                .unwrap()
+                .contains("read,issues:create")
+        );
+        w.click("scope-info", cx);
+        assert!(w.try_find("scope-details").is_none());
+        assert!(view.read(cx).access.browser.initial_edit);
+        w.click("scope-info", cx);
+        w.click("personal", cx);
+        assert!(w.try_find("scope-info").is_none());
+        assert!(w.try_find("scope-details").is_none());
+        w.click("cancel", cx);
+        assert_eq!(w.find("scope-read").selected(), Some(true));
+        assert!(w.try_find("scope-details").is_none());
+    });
+    assert!(device.0.lock().unwrap().authorizations.is_empty());
 }
 
 #[gpui_kit::test]
@@ -873,6 +894,36 @@ fn personal_upgrade_requires_one_approval_and_disconnect_removes_both(cx: &mut T
     assert!(state.key.is_none() && state.grant.is_none());
 }
 
+fn assert_edit_disclosure(message: &str, language: &str) {
+    let required = if language == "ko" {
+        ["첨부", "업로드", "구독·해제", "수정", "read,issues:create"]
+    } else {
+        [
+            "attachments",
+            "uploads",
+            "unsubscribing",
+            "updating issues",
+            "read,issues:create",
+        ]
+    };
+    for word in required {
+        assert!(message.contains(word), "missing {word} in {message}");
+    }
+}
+
+fn collapsed_scope_summary(w: &Window) -> String {
+    assert!(w.try_find("scope-details").is_none());
+    let summary = w.find("scope-description").label().unwrap().to_lowercase();
+    assert!(!summary.trim().is_empty());
+    assert!(!summary.contains("issues:create"));
+    assert!(
+        !summary
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .any(|word| word == "read")
+    );
+    summary
+}
+
 #[gpui_kit::test]
 fn oauth_layout_and_scope_across_languages_and_modes(cx: &mut TestAppContext) {
     if std::env::var_os("MOGU_OAUTH_LAYOUT_TEST").is_none() {
@@ -917,14 +968,35 @@ fn oauth_layout_and_scope_across_languages_and_modes(cx: &mut TestAppContext) {
                             "View and edit"
                         })
                     );
+                    let read_summary = collapsed_scope_summary(w);
                     w.click("scope-read", cx);
                     w.press("tab", cx);
                     assert_eq!(w.find("scope-edit").focused(), Some(true));
+                    w.press("tab", cx);
+                    assert_eq!(w.find("scope-info").focused(), Some(true));
+                    w.press("enter", cx);
+                    let details = w.find("scope-details");
+                    let read = details.label().unwrap();
+                    assert!(read.contains("read") && !read.contains("issues:create"));
+                    assert!(!view.read(cx).access.browser.initial_edit);
+                    w.press("escape", cx);
+                    assert_eq!(collapsed_scope_summary(w), read_summary);
+
+                    w.click("scope-read", cx);
+                    w.press("tab", cx);
                     w.press("space", cx);
                     assert!(view.read(cx).access.browser.initial_edit);
-                    w.render_frame(cx);
+                    let edit_summary = collapsed_scope_summary(w);
+                    assert_ne!(edit_summary, read_summary);
                     let button = w.find("continue").bounds();
                     assert!(button.origin.y >= px(0.) && button.bottom() <= px(height));
+                    w.press("tab", cx);
+                    w.press("space", cx);
+                    assert_edit_disclosure(w.find("scope-details").label().unwrap(), language);
+                    w.press("escape", cx);
+                    assert_eq!(collapsed_scope_summary(w), edit_summary);
+                    assert!(view.read(cx).access.browser.initial_edit);
+                    w.click("scope-edit", cx);
                     w.press("shift-tab", cx);
                     w.press("enter", cx);
                     assert!(!view.read(cx).access.browser.initial_edit);
@@ -940,6 +1012,7 @@ fn oauth_layout_and_scope_across_languages_and_modes(cx: &mut TestAppContext) {
             }
         }
     }
+    assert!(device.0.lock().unwrap().authorizations.is_empty());
     cx.simulate_window_resize(app.handle, size(px(640.), px(440.)));
     cx.simulate_window_scale_factor_change(app.handle, 2.);
     app.click(cx, "scope-edit");
@@ -961,21 +1034,7 @@ fn oauth_layout_and_scope_across_languages_and_modes(cx: &mut TestAppContext) {
                     v.request_edit_access(w, cx);
                 });
                 w.render_frame(cx);
-                let copy = w.find("access-copy");
-                let message = copy.label().unwrap();
-                for word in if language == "ko" {
-                    ["첨부", "업로드", "구독·해제", "수정", "read,issues:create"]
-                } else {
-                    [
-                        "attachments",
-                        "uploads",
-                        "unsubscribing",
-                        "updating issues",
-                        "read,issues:create",
-                    ]
-                } {
-                    assert!(message.contains(word));
-                }
+                assert_edit_disclosure(w.find("access-copy").label().unwrap(), language);
                 assert_eq!(w.find("cancel").focused(), Some(true));
                 w.press("escape", cx);
                 assert!(view.read(cx).access.connected());
