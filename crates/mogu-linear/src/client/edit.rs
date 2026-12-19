@@ -36,20 +36,34 @@ const CURRENT: &str = r#"query CurrentState($id: String!) {
   viewer { id } organization { id }
   issue(id: $id) { id state { id } team { id } }
 }"#;
-const CREATE: &str = r#"mutation CreateIssue($input: IssueCreateInput!) {
+const CURRENT_DUE_DATE: &str = r#"query CurrentDueDate($id: String!) {
+  viewer { id } organization { id }
+  issue(id: $id) { id team { id } dueDate }
+}"#;
+const CHANGE_DUE_DATE: &str = issue_operation!(
+    r#"mutation ChangeDueDate($id: String!, $input: IssueUpdateInput!) {
+  issueUpdate(id: $id, input: $input) {
+    success
+    issue { ...IssueFields }
+  }
+}"#
+);
+const CREATE: &str = issue_operation!(
+    r#"mutation CreateIssue($input: IssueCreateInput!) {
   issueCreate(input: $input) {
     success
-    issue { id identifier title dueDate url state { id name color }
-      team { id name } assignee { id name } project { id name } }
+    issue { ...IssueFields }
   }
-}"#;
-const UPDATE: &str = r#"mutation ChangeState($id: String!, $state: String!) {
+}"#
+);
+const UPDATE: &str = issue_operation!(
+    r#"mutation ChangeState($id: String!, $state: String!) {
   issueUpdate(id: $id, input: { stateId: $state }) {
     success
-    issue { id identifier title dueDate url state { id name color }
-      team { id name } assignee { id name } project { id name } }
+    issue { ...IssueFields }
   }
-}"#;
+}"#
+);
 
 /// Only a failure before submission or an explicit rejection is safe to retry.
 /// An uncertain result must be reconciled with a fresh read first.
@@ -178,12 +192,33 @@ impl LinearClient {
         })
     }
 
-    fn submit(
+    fn current_issue<D>(
+        &self,
+        query: &'static str,
+        expected: &Issue<D>,
+    ) -> Result<Value, EditError> {
+        let account = self.edit_account()?;
+        if expected.id.trim().is_empty() || expected.team.id.trim().is_empty() {
+            return Err(InvalidResponse.into());
+        }
+        let mut data = self.execute(query, json!({"id":expected.id}))?;
+        check_account(&data, account)?;
+        let current = data["issue"].take();
+        if required(&current, "id")? != expected.id
+            || required(&current["team"], "id")? != expected.team.id
+        {
+            return Err(EditError::Conflict);
+        }
+        Ok(current)
+    }
+
+    fn submit<D>(
         &self,
         query: &'static str,
         variables: Value,
         field: &str,
-    ) -> Result<Issue, EditError> {
+        parse: impl FnOnce(&Value) -> Result<Option<Issue<D>>, LoadError>,
+    ) -> Result<Issue<D>, EditError> {
         self.edit_account()?;
         let data = self.execute(query, variables).map_err(|err| match err {
             LoadError::Network | InvalidResponse => EditError::Unconfirmed,
@@ -193,7 +228,7 @@ impl LinearClient {
         if result["success"] != true {
             return Err(EditError::Unconfirmed);
         }
-        issue(&result["issue"], None)
+        parse(&result["issue"])
             .ok()
             .flatten()
             .ok_or(EditError::Unconfirmed)
@@ -236,7 +271,7 @@ impl LinearClient {
         if let Some(text) = &draft.description {
             input["description"] = json!(text);
         }
-        let created = self.submit(CREATE, json!({"input":input}), "issueCreate")?;
+        let created = self.submit(CREATE, json!({"input":input}), "issueCreate", dated)?;
         if created.team.id != draft.team_id || created.due_date != draft.due_date {
             return Err(EditError::Unconfirmed);
         }
@@ -246,7 +281,7 @@ impl LinearClient {
     /// Use the returned issue as the expected version when undoing a change.
     /// The API does not offer an atomic compare-and-swap on stateId.
     pub fn change_state(&self, expected: &Issue, target: &str) -> Result<Issue, EditError> {
-        let account = self.edit_account()?;
+        self.edit_account()?;
         let previous = expected.state_id.as_deref().ok_or(InvalidResponse)?;
         if target.trim().is_empty() || previous.trim().is_empty() || expected.id.trim().is_empty() {
             return Err(InvalidResponse.into());
@@ -261,24 +296,65 @@ impl LinearClient {
         {
             return Err(EditError::Conflict);
         }
-        let data = self.execute(CURRENT, json!({"id":expected.id}))?;
-        check_account(&data, account)?;
-        let current = &data["issue"];
-        if required(current, "id")? != expected.id
-            || required(&current["team"], "id")? != expected.team.id
-            || required(&current["state"], "id")? != previous
-        {
+        let current = self.current_issue(CURRENT, expected)?;
+        if required(&current["state"], "id")? != previous {
             return Err(EditError::Conflict);
         }
         let changed = self.submit(
             UPDATE,
             json!({"id":expected.id,"state":target}),
             "issueUpdate",
+            dated,
         )?;
         if changed.id != expected.id
             || changed.team.id != expected.team.id
             || changed.state_id.as_deref() != Some(target)
         {
+            return Err(EditError::Unconfirmed);
+        }
+        Ok(changed)
+    }
+
+    /// Assign an unscheduled issue only while the server still reports null.
+    pub fn assign_due_date(&self, expected: &UndatedIssue, date: Date) -> Result<Issue, EditError> {
+        self.edit_account()?;
+        let value = date.to_string();
+        if value.len() != 10 {
+            return Err(InvalidResponse.into());
+        }
+        let current = self.current_issue(CURRENT_DUE_DATE, expected)?;
+        if due_date(&current)?.is_some() {
+            return Err(EditError::Conflict);
+        }
+        let changed = self.submit(
+            CHANGE_DUE_DATE,
+            json!({"id":expected.id, "input":{"dueDate":value}}),
+            "issueUpdate",
+            dated,
+        )?;
+        if changed.id != expected.id
+            || changed.team.id != expected.team.id
+            || changed.due_date != date
+        {
+            return Err(EditError::Unconfirmed);
+        }
+        Ok(changed)
+    }
+
+    /// Undo only the date returned by the assignment. As with state changes,
+    /// the server cannot atomically compare the old value and write the new one.
+    pub fn clear_due_date(&self, expected: &Issue) -> Result<UndatedIssue, EditError> {
+        let current = self.current_issue(CURRENT_DUE_DATE, expected)?;
+        if due_date(&current)? != Some(expected.due_date) {
+            return Err(EditError::Conflict);
+        }
+        let changed = self.submit(
+            CHANGE_DUE_DATE,
+            json!({"id":expected.id, "input":{"dueDate":null}}),
+            "issueUpdate",
+            undated,
+        )?;
+        if changed.id != expected.id || changed.team.id != expected.team.id {
             return Err(EditError::Unconfirmed);
         }
         Ok(changed)

@@ -1,7 +1,7 @@
 use crate::parse_due_date;
 use LoadError::{InvalidResponse, Unauthorized};
-use mogu_calendar::DateRange;
-use mogu_core::{Identity, Issue, LoadError, Named};
+use mogu_calendar::{Date, DateRange};
+use mogu_core::{Identity, Issue, LoadError, Named, UndatedIssue, board::identifier_key};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, HashSet},
@@ -13,26 +13,51 @@ use std::{
 use zeroize::Zeroizing;
 
 use crate::transport::{Transport, http};
+
+// Calendar, unscheduled and mutation responses all use the same issue decoder.
+macro_rules! issue_operation {
+    ($operation:literal) => {
+        concat!(
+            $operation,
+            r#"
+fragment IssueFields on Issue {
+  id identifier title dueDate url
+  state { id name color }
+  team { id name }
+  assignee { id name }
+  project { id name }
+}"#
+        )
+    };
+}
+
 mod edit;
 mod session;
 pub use edit::EditError;
 
 const IDENTITY: &str = "query Identity { viewer { id name } organization { id name } }";
-const ISSUES: &str = r#"query Calendar($first: TimelessDateOrDuration!, $last: TimelessDateOrDuration!, $after: String) {
+const UNDATED: &str = issue_operation!(
+    r#"query Undated($after: String) {
+  viewer { id }
+  organization { id }
+  issues(first: 50, after: $after, includeArchived: false,
+         filter: { dueDate: { null: true } }) {
+    nodes { ...IssueFields }
+    pageInfo { hasNextPage endCursor }
+  }
+}"#
+);
+const ISSUES: &str = issue_operation!(
+    r#"query Calendar($first: TimelessDateOrDuration!, $last: TimelessDateOrDuration!, $after: String) {
   viewer { id }
   organization { id }
   issues(first: 50, after: $after, includeArchived: false,
          filter: { dueDate: { gte: $first, lte: $last } }) {
-    nodes {
-      id identifier title dueDate url
-      state { id name color }
-      team { id name }
-      assignee { id name }
-      project { id name }
-    }
+    nodes { ...IssueFields }
     pageInfo { hasNextPage endCursor }
   }
-}"#;
+}"#
+);
 
 /// Use the actual grant returned by Linear, never the requested scope.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -143,6 +168,39 @@ impl LinearClient {
         if first.len() != 10 || last.len() != 10 || range.first > range.last {
             return Err(InvalidResponse);
         }
+        self.issue_pages(
+            ISSUES,
+            json!({"first": first, "last": last}),
+            current,
+            |node| {
+                let item = dated(node)?;
+                if item.as_ref().is_some_and(|i| !range.contains(i.due_date)) {
+                    return Err(InvalidResponse);
+                }
+                Ok(item)
+            },
+        )
+    }
+
+    /// Read the whole unscheduled list independently of the visible month.
+    pub fn undated_while(
+        &self,
+        current: impl Fn() -> bool,
+    ) -> Result<Option<Vec<UndatedIssue>>, LoadError> {
+        let mut snapshot = self.issue_pages(UNDATED, json!({}), current, undated)?;
+        if let Some(items) = &mut snapshot {
+            items.sort_unstable_by(|a, b| identifier_key(a).cmp(&identifier_key(b)));
+        }
+        Ok(snapshot)
+    }
+
+    fn issue_pages<D>(
+        &self,
+        query: &'static str,
+        mut variables: Value,
+        current: impl Fn() -> bool,
+        parse: impl Fn(&Value) -> Result<Option<Issue<D>>, LoadError>,
+    ) -> Result<Option<Vec<Issue<D>>>, LoadError> {
         if self.account.get().is_none() {
             if !current() {
                 return Ok(None);
@@ -152,15 +210,12 @@ impl LinearClient {
         let account = self.account.get().ok_or(Unauthorized)?;
         let mut cursors = HashSet::new();
         let mut issues = BTreeMap::new();
-        let mut after: Option<String> = None;
+        variables["after"] = Value::Null;
         loop {
             if !current() {
                 return Ok(None);
             }
-            let data = self.execute(
-                ISSUES,
-                json!({"first": first, "last": last, "after": after}),
-            )?;
+            let data = self.execute(query, variables.clone())?;
             check_account(&data, account)?;
             let connection = &data["issues"];
             let nodes = connection["nodes"].as_array().ok_or(InvalidResponse)?;
@@ -172,20 +227,20 @@ impl LinearClient {
                 if !cursors.insert(next.to_owned()) {
                     return Err(InvalidResponse);
                 }
-                after = Some(next.to_owned());
+                variables["after"] = json!(next);
             }
             if more && (cursor.is_null() || nodes.is_empty()) {
                 return Err(InvalidResponse);
             }
             for node in nodes {
-                if let Some(issue) = issue(node, Some(range))? {
+                if let Some(issue) = parse(node)? {
                     issues.insert(issue.id.clone(), issue);
                 } else {
                     issues.remove(required(node, "id")?);
                 }
             }
             if !more {
-                return Ok(Some(issues.into_values().collect()));
+                return Ok(current().then(|| issues.into_values().collect()));
             }
         }
     }
@@ -246,7 +301,24 @@ fn optional(node: &Value, key: &str) -> Result<Option<Named>, LoadError> {
     }
 }
 
-fn issue(node: &Value, range: Option<DateRange>) -> Result<Option<Issue>, LoadError> {
+fn due_date(node: &Value) -> Result<Option<Date>, LoadError> {
+    match node.get("dueDate") {
+        Some(Value::Null) => Ok(None),
+        Some(Value::String(raw)) => parse_due_date(Some(raw)).map_err(|_| InvalidResponse),
+        _ => Err(InvalidResponse),
+    }
+}
+
+fn dated(node: &Value) -> Result<Option<Issue>, LoadError> {
+    issue_fields(node, due_date(node)?)
+}
+
+fn undated(node: &Value) -> Result<Option<UndatedIssue>, LoadError> {
+    issue_fields(node, due_date(node)?.is_none().then_some(()))
+}
+
+// Validate even records that have moved out of the requested list between pages.
+fn issue_fields<D>(node: &Value, date: Option<D>) -> Result<Option<Issue<D>>, LoadError> {
     let id = required(node, "id")?;
     let identifier = required(node, "identifier")?;
     let title = required(node, "title")?;
@@ -258,14 +330,7 @@ fn issue(node: &Value, range: Option<DateRange>) -> Result<Option<Issue>, LoadEr
     if !url.starts_with("https://linear.app/") || url.contains(char::is_whitespace) {
         return Err(InvalidResponse);
     }
-    if node.get("dueDate") == Some(&Value::Null) {
-        return Ok(None);
-    }
-    let due_date = parse_due_date(Some(required(node, "dueDate")?))
-        .map_err(|_| InvalidResponse)?
-        .filter(|date| range.is_none_or(|r| r.contains(*date)))
-        .ok_or(InvalidResponse)?;
-    Ok(Some(Issue {
+    Ok(date.map(|due_date| Issue {
         id: id.into(),
         identifier: identifier.into(),
         title: title.into(),
