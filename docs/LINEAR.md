@@ -17,14 +17,23 @@
 1. **Client ID 설정** 또는 **고급 설정**을 열고 공개 Client ID를 입력합니다.
 2. 기본값인 **조회만**을 유지하거나 **조회 및 편집**을 선택하세요. 편집을 선택하면 Linear에서 허용하는 범위를 확인할 수 있습니다.
 3. **Linear 연결하기**를 누르고 브라우저에서 계정과 워크스페이스, 선택한 권한을 한 번에 승인합니다. 승인 중에는 Mogu를 열어 두세요.
-4. 조회로 시작했다면 날짜 칸의 **+**, 상세의 **현재 상태** 또는 **환경설정 → 편집 권한 요청**에서 편집을 추가로 승인할 수 있습니다. 개인 키 사용자는 같은 계정과 워크스페이스로 브라우저에서 승인하세요. 거절해도 기존 조회는 유지됩니다. 승인 후 달력에서 원하는 작업을 다시 실행하세요. 승인 자체로 이슈가 바뀌지 않습니다.
+4. 조회로 시작했다면 날짜 칸의 **+**, 미지정 목록의 **편집 권한 요청**, 상세의 **현재 상태** 또는 **환경설정 → 편집 권한 요청**에서 편집을 추가로 승인할 수 있습니다. 개인 키 사용자는 같은 계정과 워크스페이스로 브라우저에서 승인하세요. 거절해도 기존 조회는 유지됩니다. 승인 후 달력에서 원하는 작업을 다시 실행하세요. 승인 자체로 이슈가 바뀌지 않습니다.
 
 | 단계 | 요청 권한 | Mogu에서 사용하는 기능 |
 | --- | --- | --- |
-| 조회만 (기본) | `read` | 계정과 워크스페이스 확인, 표시 기간의 마감 이슈 조회, 기기에서 필터링 |
-| 조회 및 편집 | `read,issues:create` | 팀별 선택 항목 조회, 새 이슈 생성, 상태 변경 및 실행 취소 |
+| 조회만 (기본) | `read` | 계정과 워크스페이스 확인, 달력의 마감 이슈와 패널의 미지정 이슈 조회, 기기에서 필터링 |
+| 조회 및 편집 | `read,issues:create` | 팀별 선택 항목 조회, 새 이슈 생성, 상태 변경, 마감일 지정 및 실행 취소 |
 
-[Linear의 편집 권한](https://linear.app/developers/oauth-2-0-authentication)은 일반 이슈 수정, 첨부 생성, 파일·이미지 업로드, 구독과 구독 해제도 허용합니다. Mogu의 쓰기 동작은 이슈 생성과 상태 변경으로 한정됩니다. 이 권한 범위가 맞지 않으면 편집 승인을 건너뛰세요.
+[Linear의 편집 권한](https://linear.app/developers/oauth-2-0-authentication)은 일반 이슈 수정, 첨부 생성, 파일·이미지 업로드, 구독과 구독 해제도 허용합니다. Mogu의 쓰기 동작은 이슈 생성, 상태 변경, 마감일 지정과 그 취소로 한정됩니다. 이 권한 범위가 맞지 않으면 편집 승인을 건너뛰세요.
+
+### 개발 빌드에서 마감일 지정하기
+
+날짜를 열면 **마감일 미지정** 목록에 보관되지 않은 이슈가 표시됩니다. 달력과 같은 필터가 적용됩니다. 팀·담당자·프로젝트 필터와 별도로 제목, 이슈 번호, 프로젝트 이름을 검색할 수 있습니다.
+
+- 날짜 칸으로 이슈를 끌어 놓으면 해당 날짜가 Linear에 저장됩니다. 놓기 전에 Esc를 누르거나 달력 밖에 놓으면 취소됩니다.
+- 선택한 날짜에 바로 지정하려면 행 오른쪽의 **+**에 마우스를 올려 날짜를 확인하고 누르세요. 키보드로는 Tab과 방향키로 이동하고 Enter로 지정합니다.
+- 두 목록 사이의 선을 끌거나 방향키로 높이를 조절하세요. 두 번 클릭하거나 Enter를 누르면 처음 높이로 돌아갑니다.
+- **실행 취소**는 마지막으로 지정한 한 건을 미지정으로 돌립니다. 다른 사람이 이미 마감일을 변경했다면 덮어쓰지 않습니다. 이미 날짜가 있는 이슈를 옮기려면 Linear에서 수정하세요.
 
 ### 관리자가 앱을 처음 등록할 때
 
@@ -49,4 +58,4 @@
 
 Select **Personal key** to view deadlines with a read-only Linear key. To edit, choose **Connect Linear**. If you see **Set up Client ID**, enter your workspace's public OAuth app ID first. The published v0.0.2 alpha ships without a shared ID and accepts up to 24 alphanumeric characters. For a 32-digit hexadecimal ID, use a build containing the #77 fix. Never shorten an ID. Register the exact loopback redirect URI above for an authorization code flow with PKCE. Keep secrets out of the ID field.
 
-The v0.0.2 release asks for read access first. In development builds, select **View only** (default) or **View and edit** and approve the selected permissions once in your browser. If you start with viewing only, you can enable editing later. Linear's `issues:create` scope also permits general issue updates, attachments, uploads and subscription changes. Mogu only creates issues and changes status. After granting access, repeat the action in the calendar. If a save is unconfirmed, refresh before trying again. Disconnect in Settings and check Linear if you also need to revoke the grant or delete the personal key.
+The v0.0.2 release asks for read access first. In development builds, select **View only** (default) or **View and edit** and approve the selected permissions once in your browser. If you start with viewing only, you can enable editing later. Linear's `issues:create` scope also permits general issue updates, attachments, uploads and subscription changes. In development builds Mogu creates issues, changes status, and assigns or undoes due dates. Open a day to search issues without a due date, then drag an issue onto the calendar or use its date button. After granting access, repeat the action in the calendar. If a save is unconfirmed, refresh before trying again. Disconnect in Settings and check Linear if you also need to revoke the grant or delete the personal key.
