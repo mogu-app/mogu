@@ -83,6 +83,99 @@ fn overflow_list_and_keyboard_restore(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn panel_drag_keeps_selection_and_respects_the_seven_column_limit(cx: &mut TestAppContext) {
+    let (handle, view) = open(cx);
+    cx.simulate_window_resize(handle, size(px(1728.), px(960.)));
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        w.click_at(day().num_days_from_ce(), point(px(16.), px(16.)), cx);
+        w.press("down", cx);
+        let width = |w: &Window| w.find("day-panel").bounds().size.width;
+        assert_eq!(width(w), px(324.));
+        let divider = w.find("panel-resize").bounds();
+        assert_eq!(w.find("panel-resize").label(), Some("패널 너비"));
+        assert!(divider.contains(&w.find("day-panel").bounds().left_center()));
+        // Start off center to exercise the full grab band, then leave it.
+        let from = divider.center() - point(px(3.), px(0.));
+        w.drag(from, from - point(px(140.), px(20.)), cx);
+        assert_eq!(width(w), px(464.));
+        assert_eq!(w.find("list-APP-1").focused(), Some(true));
+        w.press("enter", cx);
+        assert_eq!(width(w), px(464.));
+        assert_eq!(w.find("issue-detail").label(), Some("APP-1"));
+        let from = w.find("panel-resize").bounds().center();
+        w.drag(from, point(px(1.), from.y), cx);
+        let calendar = w.find("calendar-scroll").bounds();
+        assert_eq!(calendar.right(), w.find("day-panel").bounds().left());
+        assert!(calendar.size.width >= px(7. * super::MIN_CELL_WIDTH as f32));
+        assert_eq!(view.read(cx).grid.scroll.max_offset().x, px(0.));
+        assert_eq!(w.find("panel-close").focused(), Some(true));
+        let from = w.find("panel-resize").bounds().center();
+        w.drag(from, point(px(1720.), from.y), cx);
+        w.hover("calendar-scroll", cx);
+        assert_eq!(width(w), px(280.));
+        assert_visible(w, "day-panel", "panel-close");
+        let date = w.find("panel-date").bounds();
+        assert!(w.find("panel-back").bounds().right() <= date.left());
+        assert!(date.right() <= w.find("panel-close").bounds().left());
+        w.double_click("panel-resize", cx);
+        assert_eq!(width(w), px(324.));
+        assert_eq!(view.read(cx).calendar.selected, Some(day()));
+        w.press("escape", cx);
+        assert_eq!(w.find("list-APP-1").focused(), Some(true));
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn panel_keyboard_and_overlay_preserve_user_width(cx: &mut TestAppContext) {
+    let (handle, view) = open(cx);
+    cx.simulate_window_scale_factor_change(handle, 2.);
+    cx.simulate_window_resize(handle, size(px(640.), px(640.)));
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        w.click("issue-API-1", cx);
+        assert!(view.read(cx).grid.overlay);
+        assert_eq!(w.find("panel-close").focused(), Some(true));
+        w.press("shift-tab", cx);
+        assert!(view.read(cx).grid.focus["panel-resize"].is_focused(w));
+        w.press("left", cx);
+        assert_eq!(w.find("day-panel").bounds().size.width, px(340.));
+        w.press("right", cx);
+        assert_eq!(w.find("day-panel").bounds().size.width, px(324.));
+        for _ in 0..8 {
+            w.press("left", cx);
+        }
+        assert_eq!(w.find("day-panel").bounds().size.width, px(452.));
+        assert_eq!(w.find("calendar-scroll").bounds().size.width, px(640.));
+    })
+    .unwrap();
+    for (width, expected) in [(420., 372.), (1728., 452.)] {
+        cx.simulate_window_resize(handle, size(px(width), px(640.)));
+        cx.update_window(handle, |_, w, cx| {
+            w.render_frame(cx);
+            assert_eq!(w.find("day-panel").bounds().size.width, px(expected));
+            assert!(view.read(cx).grid.focus["panel-resize"].is_focused(w));
+            assert_eq!(w.find("issue-detail").label(), Some("API-1"));
+        })
+        .unwrap();
+    }
+    cx.update_window(handle, |_, w, cx| {
+        w.press("escape", cx);
+        w.click("next", cx);
+        w.click("previous", cx);
+        w.click("issue-API-1", cx);
+        assert_eq!(w.find("day-panel").bounds().size.width, px(452.));
+        w.press("shift-tab", cx);
+        w.press("enter", cx);
+        assert_eq!(w.find("day-panel").bounds().size.width, px(324.));
+        w.press("tab", cx);
+        assert_eq!(w.find("panel-close").focused(), Some(true));
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn resize_and_follow_refresh(cx: &mut TestAppContext) {
     let (handle, view) = open(cx);
     let boundary = cx

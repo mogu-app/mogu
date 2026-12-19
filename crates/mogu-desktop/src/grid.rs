@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 mod motion;
 mod panel;
+mod resize;
 mod smoke;
 mod source;
 #[cfg(test)]
@@ -23,6 +24,7 @@ pub(super) struct Grid {
     // Writes belong to this session, independent of the visible month and panel.
     pending_states: HashMap<String, std::sync::Arc<mogu_core::WorkflowState>>,
     panel: Option<Panel>,
+    panel_width: Option<Pixels>,
     focus: HashMap<String, FocusHandle>,
     overlay: bool,
     last_cell: Option<CellFocus>,
@@ -39,6 +41,7 @@ struct CellFocus {
 }
 
 struct Panel {
+    drag_origin: Pixels,
     transition: transition::Transition,
     date: Date,
     entry: String,
@@ -275,6 +278,10 @@ impl MonthView {
         {
             self.grid = Grid {
                 wheel: std::mem::take(&mut self.grid.wheel),
+                panel_width: self
+                    .grid
+                    .panel_width
+                    .filter(|_| self.grid.epoch == self.board.epoch()),
                 month: Some(self.calendar.month),
                 epoch: self.board.epoch(),
                 pending_states: if self.grid.epoch == self.board.epoch() {
@@ -345,7 +352,8 @@ impl MonthView {
         let week = motion::week_height(area.height, dates.len());
         let height = f32::from(week - px(1.)) as u32;
         let open = self.grid.panel.is_some();
-        self.grid.overlay = open && !panel_fits(f32::from(area.width) as u32, width);
+        let panel = resize::PanelLayout::new(area.width, width, self.grid.panel_width);
+        self.grid.overlay = open && panel.overlay;
         let mut rows = Vec::new();
         let mut focused = None;
         let mut keys = HashSet::new();
@@ -423,7 +431,7 @@ impl MonthView {
             focused = None;
         }
         let viewport = if open && !self.grid.overlay {
-            area.width - px(PANEL_WIDTH as f32)
+            area.width - panel.width
         } else {
             area.width
         };
@@ -448,7 +456,7 @@ impl MonthView {
             ));
         }
         self.grid.last_cell = target;
-        self.sync_panel_focus(area, window, cx);
+        self.sync_panel_focus(size(panel.width, area.height), window, cx);
         let language = locale();
         let local_date = today();
         let weekdays = Type::Caption
@@ -551,7 +559,7 @@ impl MonthView {
                     .child(content),
             )
             .when(open, |s| {
-                s.child(self.panel(area, window.viewport_size(), colors, cx))
+                s.child(self.panel(panel, window.viewport_size(), colors, cx))
             })
     }
 

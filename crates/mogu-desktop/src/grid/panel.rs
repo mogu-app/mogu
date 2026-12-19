@@ -30,7 +30,7 @@ impl MonthView {
             .find(|(_, h)| h.is_focused(window))
             .map(|(key, _)| PanelFocus {
                 key: key.clone(),
-                size: size(area.width.min(px(PANEL_WIDTH as f32)), area.height),
+                size: area,
                 failed: panel.failed,
             });
         if active == self.grid.panel_focus {
@@ -69,6 +69,7 @@ impl MonthView {
     ) {
         self.calendar.selected = Some(date);
         self.grid.panel = (!self.board.on_day(date).is_empty()).then(|| Panel {
+            drag_origin: px(0.),
             transition: Default::default(),
             date,
             entry,
@@ -360,7 +361,7 @@ impl MonthView {
 
     pub(super) fn panel(
         &mut self,
-        area: Size<Pixels>,
+        layout: resize::PanelLayout,
         viewport: Size<Pixels>,
         colors: Palette,
         cx: &mut Context<Self>,
@@ -454,13 +455,12 @@ impl MonthView {
             .flex()
             .flex_col()
             .h_full()
-            .w(area.width.min(px(PANEL_WIDTH as f32)))
+            .w(layout.width)
             .bg(colors.surface)
-            .border_l_1()
-            .border_color(colors.divider)
             .when(self.grid.overlay, |s| {
                 s.absolute().right_0().top_0().shadow_lg()
             })
+            .child(layout.handle(self.grid.handle("panel-resize", cx), colors, cx))
             .child(header)
             .child(if detail {
                 self.detail(viewport, colors, cx)
