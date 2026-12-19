@@ -30,6 +30,7 @@ pub(super) struct Settings {
     modes: [FocusHandle; 3],
     accents: [FocusHandle; 6],
     languages: [FocusHandle; 2],
+    edit: FocusHandle,
     pub(super) disconnect: FocusHandle,
     scroll: ScrollHandle,
 }
@@ -61,6 +62,7 @@ impl Settings {
             modes: std::array::from_fn(|_| focus(0)),
             accents: std::array::from_fn(|_| focus(1)),
             languages: std::array::from_fn(|_| focus(2)),
+            edit: focus(3),
             disconnect: focus(3),
             scroll,
         }
@@ -287,7 +289,25 @@ impl MonthView {
                         .child(identity.workspace.name.clone())
                         .child(identity.viewer.name.clone())
                     })
-                    .child(row().child(leave)),
+                    .child(
+                        row()
+                            .when(
+                                self.access.client.as_ref().is_some_and(|c| !c.can_edit()),
+                                |row| {
+                                    let label = tr("편집 권한 요청", "Enable editing");
+                                    row.child(
+                                        control("enable-edit", label, &settings.edit, colors)
+                                            .on_click(cx.listener(|view, _, window, cx| {
+                                                view.request_edit_access(window, cx)
+                                            }))
+                                            .child(
+                                                Type::Button.apply(div()).p(px(GAP)).child(label),
+                                            ),
+                                    )
+                                },
+                            )
+                            .child(leave),
+                    ),
             );
         let warning = tr(
             "기기 설정을 읽거나 저장하지 못했습니다.",

@@ -4397,6 +4397,7 @@ dependencies = [
  "mogu-calendar",
  "mogu-core",
  "mogu-linear",
+ "mogu-oauth",
  "mogu-platform",
  "serde",
  "serde_json",

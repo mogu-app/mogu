@@ -1,0 +1,414 @@
+//! Blocking platform calls live behind the same boundary as the offline fixtures.
+use super::*;
+use mogu_core::Identity;
+use mogu_oauth::{Account, Error, Result};
+use mogu_platform::Preferences;
+
+#[cfg(not(test))]
+type Session = Arc<mogu_oauth::Session>;
+#[cfg(test)]
+type Session = scenarios::Fixture;
+
+#[cfg(not(test))]
+#[derive(Clone, Default)]
+struct Device;
+#[cfg(test)]
+use scenarios::Fixture as Device;
+
+pub(super) struct Pending {
+    pub cancel: Box<dyn FnOnce() + Send>,
+    pub finish: futures::future::BoxFuture<'static, Result<()>>,
+}
+
+#[cfg(not(test))]
+impl Device {
+    fn open(&self, id: &str) -> Result<(Session, bool)> {
+        let session = mogu_platform::open_oauth(id)?;
+        let exists = session.has_credentials()?;
+        Ok((session, exists))
+    }
+
+    fn authorize(
+        &self,
+        session: Session,
+        expected: Option<Account>,
+        edit: bool,
+    ) -> Result<Pending> {
+        let auth = if edit {
+            session.begin_edit_after_consent()?
+        } else {
+            session.begin_read(expected)?
+        };
+        mogu_platform::open_authorization(auth.url())?;
+        let cancel = auth.cancellation();
+        Ok(Pending {
+            cancel: Box::new(move || {
+                cancel.cancel();
+            }),
+            finish: Box::pin(async move { auth.finish().map(|_| ()) }),
+        })
+    }
+
+    fn verify(&self, session: Session) -> std::result::Result<LinearClient, Failure> {
+        session.access().map_err(Failure::OAuth)?;
+        LinearClient::from_session(session).map_err(Failure::Linear)
+    }
+
+    fn remove_session(&self, session: Option<Session>) -> Result<bool> {
+        if let Some(session) = session {
+            return Ok(session.disconnect()?.is_none_or(|job| job.revoke().is_ok()));
+        }
+        mogu_platform::remove_oauth()?;
+        Ok(false)
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Browser {
+    session: Option<Session>,
+    cancel: Option<Box<dyn FnOnce() + Send>>,
+    pub advanced: bool,
+    pub personal: bool,
+    pub blocked: bool,
+    pub remote_warning: bool,
+}
+
+impl Drop for Browser {
+    fn drop(&mut self) {
+        if let Some(cancel) = self.cancel.take() {
+            cancel();
+        }
+    }
+}
+
+impl Access {
+    fn device(&self) -> Device {
+        #[cfg(not(test))]
+        return Device;
+        #[cfg(test)]
+        self.fixture.clone()
+    }
+
+    pub(super) fn browser_session(&self) -> bool {
+        self.browser.session.is_some()
+    }
+
+    pub(super) fn remove_browser(&self, id: Option<String>, cx: &App) -> Task<Result<bool>> {
+        let device = self.device();
+        let session = self.browser.session.clone();
+        let blocked = self.browser.blocked;
+        cx.background_spawn(async move {
+            if session.is_none() && !blocked {
+                return Ok(true);
+            }
+            // A pending marker after restart may still have a revocable grant.
+            let session = session
+                .or_else(|| id.and_then(|id| device.open(&id).ok().map(|(session, _)| session)));
+            device.remove_session(session)
+        })
+    }
+
+    pub(super) fn cancel_browser(&mut self) {
+        if let Some(cancel) = self.browser.cancel.take() {
+            cancel();
+        }
+    }
+}
+
+fn account(identity: &Identity) -> Account {
+    Account {
+        user_id: identity.viewer.id.clone(),
+        workspace_id: identity.workspace.id.clone(),
+    }
+}
+
+impl MonthView {
+    pub(super) fn client_id(&self) -> Option<String> {
+        let saved = self.local.prefs.oauth_client_id().map(str::to_owned);
+        #[cfg(not(test))]
+        let saved = saved
+            .or_else(|| std::env::var("MOGU_LINEAR_CLIENT_ID").ok())
+            .or_else(|| option_env!("MOGU_LINEAR_CLIENT_ID").map(str::to_owned));
+        saved.filter(|id| Preferences::public_client_id(id))
+    }
+
+    pub(crate) fn restore_connection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.access.error = None;
+        self.access.checking();
+        let marker = self.access.marker();
+        let id = self.client_id();
+        let device = self.access.device();
+        let pending = cx.background_spawn(async move {
+            if marker
+                .and_then(|m| m.pending())
+                .map_err(|_| StorageError::Read)?
+            {
+                return Err(Failure::Credentials(StorageError::Delete));
+            }
+            if let Some(id) = id {
+                let (session, exists) = device.open(&id).map_err(Failure::OAuth)?;
+                if exists {
+                    return Ok(Some(session));
+                }
+            }
+            Ok(None)
+        });
+        cx.spawn_in(window, async move |view, cx| {
+            let result = pending.await;
+            let _ = view.update_in(cx, |view, window, cx| {
+                view.access.form();
+                match result {
+                    Ok(None) => view.authenticate(true, window, cx),
+                    Ok(Some(session)) => view.verify_session(session, window, cx),
+                    Err(error) => {
+                        match error {
+                            Failure::Credentials(StorageError::Delete) => {
+                                view.access.browser.blocked = true;
+                                view.access.step = Step::DeleteFailed;
+                            }
+                            Failure::Credentials(_) => view.access.step = Step::RestoreFailed,
+                            _ => view.access.browser.blocked = true,
+                        }
+                        view.access.error = Some(error);
+                        window.focus(&view.access.submit, cx);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn show_advanced(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.access.scroll.set_offset(point(px(0.), px(0.)));
+        self.access.browser.advanced = true;
+        self.access.browser.personal = false;
+        let id = self.client_id().unwrap_or_default();
+        self.access.id.update(cx, |input, cx| {
+            input.set_value(id, window, cx);
+            input.focus(window, cx);
+        });
+        cx.notify();
+    }
+
+    pub(super) fn start_browser(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !matches!(self.access.step, Step::Form | Step::Consent) || self.demo {
+            return;
+        }
+        if let Some(session) = self.access.browser.session.clone()
+            && (self.access.step == Step::Form || self.access.browser.blocked)
+        {
+            self.verify_session(session, window, cx);
+            return;
+        }
+        let id = if self.access.browser.advanced {
+            let raw = self.access.id.read(cx).value();
+            let id = raw.trim();
+            if !Preferences::public_client_id(id) {
+                self.access
+                    .id
+                    .update(cx, |input, cx| input.set_value("", window, cx));
+                self.access.error = Some(Failure::OAuth(Error::ClientId));
+                cx.notify();
+                return;
+            }
+            id.to_owned()
+        } else if let Some(id) = self.client_id() {
+            id
+        } else {
+            self.show_advanced(window, cx);
+            return;
+        };
+
+        // An accepted scope change invalidates the in-flight read binding.
+        // Replace this read after the outcome, including on cancellation.
+        self.request_lifetime = None;
+        let expected = self.board.identity().map(account);
+        let session = self.access.browser.session.clone();
+        let device = self.access.device();
+        let epoch = self.board.epoch();
+        let executor = cx.background_executor().clone();
+        self.access.step = Step::Checking;
+        self.access.error = None;
+        let open = executor.spawn(async move {
+            if let Some(session) = session {
+                Ok((session, false, true, id))
+            } else {
+                device
+                    .open(&id)
+                    .map(|(session, exists)| (session, exists, false, id))
+            }
+        });
+        cx.spawn_in(window, async move |view, cx| {
+            let result = open.await;
+            let _ = view.update_in(cx, |view, window, cx| {
+                if epoch != view.board.epoch() {
+                    return;
+                }
+                match result {
+                    Err(e) => {
+                        view.access.browser.blocked = true;
+                        view.browser_failed(Failure::OAuth(e), window, cx);
+                    }
+                    Ok((session, exists, edit, id)) => {
+                        view.access.browser.blocked = false;
+                        view.local.prefs.set_oauth_client_id(&id);
+                        view.launch_browser(session, expected, exists, edit, window, cx);
+                    }
+                }
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn launch_browser(
+        &mut self,
+        session: Session,
+        expected: Option<Account>,
+        exists: bool,
+        edit: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let save = self.enqueue_save();
+        let device = self.access.device();
+        let epoch = self.board.epoch();
+        let executor = cx.background_executor().clone();
+        cx.spawn_in(window, async move |view, cx| {
+            let result = async {
+                if !save.ok_or(Error::Storage)?.await.unwrap_or(false) {
+                    return Err(Error::Storage);
+                }
+                if exists {
+                    return Ok(());
+                }
+                let source = session.clone();
+                let auth = executor
+                    .spawn(async move { device.authorize(source, expected, edit) })
+                    .await?;
+                let waiting = view
+                    .update_in(cx, |view, window, cx| {
+                        if epoch != view.board.epoch() {
+                            return false;
+                        }
+                        view.access.step = Step::Waiting;
+                        view.access.browser.cancel = Some(auth.cancel);
+                        window.focus(&view.access.secondary, cx);
+                        cx.notify();
+                        true
+                    })
+                    .unwrap_or(false);
+                if !waiting {
+                    return Err(Error::Cancelled);
+                }
+                executor.spawn(auth.finish).await?;
+                Ok(())
+            }
+            .await;
+            let _ = view.update_in(cx, |view, window, cx| {
+                if epoch != view.board.epoch() {
+                    return;
+                }
+                view.access.browser.cancel = None;
+                match result {
+                    Ok(()) => view.verify_session(session, window, cx),
+                    Err(error) => view.browser_failed(Failure::OAuth(error), window, cx),
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn verify_session(&mut self, session: Session, window: &mut Window, cx: &mut Context<Self>) {
+        let epoch = self.board.epoch();
+        let device = self.access.device();
+        let expected = self.board.identity().map(account);
+        let upgrading = expected.is_some() && !self.access.browser_session();
+        self.access.step = Step::Checking;
+        self.access.browser.session = Some(session.clone());
+        let pending = cx.background_spawn(async move {
+            let client = device.verify(session)?;
+            let identity = client.identity().map_err(Failure::Linear)?;
+            if expected.is_some_and(|a| a != account(&identity)) {
+                return Err(Failure::OAuth(Error::AccountMismatch));
+            }
+            Ok((Arc::new(client), identity))
+        });
+        cx.spawn_in(window, async move |view, cx| {
+            let result = pending.await;
+            let _ = view.update_in(cx, |view, window, cx| {
+                if epoch != view.board.epoch() {
+                    return;
+                }
+                match result {
+                    Err(error) => {
+                        view.access.browser.blocked = true;
+                        view.browser_failed(error, window, cx);
+                    }
+                    Ok((client, identity)) => {
+                        let consent = upgrading && !client.can_edit();
+                        view.access.browser.advanced = false;
+                        view.access.browser.blocked = false;
+                        view.access.error = None;
+                        view.access.clear(window, cx);
+                        view.attach_client(client, identity, window, cx);
+                        if consent {
+                            view.request_edit_access(window, cx);
+                        }
+                    }
+                }
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn browser_failed(&mut self, error: Failure, window: &mut Window, cx: &mut Context<Self>) {
+        let connected = self.access.client.is_some();
+        self.access.step = if connected { Step::Consent } else { Step::Form };
+        if connected && self.board.loading() {
+            self.refresh(window, cx);
+        }
+        if connected && matches!(error, Failure::OAuth(Error::Denied | Error::Cancelled)) {
+            self.access_back(window, cx);
+            return;
+        }
+        self.access.error = Some(match error {
+            Failure::Linear(LoadError::Unauthorized | LoadError::Forbidden) => {
+                Failure::OAuth(Error::Reauthorize)
+            }
+            other => other,
+        });
+        window.focus(&self.access.submit, cx);
+        cx.notify();
+    }
+
+    pub(super) fn access_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.access.step {
+            Step::Waiting => {
+                self.access.cancel_browser();
+                self.access.step = Step::Checking;
+            }
+            Step::Confirm => self.cancel_disconnect(window, cx),
+            Step::Consent | Step::Form => {
+                self.access.scroll.set_offset(point(px(0.), px(0.)));
+                self.access.error = None;
+                self.access.browser.advanced = false;
+                self.access.browser.personal = false;
+                self.access.clear(window, cx);
+                self.access
+                    .id
+                    .update(cx, |input, cx| input.set_value("", window, cx));
+                if self.access.client.is_some() {
+                    self.access.step = Step::Connected;
+                    window.focus(&self.access.secondary, cx);
+                } else {
+                    window.focus(&self.access.submit, cx);
+                }
+            }
+            _ => return,
+        }
+        cx.notify();
+    }
+}

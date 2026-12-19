@@ -144,6 +144,7 @@ fn language_and_appearance_survive_restart(cx: &mut TestAppContext) {
     let (handle, view) = open(cx, prefs, false);
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
+        window.click("personal", cx);
         assert_eq!(window.find("continue").label(), Some("Connect"));
         assert_eq!(Theme::global(cx).mode, ThemeMode::Dark);
         assert_eq!(view.read(cx).accent, Accent::Lime);
