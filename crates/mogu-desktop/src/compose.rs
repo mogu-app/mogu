@@ -16,7 +16,6 @@ pub(super) struct Composer {
     notice: Option<String>,
 }
 
-#[cfg(target_os = "macos")]
 impl Composer {
     pub(super) fn has_draft(&self) -> bool {
         self.draft.is_some()
