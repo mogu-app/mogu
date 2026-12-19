@@ -357,3 +357,15 @@ fn workspace_can_reuse_marker_only_after_confirming_the_os_entry_is_empty(cx: &m
     assert_eq!(device.slot(3).0.lock().unwrap().authorizations, [false]);
     app.click(cx, "workspace-close");
 }
+
+#[gpui_kit::test]
+fn workspace_unreadable_entry_does_not_prevent_adding_another(cx: &mut TestAppContext) {
+    let (device, app, unreadable) = connected(cx);
+    unreadable.0.lock().unwrap().oauth_open_failed = true;
+    begin(&app, cx, false);
+    assert!(unreadable.0.lock().unwrap().authorizations.is_empty());
+    app.click(cx, "workspace-close");
+    begin(&app, cx, false);
+    assert_eq!(device.slot(2).0.lock().unwrap().authorizations, [false]);
+    app.click(cx, "workspace-close");
+}

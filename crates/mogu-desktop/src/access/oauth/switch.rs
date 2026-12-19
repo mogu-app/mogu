@@ -415,7 +415,12 @@ impl MonthView {
                         Ok((session, exists, pending))
                     })
                     .await
-                    .map_err(Failure::OAuth)?;
+                    .map_err(|error| {
+                        // An unreadable entry (for example another client ID)
+                        // is not an empty slot. Never replace it on the next try.
+                        occupied = !recovering;
+                        Failure::OAuth(error)
+                    })?;
                 if exists && (marked || !recovering) {
                     occupied = true;
                     keep = false;
