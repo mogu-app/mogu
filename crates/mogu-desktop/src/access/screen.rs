@@ -256,6 +256,10 @@ impl MonthView {
         let waiting = stage == Step::Waiting;
         let busy = matches!(stage, Step::Deleting | Step::Checking);
         let heading = match stage {
+            Step::PreferencesFailed => tr(
+                "기기 설정을 읽지 못했습니다",
+                "Couldn’t read device settings",
+            ),
             Step::Checking => tr("연결 확인 중…", "Checking connection…"),
             Step::Deleting => tr("연결 해제 중…", "Disconnecting…"),
             Step::Waiting => tr("브라우저에서 승인해 주세요", "Approve in your browser"),
@@ -267,6 +271,10 @@ impl MonthView {
             _ => tr("마감일을 한눈에", "Deadlines at a glance"),
         };
         let copy = match stage {
+            Step::PreferencesFailed => tr(
+                "저장된 연결과 필터를 보호하기 위해 로그인을 멈췄습니다. 설정 파일에 접근할 수 있는지 확인한 뒤 다시 시도하세요.",
+                "Sign-in paused to protect your saved connections and filters. Check access to the settings file and try again.",
+            ),
             Step::Waiting => tr(
                 "승인 대기 중 · 5분 이내에 Linear에서 워크스페이스와 권한을 확인하세요.",
                 "Waiting for approval. Check the workspace and permissions in Linear within five minutes.",
@@ -299,7 +307,9 @@ impl MonthView {
         };
         let label = match stage {
             Step::Confirm => tr("연결 해제", "Disconnect"),
-            Step::RestoreFailed | Step::DeleteFailed => tr("다시 시도", "Retry"),
+            Step::PreferencesFailed | Step::RestoreFailed | Step::DeleteFailed => {
+                tr("다시 시도", "Retry")
+            }
             _ if personal => {
                 if a.error.is_some() {
                     tr("다시 시도", "Retry")
@@ -373,13 +383,15 @@ impl MonthView {
                 },
             )
             .when(connecting && !advanced, |s| s.child(div().flex_1()))
-            .when(form, |s| {
+            .when(form || stage == Step::PreferencesFailed, |s| {
                 s.child(
                     link("language", tr("English", "한국어"), &a.change_language).on_click(
                         cx.listener(|v, _, w, cx| {
                             v.local.prefs.language = tr("en", "ko").into();
                             v.apply_preferences(w, cx);
-                            v.persist(cx);
+                            if v.access.step == Step::Form {
+                                v.persist(cx);
+                            }
                             cx.notify();
                         }),
                     ),
@@ -507,7 +519,12 @@ impl MonthView {
                     control("continue", label, &a.submit, colors)
                         .rounded(px(12.))
                         .on_click(cx.listener(move |view, _, window, cx| {
-                            if stage == Step::RestoreFailed {
+                            if stage != view.access.step {
+                                return;
+                            }
+                            if stage == Step::PreferencesFailed {
+                                view.restore(window, cx);
+                            } else if stage == Step::RestoreFailed {
                                 view.restore_connection(window, cx);
                                 cx.notify();
                             } else if leaving {

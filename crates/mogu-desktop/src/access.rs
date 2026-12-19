@@ -25,6 +25,7 @@ enum Step {
     Checking,
     Consent,
     Waiting,
+    PreferencesFailed,
     RestoreFailed,
     Connected,
     Settings,
@@ -35,7 +36,7 @@ enum Step {
 
 pub(super) struct Access {
     #[cfg(test)]
-    fixture: scenarios::Fixture,
+    pub(crate) fixture: scenarios::Fixture,
     settings: settings::Settings,
     key: Entity<InputState>,
     id: Entity<InputState>,
@@ -175,6 +176,12 @@ impl Access {
 
     pub fn checking(&mut self) {
         self.step = Step::Checking;
+    }
+
+    pub fn preferences_failed(&mut self, window: &mut Window, cx: &mut Context<MonthView>) {
+        self.step = Step::PreferencesFailed;
+        window.focus(&self.submit, cx);
+        cx.notify();
     }
 
     pub fn form(&mut self) {

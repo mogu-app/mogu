@@ -28,6 +28,86 @@ fn switch(app: &Session, cx: &mut TestAppContext, slot: usize) {
 }
 
 #[gpui_kit::test]
+fn unreadable_preferences_block_sign_in_and_saving_until_retry(cx: &mut TestAppContext) {
+    // Locale is process-wide. Keep the language switch out of parallel tests.
+    if std::env::var_os("MOGU_PREFERENCES_RETRY_TEST").is_none() {
+        assert!(
+            std::process::Command::new(std::env::current_exe().unwrap())
+                .env("MOGU_PREFERENCES_RETRY_TEST", "1")
+                .arg("unreadable_preferences_block_sign_in_and_saving_until_retry")
+                .status()
+                .unwrap()
+                .success()
+        );
+        return;
+    }
+    let device = Fixture::default();
+    let second = device.slot(1);
+    let mut who = demo::identity();
+    who.workspace = Named {
+        id: "orchard".into(),
+        name: "Orchard".into(),
+    };
+    {
+        let mut state = second.0.lock().unwrap();
+        state.workspace = Some(who.workspace.clone());
+        state.grant = Some(mogu_linear::OAuthAccess::ReadOnly);
+    }
+    {
+        let mut state = device.0.lock().unwrap();
+        state.key = crate::credentials::parse_key("fixture");
+        state.prefs_unreadable = true;
+        state.prefs.set_oauth_client_id("Example123");
+        for (slot, identity) in [(0, demo::identity()), (1, who.clone())] {
+            state
+                .prefs
+                .workspace_slots
+                .insert(slot, (identity.workspace.id, identity.viewer.id));
+        }
+        state.prefs.active_slot = 1;
+        state.prefs.set_filters(&who, mogu_core::Filters::default());
+    }
+    let (device, app) = super::with_device(cx, device);
+    cx.simulate_window_resize(app.handle, size(px(640.), px(440.)));
+    app.run(cx, |_, w, _| w.activate_window());
+    app.run(cx, |view, w, cx| {
+        assert!(view.read(cx).board.identity().is_none());
+        assert!(w.try_find("advanced").is_none() && w.try_find("workspace-switch").is_none());
+        assert_eq!(w.find("continue").label(), Some("다시 시도"));
+        assert!(w.find("access-heading").label().unwrap().contains("설정"));
+        w.click("language", cx);
+        assert_eq!(w.find("continue").label(), Some("Retry"));
+        assert!(w.find("access-copy").label().unwrap().contains("settings"));
+        w.click("continue", cx);
+    });
+    app.run(cx, |view, w, cx| {
+        assert_eq!(w.find("continue").focused(), Some(true));
+        assert!(w.find("continue").bounds().bottom() <= px(440.));
+        assert!(view.update(cx, |v, _| v.enqueue_save().is_none()));
+        let mut state = device.0.lock().unwrap();
+        assert_eq!((state.prefs_reads, state.prefs_writes), (2, 0));
+        assert_eq!((state.oauth_opens, state.reads), (0, 0));
+        assert_eq!(second.0.lock().unwrap().oauth_opens, 0);
+        assert_eq!(state.prefs.active_slot, 1);
+        state.prefs_unreadable = false;
+        drop(state);
+        w.press("enter", cx);
+    });
+    app.run(cx, |view, w, cx| {
+        let v = view.read(cx);
+        assert!(v.board.identity() == Some(&who) && v.board.filters().is_all());
+        assert!(!v.access.client.as_ref().unwrap().can_edit());
+        assert_eq!(second.0.lock().unwrap().oauth_opens, 1);
+        w.click("mine", cx);
+    });
+    let state = device.0.lock().unwrap();
+    assert_eq!((state.prefs_reads, state.prefs_writes), (3, 1));
+    assert_eq!((state.oauth_opens, state.reads), (0, 0));
+    assert_eq!(state.prefs.workspace_slots.len(), 2);
+    assert!(state.prefs.filters(&who).unwrap().is_mine(&who.viewer.id));
+}
+
+#[gpui_kit::test]
 fn workspace_switch_restores_only_its_filters_and_access(cx: &mut TestAppContext) {
     let (device, app, second) = connected(cx);
     app.december(cx);

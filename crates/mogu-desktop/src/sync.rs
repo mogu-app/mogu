@@ -64,16 +64,34 @@ fn start_writer(
 
 impl MonthView {
     pub(super) fn restore(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.local.writer = Some(start_writer(cx, |prefs| prefs.save().is_ok()));
+        #[cfg(not(test))]
+        let (load, save) = (Preferences::load, |prefs: &Preferences| {
+            prefs.save().is_ok()
+        });
+        #[cfg(test)]
+        let (load, save) = {
+            let reader = self.access.fixture.clone();
+            let writer = self.access.fixture.clone();
+            (
+                move || reader.load_preferences(),
+                move |prefs: &Preferences| writer.save_preferences(prefs),
+            )
+        };
         self.access.checking();
-        let loaded = cx.background_spawn(async { Preferences::load() });
+        cx.notify();
+        let loaded = cx.background_spawn(async move { load() });
         cx.spawn_in(window, async move |view, cx| {
             let prefs = loaded.await;
             let _ = view.update_in(cx, |view, window, cx| {
-                view.local.warning = prefs.is_err();
-                view.local.prefs = prefs.unwrap_or_default();
+                // An absent file already loads as Ok(default). Never sign in to
+                // slot zero or replace another workspace's unreadable settings.
+                let Ok(prefs) = prefs else {
+                    view.access.preferences_failed(window, cx);
+                    return;
+                };
+                view.local.prefs = prefs;
+                view.local.writer = Some(start_writer(cx, save));
                 view.apply_preferences(window, cx);
-                view.access.form();
                 view.restore_connection(window, cx);
             });
         })
