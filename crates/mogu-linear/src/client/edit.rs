@@ -12,7 +12,7 @@ const STATES: &str = r#"query States($team: String!, $after: String) {
   viewer { id } organization { id }
   team(id: $team) { id name
     states(first: 50, after: $after, includeArchived: false) {
-      nodes { id name color position } pageInfo { hasNextPage endCursor }
+      nodes { id name color type position } pageInfo { hasNextPage endCursor }
     }
   }
 }"#;
@@ -141,8 +141,20 @@ impl LinearClient {
         }
         let mut items = self.choices(STATES, "states", Some(team_id), |row| {
             let state = named(row)?;
+            // Linear's position is local to a type, not the whole workflow.
+            let group = match required(row, "type")? {
+                "triage" => 0,
+                "backlog" => 1,
+                "unstarted" => 2,
+                "started" => 3,
+                "completed" => 4,
+                "canceled" => 5,
+                "duplicate" => 6,
+                _ => 7,
+            };
             let position = row["position"].as_f64().ok_or(InvalidResponse)?;
             Ok((
+                group,
                 position,
                 WorkflowState {
                     id: state.id,
@@ -151,8 +163,8 @@ impl LinearClient {
                 },
             ))
         })?;
-        items.sort_by(|a, b| a.0.total_cmp(&b.0));
-        Ok(items.into_iter().map(|(_, state)| state).collect())
+        items.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.total_cmp(&b.1)));
+        Ok(items.into_iter().map(|(_, _, state)| state).collect())
     }
 
     pub fn team_options(&self, team: &Named) -> Result<TeamOptions, LoadError> {

@@ -78,8 +78,9 @@ fn states() -> Reply {
     choices(
         "states",
         json!([
-            {"id":"review","name":"In Review","color":"#9271ef","position":2.0},
-            {"id":"start","name":"Todo","color":"bad","position":0.0}
+            {"id":"review","name":"In Review","type":"started","color":"#9271ef","position":2.0},
+            {"id":"start","name":"Todo","type":"unstarted","color":"bad","position":4.0},
+            {"id":"testing","name":"QA","type":"started","color":"#1271ef","position":3.0}
         ]),
         None,
     )
@@ -130,6 +131,7 @@ fn teams_and_options_respect_pages_team_boundaries_and_workflow_order() {
     assert_eq!(options.states[0].name, "Todo");
     assert_eq!(options.states[0].color, None);
     assert_eq!(options.states[1].color, Some(0x9271ef));
+    assert_eq!(options.states[2].name, "QA");
     assert_eq!(options.members.len(), 2);
     assert_eq!(options.projects[0].id, "p");
     let sent = requests.lock().unwrap();
