@@ -16,6 +16,8 @@ struct Traffic {
     refreshes: usize,
     fail_write: bool,
     fail_read: bool,
+    expire_during_request: std::sync::Weak<LinearClient>,
+    requests: usize,
 }
 
 struct Session {
@@ -37,11 +39,13 @@ fn open_date(w: &mut Window, cx: &mut App) {
 }
 
 impl Session {
-    fn new(cx: &mut TestAppContext) -> Self {
-        let traffic = Arc::new(Mutex::new(Traffic::default()));
-        let log = traffic.clone();
-        let client = LinearClient::offline_oauth(OAuthAccess::Issues, move |body| {
+    fn client(log: Arc<Mutex<Traffic>>) -> LinearClient {
+        LinearClient::offline_oauth(OAuthAccess::Issues, move |body| {
             let mut log = log.lock().unwrap();
+            log.requests += 1;
+            if let Some(client) = std::mem::take(&mut log.expire_during_request).upgrade() {
+                client.disconnect();
+            }
             let mut data = json!({"viewer":{"id":"me","name":"Viewer"},"organization":{"id":"org","name":"Workspace"}});
             let team = &body["variables"]["team"];
             let mut owner = json!({"id":team,"name":"Team"});
@@ -103,7 +107,12 @@ impl Session {
             }
             data["team"] = owner;
             Ok(json!({"data":data}))
-        });
+        })
+    }
+
+    fn new(cx: &mut TestAppContext) -> Self {
+        let traffic = Arc::new(Mutex::new(Traffic::default()));
+        let client = Self::client(traffic.clone());
         let identity = client.identity().unwrap();
         let (window, view) = cx.update(|cx| {
             gpui_kit::init(cx);
@@ -350,5 +359,149 @@ fn duplicate_names_show_ids_and_submit_the_selected_records(cx: &mut TestAppCont
             "assigneeId":"other","stateId":"next","projectId":"project-2-same"
         });
         assert_eq!(log.writes, vec![expected]);
+    });
+}
+
+fn assert_expired(v: &Entity<MonthView>, w: &mut Window, cx: &mut App) {
+    let d = v.read(cx).compose.draft.as_ref().unwrap();
+    assert!(d.phase == Phase::Expired);
+    assert_eq!(d.title.read(cx).value().as_ref(), "한글");
+    assert!(d.menu.is_none());
+    assert!(w.find_all("compose-submit").is_empty());
+    assert!(w.find_all("compose-retry").is_empty());
+    assert!(w.find_all("compose-refresh").is_empty());
+    let message = w.find("compose-message").label().unwrap().to_owned();
+    assert!(message.contains("만료") && message.contains("복사") && message.contains("다시 연결"));
+    v.update(cx, |v, cx| {
+        v.submit_composer(w, cx);
+        v.load_choices(w, cx);
+        assert!(v.compose.draft.as_ref().unwrap().phase == Phase::Expired);
+    });
+}
+
+#[gpui_kit::test]
+fn expired_before_submit_keeps_copyable_draft_until_close(cx: &mut TestAppContext) {
+    let app = Session::new(cx);
+    app.start(cx);
+    app.run(cx, |v, w, cx| {
+        // The grant can disappear between paint and the button callback.
+        v.update(cx, |v, cx| {
+            v.access.client.as_ref().unwrap().disconnect();
+            v.submit_composer(w, cx);
+            assert!(v.compose.draft.as_ref().unwrap().phase == Phase::Expired);
+        });
+    });
+    app.run(cx, |v, w, cx| {
+        assert_expired(v, w, cx);
+        w.click("compose-copy", cx);
+        assert_eq!(
+            cx.read_from_clipboard().unwrap().text().as_deref(),
+            Some("한글")
+        );
+        w.click("compose-close", cx);
+        assert!(v.read(cx).compose.draft.is_none());
+    });
+    app.run(cx, |_, _, _| {
+        assert!(app.traffic.lock().unwrap().writes.is_empty())
+    });
+}
+
+#[gpui_kit::test]
+fn expired_during_create_preserves_details_without_replay(cx: &mut TestAppContext) {
+    let app = Session::new(cx);
+    app.start(cx);
+    app.run(cx, |v, w, cx| {
+        w.click("compose-details", cx);
+        w.click(("compose-field", 3usize), cx);
+        w.click(("compose-option", 1usize), cx);
+        let d = v.read(cx).compose.draft.as_ref().unwrap();
+        d.description
+            .clone()
+            .update(cx, |field, cx| field.set_value("설명", w, cx));
+        app.traffic.lock().unwrap().expire_during_request =
+            Arc::downgrade(v.read(cx).access.client.as_ref().unwrap());
+        w.click("compose-submit", cx);
+    });
+    cx.simulate_window_resize(app.window, size(px(640.), px(440.)));
+    app.run(cx, |v, w, cx| {
+        assert_expired(v, w, cx);
+        let d = v.read(cx).compose.draft.as_ref().unwrap();
+        assert!(d.expanded);
+        assert_eq!(d.description.read(cx).value().as_ref(), "설명");
+        assert_eq!(d.assignee.as_deref(), Some("me"));
+        assert_eq!(d.project.as_deref(), Some("p"));
+        w.click("compose-copy", cx);
+        assert_eq!(
+            cx.read_from_clipboard().unwrap().text().as_deref(),
+            Some("한글\n\n설명")
+        );
+        w.press("escape", cx);
+        assert!(v.read(cx).compose.draft.is_none());
+    });
+    app.run(cx, |_, _, _| {
+        let log = app.traffic.lock().unwrap();
+        assert_eq!(log.writes.len(), 1);
+        assert_eq!(log.refreshes, 0);
+    });
+}
+
+#[gpui_kit::test]
+fn expired_team_options_cannot_retry_or_cross_accounts(cx: &mut TestAppContext) {
+    let app = Session::new(cx);
+    app.run(cx, |_, w, cx| open_date(w, cx));
+    app.run(cx, |v, w, cx| {
+        let d = v.read(cx).compose.draft.as_ref().unwrap();
+        d.title
+            .clone()
+            .update(cx, |field, cx| field.set_value("한글", w, cx));
+        app.traffic.lock().unwrap().expire_during_request =
+            Arc::downgrade(v.read(cx).access.client.as_ref().unwrap());
+        w.click(("compose-field", 0usize), cx);
+        w.click(("compose-option", 0usize), cx);
+    });
+    app.run(cx, |v, w, cx| {
+        assert_expired(v, w, cx);
+        let d = v.read(cx).compose.draft.as_ref().unwrap();
+        assert_eq!(d.team.as_ref().unwrap().id, "a");
+        assert!(d.options.is_none());
+        v.update(cx, |v, cx| {
+            let epoch = v.board.begin_session();
+            assert!(v.board.attach(epoch, crate::demo::identity(), None));
+            cx.notify();
+        });
+    });
+    app.run(cx, |v, w, cx| {
+        assert!(v.read(cx).compose.draft.is_none());
+        assert!(w.find_all("composer").is_empty());
+        let log = app.traffic.lock().unwrap();
+        assert!(log.writes.is_empty());
+        assert_eq!(log.requests, 3);
+    });
+}
+
+#[gpui_kit::test]
+fn replacing_client_for_same_account_drops_expired_draft(cx: &mut TestAppContext) {
+    let app = Session::new(cx);
+    app.start(cx);
+    app.run(cx, |v, w, cx| {
+        w.click(("compose-field", 1usize), cx);
+        v.update(cx, |v, cx| {
+            v.access.client.as_ref().unwrap().disconnect();
+            cx.notify();
+        });
+    });
+    let replacement = Session::client(app.traffic.clone());
+    let identity = replacement.identity().unwrap();
+    app.run(cx, |v, w, cx| {
+        assert_expired(v, w, cx);
+        v.update(cx, |v, cx| {
+            assert!(v.board.identity() == Some(&identity));
+            v.access.client = Some(Arc::new(replacement));
+            cx.notify();
+        });
+    });
+    app.run(cx, |v, w, cx| {
+        assert!(v.read(cx).compose.draft.is_none());
+        assert!(w.find_all("compose-copy").is_empty());
     });
 }

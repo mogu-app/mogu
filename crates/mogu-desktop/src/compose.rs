@@ -2,7 +2,7 @@ use super::*;
 use gpui_kit::component::input::{Input, InputState, Textarea, TextareaState};
 use mogu_core::{CreateIssue, LoadError, Named, TeamOptions};
 use mogu_linear::{EditError, LinearClient};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 #[cfg(test)]
 mod tests;
@@ -11,6 +11,7 @@ mod ui;
 #[derive(Default)]
 pub(super) struct Composer {
     epoch: u64,
+    client: Weak<LinearClient>,
     draft: Option<Draft>,
     notice: Option<String>,
 }
@@ -44,6 +45,7 @@ enum Phase {
     Sending,
     Rejected(LoadError),
     Unconfirmed,
+    Expired,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -68,21 +70,39 @@ impl Draft {
     }
 
     fn locked(&self) -> bool {
-        matches!(self.phase, Phase::Sending | Phase::Unconfirmed)
+        matches!(
+            self.phase,
+            Phase::Sending | Phase::Unconfirmed | Phase::Expired
+        )
     }
 }
 
 impl MonthView {
     pub(super) fn sync_composer(&mut self) {
+        // Losing a grant can invalidate this very client during a request.
+        // A replacement client, even for the same account, owns a new draft.
+        let client = self.access.client.as_ref();
         if self.compose.epoch != self.board.epoch()
             || !self.access.connected()
-            || self.access.client.as_ref().is_none_or(|c| !c.can_edit())
+            || self.board.identity().is_none()
+            || client.is_none_or(|c| !self.compose.client.ptr_eq(&Arc::downgrade(c)))
         {
-            self.compose = Composer {
-                epoch: self.board.epoch(),
-                ..Default::default()
-            };
+            self.compose = Composer::default();
+        } else if client.is_some_and(|c| !c.can_edit())
+            && let Some(draft) = &mut self.compose.draft
+        {
+            draft.menu = None;
+            draft.phase = Phase::Expired;
         }
+    }
+
+    fn editable_draft(&mut self, cx: &mut Context<Self>) -> Option<&mut Draft> {
+        self.sync_composer();
+        let draft = self.compose.draft.as_mut().filter(|d| !d.locked());
+        if draft.is_none() {
+            cx.notify();
+        }
+        draft
     }
 
     pub(super) fn open_composer(
@@ -93,11 +113,15 @@ impl MonthView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let Some(client) = self.access.client.as_ref().map(Arc::downgrade) else {
+            return;
+        };
         let title =
             cx.new(|cx| InputState::new(window, cx).placeholder(tr("이슈 제목", "Issue title")));
         title.update(cx, |input, cx| input.focus(window, cx));
         self.compose = Composer {
             epoch: self.board.epoch(),
+            client,
             notice: None,
             draft: Some(Draft {
                 date,
@@ -141,6 +165,8 @@ impl MonthView {
         };
         let epoch = self.compose.epoch;
         if self.board.epoch() != epoch || !client.can_edit() {
+            self.sync_composer();
+            cx.notify();
             return;
         }
         draft.request = Arc::new(());
@@ -151,15 +177,13 @@ impl MonthView {
             let _ = view.update_in(cx, |view, window, cx| {
                 view.sync_composer();
                 if view.board.epoch() == epoch
-                    && view
-                        .compose
-                        .draft
-                        .as_ref()
-                        .is_some_and(|draft| Arc::ptr_eq(&request, &draft.request))
+                    && view.compose.draft.as_ref().is_some_and(|draft| {
+                        Arc::ptr_eq(&request, &draft.request) && draft.phase != Phase::Expired
+                    })
                 {
                     finish(view, result, window, cx);
-                    cx.notify();
                 }
+                cx.notify();
             });
         })
         .detach();
@@ -167,7 +191,7 @@ impl MonthView {
     }
 
     fn load_choices(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(draft) = &mut self.compose.draft else {
+        let Some(draft) = self.editable_draft(cx) else {
             return;
         };
         draft.phase = Phase::Loading;
@@ -227,10 +251,10 @@ impl MonthView {
     }
 
     fn submit_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(draft) = &mut self.compose.draft else {
+        let Some(draft) = self.editable_draft(cx) else {
             return;
         };
-        if draft.locked() || draft.composing(cx) || draft.menu.is_some() {
+        if draft.composing(cx) || draft.menu.is_some() {
             return;
         }
         let Some(options) = draft.options.clone() else {

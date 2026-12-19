@@ -195,12 +195,9 @@ impl Draft {
         .when(enabled, |s| {
             s.hover(|s| s.bg(c.subtle))
                 .on_click(cx.listener(move |view, _, w, cx| {
-                    let Some(d) = &mut view.compose.draft else {
+                    let Some(d) = view.editable_draft(cx) else {
                         return;
                     };
-                    if d.locked() {
-                        return;
-                    }
                     let scroll = ScrollHandle::new();
                     scroll.scroll_to_item(cursor);
                     d.menu = Some(Menu {
@@ -233,6 +230,10 @@ impl Draft {
             Phase::Sending => tr("만드는 중…", "Creating…"),
             Phase::MissingTitle if !self.title.read(cx).value().trim().is_empty() => return None,
             Phase::MissingTitle => tr("제목을 입력해 주세요.", "Enter a title."),
+            Phase::Expired => tr(
+                "편집 권한이 만료되었습니다. 초안을 복사하고 닫은 뒤 설정에서 연결을 해제하고 다시 연결하세요. 다시 만들기 전에 Linear에서 생성 여부를 확인하세요.",
+                "Edit access expired. Copy your draft and close it, then disconnect and reconnect in Settings. Check Linear before creating again.",
+            ),
             Phase::Unconfirmed => tr(
                 "생성 여부를 확인하지 못했습니다. 닫고 새로고침한 뒤 Linear에서 확인해 주세요.",
                 "Creation unconfirmed. Close and refresh, then check Linear before creating again.",
@@ -314,7 +315,7 @@ impl Draft {
 
 impl MonthView {
     fn choose(&mut self, index: Option<usize>, w: &mut Window, cx: &mut Context<Self>) {
-        let Some(d) = &mut self.compose.draft else {
+        let Some(d) = self.editable_draft(cx) else {
             return;
         };
         let Some(menu) = d.menu.take() else { return };
@@ -387,7 +388,7 @@ impl MonthView {
                     order.push(d.focus[SUBMIT].clone());
                 }
             }
-            if d.phase == Phase::Unconfirmed {
+            if matches!(d.phase, Phase::Unconfirmed | Phase::Expired) {
                 order.push(d.focus[SUBMIT].clone());
             }
             if event.keystroke.modifiers.shift {
@@ -445,11 +446,20 @@ impl MonthView {
                 )
             })
             .child(
-                control("compose-close", tr("취소", "Cancel"), &d.focus[CLOSE], c)
-                    .rounded(px(6.))
-                    .hover(|s| s.bg(c.subtle))
-                    .on_click(cx.listener(|v, _, w, cx| v.close_composer(w, cx)))
-                    .child(Icon::new(IconName::Close).size(px(18.))),
+                control(
+                    "compose-close",
+                    if d.phase == Phase::Expired {
+                        tr("닫기", "Close")
+                    } else {
+                        tr("취소", "Cancel")
+                    },
+                    &d.focus[CLOSE],
+                    c,
+                )
+                .rounded(px(6.))
+                .hover(|s| s.bg(c.subtle))
+                .on_click(cx.listener(|v, _, w, cx| v.close_composer(w, cx)))
+                .child(Icon::new(IconName::Close).size(px(18.))),
             );
         let fields = div()
             .flex()
@@ -493,6 +503,7 @@ impl MonthView {
                         Input::new(&d.title)
                             .aria_label(tr("이슈 제목", "Issue title"))
                             .disabled(d.phase == Phase::Sending)
+                            .readonly(d.phase == Phase::Expired)
                             .appearance(false)
                             .text_size(px(20.))
                             .font_weight(FontWeight::BOLD),
@@ -502,6 +513,7 @@ impl MonthView {
                             Textarea::new(&d.description)
                                 .aria_label(tr("설명", "Description"))
                                 .disabled(d.phase == Phase::Sending)
+                                .readonly(d.phase == Phase::Expired)
                                 .appearance(false)
                                 .h(px(if compact { 46. } else { 92. })),
                         )
@@ -531,7 +543,7 @@ impl MonthView {
                     .rounded(px(6.))
                     .hover(|s| s.bg(c.subtle))
                     .on_click(cx.listener(|v, _, w, cx| {
-                        if let Some(d) = &mut v.compose.draft {
+                        if let Some(d) = v.editable_draft(cx) {
                             d.expanded = true;
                             d.description.update(cx, |field, cx| field.focus(w, cx));
                             cx.notify();
@@ -551,8 +563,17 @@ impl MonthView {
                         c,
                     )
                     .on_click(cx.listener(|v, _, w, cx| {
-                        v.close_composer(w, cx);
-                        v.refresh(w, cx);
+                        v.sync_composer();
+                        if v.compose
+                            .draft
+                            .as_ref()
+                            .is_some_and(|d| d.phase == Phase::Unconfirmed)
+                        {
+                            v.close_composer(w, cx);
+                            v.refresh(w, cx);
+                        } else {
+                            cx.notify();
+                        }
                     }))
                     .child(button_face(
                         tr("닫고 새로고침", "Close and refresh"),
@@ -561,21 +582,46 @@ impl MonthView {
                     )),
                 )
             })
-            .when(d.phase != Phase::Unconfirmed, |s| {
+            .when(d.phase == Phase::Expired, |s| {
+                let label = tr("초안 복사", "Copy draft");
                 s.child(
-                    control(
-                        "compose-submit",
-                        submit,
-                        &d.focus[SUBMIT].clone().tab_stop(enabled),
-                        c,
-                    )
-                    .when(enabled, |s| {
-                        s.on_click(cx.listener(|v, _, w, cx| v.submit_composer(w, cx)))
-                    })
-                    .when(!enabled, |s| s.opacity(0.55).cursor_default())
-                    .child(button_face(submit, None, c)),
+                    control("compose-copy", label, &d.focus[SUBMIT], c)
+                        .on_click(cx.listener(|v, _, _, cx| {
+                            v.sync_composer();
+                            if let Some(d) = &v.compose.draft
+                                && d.phase == Phase::Expired
+                            {
+                                let mut text = d.title.read(cx).value().to_string();
+                                let description = d.description.read(cx).value();
+                                if !description.is_empty() {
+                                    text.push_str("\n\n");
+                                    text.push_str(&description);
+                                }
+                                cx.write_to_clipboard(ClipboardItem::new_string(text));
+                            }
+                            cx.notify();
+                        }))
+                        .child(button_face(label, None, c)),
                 )
-            });
+            })
+            .when(
+                !matches!(d.phase, Phase::Unconfirmed | Phase::Expired),
+                |s| {
+                    s.child(
+                        control(
+                            "compose-submit",
+                            submit,
+                            &d.focus[SUBMIT].clone().tab_stop(enabled),
+                            c,
+                        )
+                        .when(enabled, |s| {
+                            s.on_click(cx.listener(|v, _, w, cx| v.submit_composer(w, cx)))
+                        })
+                        .when(!enabled, |s| s.opacity(0.55).cursor_default())
+                        .child(button_face(submit, None, c)),
+                    )
+                },
+            );
         div()
             .flex()
             .flex_col()
