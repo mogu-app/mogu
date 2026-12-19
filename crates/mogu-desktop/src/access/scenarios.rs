@@ -552,6 +552,9 @@ fn grid_filters_and_original_share_the_same_snapshot(cx: &mut TestAppContext) {
         assert_eq!(view.read(cx).board.count(month), 2);
         w.click("filter-done", cx);
         w.click("filter-reset", cx);
+        assert_eq!(w.find("mine").selected(), Some(true));
+        assert_eq!(view.read(cx).board.count(month), 3);
+        w.click("all", cx);
         assert_eq!(view.read(cx).board.count(month), 5);
         view.update(cx, |v, _| {
             v.grid.opener = Some(|url| {

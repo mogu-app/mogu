@@ -211,7 +211,9 @@ mod tests {
             window.render_frame(cx);
             assert_eq!(view.read(cx).board.count(month), 3);
             assert_eq!(view.read(cx).board.last_success(), saved);
+            assert!(window.try_find("updated").is_some());
             window.click("recover", cx);
+            assert!(window.try_find("updated").is_none());
             assert!(view.read(cx).board.error().is_none());
             view.update(cx, |view, cx| {
                 let active = view.board.request(month.range()).unwrap();
@@ -257,14 +259,38 @@ mod tests {
                 app.apply_filters(filters, window, cx);
             });
             window.render_frame(cx);
-            assert_eq!(window.find("recover").label(), Some("전체 초기화"));
+            assert_eq!(window.find("recover").label(), Some("조건 지우기"));
             window.click("previous", cx);
             assert!(window.try_find("notice").is_none());
             window.click("next", cx);
             window.click("recover", cx);
             let state = view.read(cx);
-            assert_eq!(state.board.count(state.calendar.month), 5);
+            assert_eq!(state.board.count(state.calendar.month), 3);
             assert!(window.try_find("notice").is_none());
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn first_load_and_failure_have_no_time_or_count(cx: &mut TestAppContext) {
+        let (handle, view) = open(cx);
+        cx.update_window(handle, |_, w, cx| {
+            let key = view.update(cx, |v, cx| {
+                let epoch = v.board.begin_session();
+                let mut account = identity();
+                account.viewer.id = "another".into();
+                assert!(v.board.attach(epoch, account, None));
+                cx.notify();
+                v.board.request(v.calendar.month.range()).unwrap()
+            });
+            w.render_frame(cx);
+            assert_eq!(w.find("summary").label(), Some("불러오는 중…"));
+            assert_eq!(w.find("refresh").label(), Some("새로고침"));
+            view.update(cx, |v, cx| v.receive(key, Err(LoadError::Network), w, cx));
+            w.render_frame(cx);
+            assert!(w.try_find("summary").is_none());
+            assert!(w.try_find("updated").is_none());
+            assert!(w.try_find("recover").is_some());
         })
         .unwrap();
     }
