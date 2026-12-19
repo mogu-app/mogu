@@ -1,5 +1,8 @@
 use super::*;
-use gpui_kit::{base::InteractiveElementExt, component::resizable::resize_handle};
+use gpui_kit::{
+    base::InteractiveElementExt,
+    component::resizable::{HandleEdge, resize_handle},
+};
 use mogu_calendar::{MIN_PANEL_WIDTH, PANEL_WIDTH, panel_max_width};
 
 const STEP: Pixels = px(16.);
@@ -58,6 +61,7 @@ impl PanelLayout {
         );
         let owner = cx.entity();
         resize_handle("panel-resize", Axis::Horizontal)
+            .inside(HandleEdge::Leading)
             .role(Role::Splitter)
             .aria_orientation(Orientation::Vertical)
             .aria_label(tr("패널 너비", "Panel width"))

@@ -94,9 +94,9 @@ fn panel_drag_keeps_selection_and_respects_the_seven_column_limit(cx: &mut TestA
         assert_eq!(width(w), px(324.));
         let divider = w.find("panel-resize").bounds();
         assert_eq!(w.find("panel-resize").label(), Some("패널 너비"));
-        assert!(divider.contains(&w.find("day-panel").bounds().left_center()));
-        // Start off center to exercise the full grab band, then leave it.
-        let from = divider.center() - point(px(3.), px(0.));
+        assert_eq!(divider.left(), w.find("day-panel").bounds().left());
+        // Start at the inner edge of the grab band, then leave it.
+        let from = divider.right_center() - point(px(1.), px(0.));
         w.drag(from, from - point(px(140.), px(20.)), cx);
         assert_eq!(width(w), px(464.));
         assert_eq!(w.find("list-APP-1").focused(), Some(true));

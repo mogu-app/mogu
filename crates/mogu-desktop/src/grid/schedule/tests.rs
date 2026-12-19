@@ -543,3 +543,19 @@ fn every_weekday_accepts_drops_in_small_and_default_windows(cx: &mut TestAppCont
         assert_eq!(f.server.lock().unwrap().writes.len(), 14);
     }
 }
+
+#[gpui_kit::test]
+fn saturday_drop_next_to_panel_divider_saves_once(cx: &mut TestAppContext) {
+    for (width, height) in [(640., 440.), (1050., 730.)] {
+        let f = Fixture::new(cx, OAuthAccess::Issues);
+        cx.simulate_window_resize(f.handle, size(px(width), px(height)));
+        f.run(cx, |w, cx| {
+            let saturday = w.find(day(12).num_days_from_ce()).bounds();
+            let mut target = saturday.center();
+            target.x = w.find("day-panel").bounds().left() - px(2.);
+            assert!(saturday.contains(&target));
+            w.drag(w.find("undated-APP-18").bounds().center(), target, cx);
+        });
+        assert_eq!(f.server.lock().unwrap().writes, vec![json!("2026-12-12")]);
+    }
+}
