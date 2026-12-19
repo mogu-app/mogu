@@ -40,27 +40,43 @@ pub struct Authorization {
     verifier: Secret,
 }
 
+enum Flow {
+    Connect(Scope, Option<Account>),
+    Upgrade,
+}
+
 impl Session {
     /// Pass the current account when moving from a personal key to OAuth.
     pub fn begin_read(self: &Arc<Self>, expected: Option<Account>) -> Result<Authorization> {
-        self.begin(Scope::Read, expected)
+        self.begin(Flow::Connect(Scope::Read, expected))
     }
 
-    /// Only after explicit user consent to the full issues:create scope.
+    /// First OAuth connection after the user explicitly selected read and edit.
+    /// Pass the current account when moving from a personal key to OAuth.
+    pub fn begin_initial_edit_after_consent(
+        self: &Arc<Self>,
+        expected: Option<Account>,
+    ) -> Result<Authorization> {
+        self.begin(Flow::Connect(Scope::Edit, expected))
+    }
+
+    /// Upgrade an existing read grant after consent to the full issues:create scope.
     /// Authorization never submits the pending edit.
     pub fn begin_edit_after_consent(self: &Arc<Self>) -> Result<Authorization> {
-        self.begin(Scope::Edit, None)
+        self.begin(Flow::Upgrade)
     }
 
-    fn begin(self: &Arc<Self>, scope: Scope, expected: Option<Account>) -> Result<Authorization> {
+    fn begin(self: &Arc<Self>, flow: Flow) -> Result<Authorization> {
         let current = self.state()?;
         if current.pending_revocation.is_some() {
             return Err(Error::Storage);
         }
-        let expected = match (scope, &current.credentials) {
-            (Scope::Read, None) => expected,
-            (Scope::Edit, Some(c)) if c.scope == Scope::Read => Some(c.account.clone()),
-            (Scope::Edit, None) => return Err(Error::Reauthorize),
+        let (scope, expected) = match (flow, &current.credentials) {
+            (Flow::Connect(scope, expected), None) => (scope, expected),
+            (Flow::Upgrade, Some(c)) if c.scope == Scope::Read => {
+                (Scope::Edit, Some(c.account.clone()))
+            }
+            (Flow::Upgrade, None) => return Err(Error::Reauthorize),
             _ => return Err(Error::AlreadyConnected),
         };
         let connection = current.connection.clone();
