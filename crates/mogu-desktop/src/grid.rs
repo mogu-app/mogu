@@ -576,18 +576,6 @@ impl MonthView {
             .flex()
             .size_full()
             .overflow_hidden()
-            .capture_key_down(|event, window, cx| {
-                if cx.has_active_drag() {
-                    match event.keystroke.key.as_str() {
-                        "escape" => {
-                            cx.stop_active_drag(window);
-                        }
-                        "enter" | "space" => {}
-                        _ => return,
-                    }
-                    cx.stop_propagation();
-                }
-            })
             .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
                 if view.grid.panel.is_some()
                     && event.keystroke.key == "escape"

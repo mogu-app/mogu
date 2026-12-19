@@ -200,6 +200,8 @@ fn escape_then_release_outside_drop_and_occluded_dates_never_write(cx: &mut Test
         assert!(preview.left() >= px(0.) && preview.right() < w.viewport_size().width);
         w.press("enter", cx);
         w.press("space", cx);
+        w.press("tab", cx);
+        w.focus(&f.view.read(cx).refresh_focus.clone(), cx);
         w.press("escape", cx);
         assert!(!cx.has_active_drag());
         w.dispatch_event(
@@ -491,4 +493,21 @@ fn closing_refreshes_on_reopen_and_wheel_returns_focus_to_the_calendar(cx: &mut 
         assert!(view.grid.panel.is_none());
         assert!(view.day_focus.iter().any(|h| h.is_focused(w)));
     });
+}
+
+#[gpui_kit::test]
+fn refresh_during_save_waits_and_reads_the_updated_queue_once(cx: &mut TestAppContext) {
+    let f = Fixture::new(cx, OAuthAccess::Issues);
+    f.run(cx, |w, cx| {
+        f.view.update(cx, |v, cx| {
+            v.assign("APP-18", day(21), w, cx);
+            v.schedule.invalidate();
+            v.sync_schedule(w, cx);
+            assert!(v.schedule.saving);
+            assert_eq!(f.server.lock().unwrap().reads, 1);
+        });
+    });
+    let server = f.server.lock().unwrap();
+    assert_eq!(server.reads, 2);
+    assert_eq!(server.writes.len(), 1);
 }

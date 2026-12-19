@@ -275,6 +275,18 @@ impl Render for MonthView {
             .size_full()
             .bg(colors.surface)
             .text_color(colors.text)
+            .capture_key_down(|event, window, cx| {
+                if cx.has_active_drag() {
+                    match event.keystroke.key.as_str() {
+                        "escape" => {
+                            cx.stop_active_drag(window);
+                        }
+                        "enter" | "space" => {}
+                        _ => return,
+                    }
+                    cx.stop_propagation();
+                }
+            })
             .child(toolbar)
             .when(self.board.identity().is_some(), |s| {
                 s.when(compact, |s| {

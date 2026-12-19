@@ -64,9 +64,9 @@ impl Schedule {
     }
 
     pub(crate) fn invalidate(&mut self) {
-        if !self.saving {
-            self.load = Load::Idle;
-        }
+        // Keep refresh requests made during a write. sync_schedule waits
+        // until the server replies before starting the next read.
+        self.load = Load::Idle;
     }
 
     fn matches(&self, epoch: u64, client: Option<&Arc<LinearClient>>) -> bool {
