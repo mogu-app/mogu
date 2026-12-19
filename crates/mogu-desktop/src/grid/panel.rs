@@ -458,9 +458,6 @@ impl MonthView {
             .h_full()
             .w(layout.width)
             .bg(colors.surface)
-            .when(self.grid.overlay, |s| {
-                s.absolute().right_0().top_0().shadow_lg()
-            })
             .child(layout.handle(self.grid.handle("panel-resize", cx), colors, cx))
             .child(header)
             .child(if detail {

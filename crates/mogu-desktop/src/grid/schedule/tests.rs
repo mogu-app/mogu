@@ -148,7 +148,7 @@ fn drag_other_day_preserves_selection_and_undo_restores_null(cx: &mut TestAppCon
 }
 
 #[gpui_kit::test]
-fn escape_then_release_outside_drop_and_occluded_dates_never_write(cx: &mut TestAppContext) {
+fn escape_then_release_and_drops_outside_calendar_never_write(cx: &mut TestAppContext) {
     let f = Fixture::new(cx, OAuthAccess::Issues);
     f.run(cx, |w, cx| {
         w.drag_to("undated-APP-18", "month-heading", cx);
@@ -219,7 +219,10 @@ fn escape_then_release_outside_drop_and_occluded_dates_never_write(cx: &mut Test
     });
     cx.simulate_window_resize(f.handle, size(px(810.), px(720.)));
     f.run(cx, |w, cx| {
-        assert!(f.view.read(cx).grid.overlay);
+        assert_eq!(
+            w.find("calendar-scroll").bounds().right(),
+            w.find("day-panel").bounds().left()
+        );
         w.drag_to("undated-APP-18", "day-empty", cx);
     });
     assert!(f.server.lock().unwrap().writes.is_empty());
@@ -239,13 +242,14 @@ fn read_only_requests_consent_without_sending_a_change(cx: &mut TestAppContext) 
 }
 
 #[gpui_kit::test]
-fn keyboard_assign_works_in_overlay_and_undo_never_overwrites_later_change(
-    cx: &mut TestAppContext,
-) {
+fn keyboard_assign_in_narrow_window_and_undo_respect_later_change(cx: &mut TestAppContext) {
     let f = Fixture::new(cx, OAuthAccess::Issues);
     cx.simulate_window_resize(f.handle, size(px(760.), px(650.)));
     f.run(cx, |w, cx| {
-        assert!(f.view.read(cx).grid.overlay);
+        assert_eq!(
+            w.find("calendar-scroll").bounds().right(),
+            w.find("day-panel").bounds().left()
+        );
         w.click("undated-search", cx);
         w.press("tab", cx);
         assert_eq!(w.find("assign-APP-18").focused(), Some(true));
@@ -510,4 +514,48 @@ fn refresh_during_save_waits_and_reads_the_updated_queue_once(cx: &mut TestAppCo
     let server = f.server.lock().unwrap();
     assert_eq!(server.reads, 2);
     assert_eq!(server.writes.len(), 1);
+}
+
+#[gpui_kit::test]
+fn every_weekday_accepts_drops_in_small_and_default_windows(cx: &mut TestAppContext) {
+    for (width, height) in [(640., 440.), (1050., 730.)] {
+        let f = Fixture::new(cx, OAuthAccess::Issues);
+        cx.simulate_window_resize(f.handle, size(px(width), px(height)));
+        for n in 6..=12 {
+            f.run(cx, |w, cx| {
+                let target = w.find(day(n).num_days_from_ce()).bounds();
+                let calendar = w.find("calendar-scroll").bounds();
+                assert!(calendar.contains(&target.center()));
+                assert!(target.left() >= calendar.left());
+                assert!(target.right() <= w.find("day-panel").bounds().left());
+                w.drag(
+                    w.find("undated-APP-18").bounds().center(),
+                    target.center(),
+                    cx,
+                );
+            });
+            f.run(cx, |w, cx| {
+                assert_eq!(f.server.lock().unwrap().due, Some(day(n).to_string()));
+                assert_eq!(f.view.read(cx).calendar.selected, Some(day(21)));
+                w.click("schedule-undo", cx);
+            });
+        }
+        assert_eq!(f.server.lock().unwrap().writes.len(), 14);
+    }
+}
+
+#[gpui_kit::test]
+fn saturday_drop_next_to_panel_divider_saves_once(cx: &mut TestAppContext) {
+    for (width, height) in [(640., 440.), (1050., 730.)] {
+        let f = Fixture::new(cx, OAuthAccess::Issues);
+        cx.simulate_window_resize(f.handle, size(px(width), px(height)));
+        f.run(cx, |w, cx| {
+            let saturday = w.find(day(12).num_days_from_ce()).bounds();
+            let mut target = saturday.center();
+            target.x = w.find("day-panel").bounds().left() - px(2.);
+            assert!(saturday.contains(&target));
+            w.drag(w.find("undated-APP-18").bounds().center(), target, cx);
+        });
+        assert_eq!(f.server.lock().unwrap().writes, vec![json!("2026-12-12")]);
+    }
 }

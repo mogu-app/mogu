@@ -464,8 +464,6 @@ fn holiday_and_issue_contrast_on_painted_day_backgrounds(cx: &mut TestAppContext
                     for selected in [false, true] {
                         if selected {
                             window.click(id, cx);
-                            // Reveal the selected cell behind the overlay before sampling it.
-                            window.press("escape", cx);
                         }
                         for hovered in [false, true] {
                             if hovered {
@@ -491,6 +489,9 @@ fn holiday_and_issue_contrast_on_painted_day_backgrounds(cx: &mut TestAppContext
                                 let ratio = contrast(ink, bg);
                                 assert!(ratio >= 4.5, "{case}: {ink:?} on {bg:?}: {ratio}");
                             }
+                        }
+                        if selected {
+                            window.press("escape", cx);
                         }
                     }
                 }

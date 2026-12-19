@@ -83,7 +83,7 @@ impl Slide {
             .filter(|&d| !target.range().contains(d))
         {
             let issues = view.board.on_day(date);
-            let (shown, hidden) = day_rows(height, issues.len());
+            let (shown, hidden) = grid.column.rows(height, issues.len());
             slide.outgoing.insert(
                 date,
                 FrozenDay {
@@ -135,7 +135,7 @@ impl Grid {
                 .children((0..7).filter_map(|column| {
                     let date = Date::from_num_days_from_ce_opt(first + row * 7 + column)?;
                     let day = slide.outgoing.get(&date)?;
-                    Some(day.render(date, local_date, &language, colors))
+                    Some(day.render(date, local_date, &language, colors, self.column))
                 }));
             #[cfg(test)]
             let week = week
@@ -163,7 +163,14 @@ impl Grid {
 }
 
 impl FrozenDay {
-    fn render(&self, date: Date, local_date: Date, language: &str, colors: Palette) -> Div {
+    fn render(
+        &self,
+        date: Date,
+        local_date: Date,
+        language: &str,
+        colors: Palette,
+        column: Column,
+    ) -> Div {
         let current = self.current;
         let holiday = holiday_label(date, language);
         let ink = date_ink(date, current, holiday.is_some(), colors);
@@ -174,9 +181,9 @@ impl FrozenDay {
                     .flex()
                     .flex_none()
                     .items_center()
-                    .gap(px(6.))
+                    .gap(px(if column.identifiers() { 6. } else { 4. }))
                     .h(px(24.))
-                    .px(px(6.))
+                    .px(px(if column.identifiers() { 6. } else { 4. }))
                     .text_color(if current {
                         colors.text
                     } else {
@@ -185,6 +192,7 @@ impl FrozenDay {
                 issue,
                 colors,
                 current,
+                column,
             )
         });
         div()
@@ -206,7 +214,13 @@ impl FrozenDay {
                     .p(px(theme::DAY_PADDING + INSET + 4.))
                     .gap(px(4.))
                     .text_color(ink)
-                    .child(day_number(date, current, date == local_date, colors))
+                    .child(day_number(
+                        date,
+                        current,
+                        date == local_date,
+                        colors,
+                        column,
+                    ))
                     .when_some(holiday, |row, label| {
                         row.child(Type::Caption.apply(div()).min_w_0().truncate().child(label))
                     }),
@@ -219,13 +233,13 @@ impl FrozenDay {
                             .flex()
                             .items_center()
                             .h(px(24.))
-                            .pl(px(20.))
+                            .pl(px(if column.identifiers() { 20. } else { 6. }))
                             .text_color(if current {
                                 colors.muted
                             } else {
                                 colors.adjacent_text
                             })
-                            .child(more(self.hidden, is_english(language))),
+                            .child(column.overflow(self.hidden, is_english(language))),
                     )
                 }))
             })
