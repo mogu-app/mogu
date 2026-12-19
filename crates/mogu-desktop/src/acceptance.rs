@@ -114,21 +114,19 @@ fn dense_and_empty_months(cx: &mut TestAppContext) {
         cx.update_window(handle, |_, window, cx| {
             window.render_frame(cx);
             assert_eq!(window.scale_factor(), s);
-            assert_eq!(
-                window.find("summary").label(),
-                Some(if english {
-                    "5 due this month"
-                } else {
-                    "이번 달 마감 5건"
-                })
+            assert!(window.try_find("summary").is_none());
+            assert!(window.try_find("updated").is_none());
+            assert!(
+                window
+                    .find("refresh")
+                    .label()
+                    .unwrap()
+                    .contains(if english {
+                        "Updated"
+                    } else {
+                        "마지막 갱신"
+                    })
             );
-            let summary = window.find("summary").bounds();
-            let updated = window.find("updated").bounds();
-            assert!(summary.left() >= window.find("next").bounds().right());
-            assert!(updated.right() <= window.find("refresh").bounds().left());
-            if width < 980. {
-                assert!(summary.bottom() <= updated.top());
-            }
             let filter = window.find("filter-toggle");
             assert_eq!(
                 filter.label(),
@@ -137,7 +135,6 @@ fn dense_and_empty_months(cx: &mut TestAppContext) {
             assert!(filter.bounds().right() <= px(width));
             if width >= 980. {
                 assert!(filter.bounds().right() <= window.find("refresh").bounds().left());
-                assert!(updated.right() <= window.find("mine").bounds().left());
             } else {
                 assert!(filter.bounds().top() >= window.find("next").bounds().bottom());
             }

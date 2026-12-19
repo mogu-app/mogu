@@ -54,7 +54,6 @@ fn toolbar_keeps_conditions_and_restores_keyboard_focus(cx: &mut TestAppContext)
             assert_eq!(toggle.bounds().top() >= next.bottom(), width < 980.);
             assert!(toggle.bounds().right() <= px(width));
             if width >= 980. {
-                assert!(w.find("updated").bounds().right() <= w.find("mine").bounds().left());
                 assert!(toggle.bounds().right() <= w.find("refresh").bounds().left());
             }
             w.click("filter-toggle", cx);
@@ -68,7 +67,10 @@ fn toolbar_keeps_conditions_and_restores_keyboard_focus(cx: &mut TestAppContext)
             assert!(w.try_find("filter-team").is_none());
             let toggle = w.find("filter-toggle");
             assert_eq!(toggle.focused(), Some(true));
-            assert_eq!(toggle.label(), Some(format!("{label} · 1").as_str()));
+            assert_eq!(
+                toggle.label(),
+                Some(format!("{label} · 팀 Server").as_str())
+            );
             assert_eq!(view.read(cx).board.filters().teams.len(), 1);
             w.press("space", cx);
             w.click("filter-reset", cx);
@@ -124,7 +126,7 @@ fn combines_projects_and_team_without_refreshing(cx: &mut TestAppContext) {
         w.click("mine", cx);
         assert_eq!(view.read(cx).board.count(month), 2);
         w.click("filter-reset", cx);
-        assert_eq!(view.read(cx).board.count(month), 5);
+        assert_eq!(view.read(cx).board.count(month), 3);
         assert_eq!(view.read(cx).board.last_success(), loaded);
         view.update(cx, |v, cx| {
             let epoch = v.board.begin_session();
@@ -413,6 +415,128 @@ fn scope_and_options_publish_toggle_state(cx: &mut TestAppContext) {
         w.click(option(1), cx);
         assert_eq!(w.find(option(1)).checked(), Some(true));
         assert_eq!(w.find("all").checked(), Some(false));
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn long_conditions_and_stale_time_fit_the_english_toolbar(cx: &mut TestAppContext) {
+    use std::time::Duration;
+    // Locale is process-global.
+    if std::env::var_os("MOGU_ENGLISH_LAYOUT").is_none() {
+        assert!(
+            std::process::Command::new(std::env::current_exe().unwrap())
+                .env("MOGU_ENGLISH_LAYOUT", "1")
+                .args([
+                    "filters::tests::long_conditions_and_stale_time_fit_the_english_toolbar",
+                    "--exact"
+                ])
+                .status()
+                .unwrap()
+                .success()
+        );
+        return;
+    }
+    let (handle, view) = collapsed(cx);
+    cx.update_window(handle, |_, w, cx| {
+        gpui_kit::component::set_locale("en");
+        view.update(cx, |v, cx| {
+            let mut account = demo::identity();
+            account.workspace.name = "Very long workspace name ".repeat(4);
+            let epoch = v.board.begin_session();
+            assert!(v.board.attach(epoch, account, None));
+            let mut filters = v.board.filters().clone();
+            filters.teams.insert("server".into());
+            filters.projects.extend(["Atlas".into(), "Boreal".into()]);
+            v.apply_filters(filters, w, cx);
+            let key = v.board.request(v.calendar.month.range()).unwrap();
+            let mut issues = demo::issues();
+            for issue in &mut issues {
+                if issue.team.id == "server" {
+                    issue.team.name = "Infrastructure ".repeat(8);
+                }
+            }
+            v.receive(key, Ok(issues), w, cx);
+            v.demo = false;
+            w.focus(&v.filters.toggle, cx);
+        });
+        w.render_frame(cx);
+        let hint = w.find("filter-details");
+        let label = hint.label().unwrap();
+        assert!(
+            label.contains("Infrastructure") && label.contains("Atlas") && label.contains("Boreal")
+        );
+        assert_eq!(Some(label), w.find("filter-toggle").label());
+    })
+    .unwrap();
+    cx.executor().advance_clock(Duration::from_secs(899));
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        assert!(w.try_find("updated").is_none());
+    })
+    .unwrap();
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    for width in [640., 979., 980., 981., 1160., 1440.] {
+        cx.simulate_window_resize(handle, size(px(width), px(440.)));
+        cx.update_window(handle, |_, w, cx| {
+            w.render_frame(cx);
+            let time = w.find("updated").bounds();
+            assert!(time.left() >= w.find("next").bounds().right());
+            let end = w
+                .find(if width < 980. { "refresh" } else { "mine" })
+                .bounds()
+                .left();
+            assert!(time.right() <= end, "{width} {time:?} {end:?}");
+            assert!(w.find("account").bounds().right() <= px(width));
+            if width >= 980. {
+                assert!(
+                    w.find("filter-toggle").bounds().right() <= w.find("refresh").bounds().left()
+                );
+            }
+            assert!(!view.read(cx).board.loading());
+        })
+        .unwrap();
+    }
+}
+
+#[gpui_kit::test]
+fn outside_ids_and_custom_assignees_can_be_cleared(cx: &mut TestAppContext) {
+    let (handle, view) = open(cx);
+    cx.update_window(handle, |_, w, cx| {
+        view.update(cx, |v, cx| {
+            let mut filters = v.board.filters().clone();
+            filters
+                .projects
+                .extend(["same-prefix-a-123456".into(), "same-prefix-b-123456".into()]);
+            filters.assignees.insert("alex".into());
+            v.apply_filters(filters, w, cx);
+        });
+        w.render_frame(cx);
+        w.click("filter-project", cx);
+        let a = w.find(option(3));
+        let b = w.find(option(4));
+        assert_ne!(a.label(), b.label());
+        assert!(a.label().unwrap().contains("…123456"));
+        w.click(option(3), cx);
+        assert!(
+            view.read(cx)
+                .board
+                .filters()
+                .projects
+                .contains("same-prefix-b-123456")
+        );
+        w.press("escape", cx);
+        w.click("filter-reset", cx);
+        assert!(view.read(cx).board.filters().is_all());
+        view.update(cx, |v, cx| {
+            let mut filters = v.board.filters().clone();
+            filters.assignees.insert("outside".into());
+            v.apply_filters(filters, w, cx);
+        });
+        w.render_frame(cx);
+        w.click("recover", cx);
+        assert!(view.read(cx).board.filters().is_all());
     })
     .unwrap();
 }

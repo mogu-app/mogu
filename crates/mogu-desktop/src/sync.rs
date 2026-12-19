@@ -8,7 +8,9 @@ use futures::{
 };
 use mogu_core::{Filters, Issue, LoadError, RequestKey};
 use mogu_platform::Preferences;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
+
+const STALE_AFTER: Duration = Duration::from_secs(15 * 60);
 
 #[derive(Default)]
 pub(super) struct LocalSettings {
@@ -16,6 +18,8 @@ pub(super) struct LocalSettings {
     pub warning: bool,
     writer: Option<mpsc::UnboundedSender<Write>>,
     revision: u64,
+    stale_timer: Option<Task<()>>,
+    stale_snapshot: Option<SystemTime>,
 }
 
 #[cfg(test)]
@@ -216,10 +220,24 @@ impl MonthView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.access.changing_grant() || !self.board.finish(key, result, SystemTime::now()) {
+        let now = SystemTime::now();
+        if self.access.changing_grant() || !self.board.finish(key, result, now) {
             return;
         }
         self.request_lifetime = None;
+        if self.board.error().is_none() {
+            self.local.stale_snapshot = None;
+            let timer = cx.background_executor().timer(STALE_AFTER);
+            self.local.stale_timer = Some(cx.spawn(async move |view, cx| {
+                timer.await;
+                let _ = view.update(cx, |view, cx| {
+                    if view.board.last_success() == Some(now) {
+                        view.local.stale_snapshot = Some(now);
+                        cx.notify();
+                    }
+                });
+            }));
+        }
         if let Some(error @ (LoadError::Unauthorized | LoadError::Forbidden)) = self.board.error() {
             self.expire_connection(error, window, cx);
             return;
@@ -245,26 +263,25 @@ impl MonthView {
     pub(super) fn sync_bar(&self, compact: bool, colors: Palette, cx: &mut Context<Self>) -> Div {
         let refresh = tr("새로고침", "Refresh");
         let previous = self.board.last_success();
-        let progress = match (self.board.loading(), previous) {
-            (true, None) => tr("불러오는 중…", "Loading…").to_owned(),
-            (true, Some(_)) => tr("새로고침 중…", "Refreshing…").to_owned(),
-            (false, None) => String::new(),
-            (false, Some(_)) => {
-                let count = self.board.count(self.calendar.month);
-                if is_english(&locale()) {
-                    format!("{count} due this month")
-                } else {
-                    format!("이번 달 마감 {count}건")
-                }
-            }
+        let progress = if previous.is_some() {
+            tr("새로고침 중…", "Refreshing…")
+        } else {
+            tr("불러오는 중…", "Loading…")
         };
+        let visible = self.board.error().is_some()
+            || previous.is_some_and(|t| {
+                self.local.stale_snapshot == Some(t)
+                    || t.elapsed().unwrap_or_default() >= STALE_AFTER
+            });
         let when = previous.map(|time| {
-            format!(
-                "{} {}",
-                tr("마지막 갱신", "Updated"),
-                mogu_platform::local_time(time)
-            )
+            let clock = mogu_platform::local_time(time);
+            let label = format!("{} {clock}", tr("마지막 갱신", "Updated"));
+            (label, clock)
         });
+        let hint = when.as_ref().map_or_else(
+            || refresh.to_owned(),
+            |(label, _)| format!("{refresh} · {label}"),
+        );
         Type::Caption
             .apply(div())
             .flex()
@@ -279,31 +296,32 @@ impl MonthView {
                     .flex()
                     .flex_1()
                     .min_w_0()
-                    .when(compact, |s| s.flex_col().items_start())
-                    .when(!compact, |s| {
-                        s.items_center().justify_between().gap(px(GAP))
+                    .flex_col()
+                    .items_start()
+                    .when(self.board.loading(), |s| {
+                        s.child(
+                            div()
+                                .id("summary")
+                                .test_support()
+                                .aria_label(progress)
+                                .truncate()
+                                .child(progress),
+                        )
                     })
-                    .child(
-                        div()
-                            .id("summary")
-                            .test_support()
-                            .aria_label(progress.clone())
-                            .when(!compact, |s| s.text_size(px(14.)))
-                            .truncate()
-                            .child(progress),
-                    )
-                    .children(when.map(|time| {
+                    .children(when.filter(|_| visible).map(|(time, clock)| {
                         div()
                             .id("updated")
                             .test_support()
                             .aria_label(time.clone())
+                            .text_color(colors.warning)
                             .truncate()
-                            .child(time)
+                            .child(if compact { clock } else { time })
                     })),
             )
             .when(!compact, |row| row.child(self.scope_bar(colors, cx)))
             .child(
-                control("refresh", refresh, &self.refresh_focus, colors)
+                control("refresh", hint.clone(), &self.refresh_focus, colors)
+                    .tooltip(move |w, cx| Tooltip::new(hint.clone()).build(w, cx))
                     .rounded(px(12.))
                     .flex_none()
                     .hover(|s| s.bg(colors.subtle))
@@ -339,8 +357,7 @@ impl MonthView {
                 tr("다시 시도", "Retry"),
             )
         } else {
-            // The summary and the Mine/All switch already cover the two
-            // ordinary scopes. Offer reset only if it reveals a current-month issue.
+            let cleared = self.cleared_filters();
             let month = self.calendar.month;
             if self.extra_filter_count() == 0
                 || self.board.loading()
@@ -349,7 +366,7 @@ impl MonthView {
                     .board
                     .issues()
                     .iter()
-                    .any(|i| month.contains(i.due_date))
+                    .any(|i| month.contains(i.due_date) && cleared.matches(i))
             {
                 return row;
             }
@@ -359,7 +376,7 @@ impl MonthView {
                     "No issues match these filters.",
                 )
                 .into(),
-                tr("전체 초기화", "Reset filters"),
+                tr("조건 지우기", "Reset filters"),
             )
         };
         row.child(
@@ -389,7 +406,7 @@ impl MonthView {
                             if failed.is_some() {
                                 view.refresh(window, cx);
                             } else {
-                                view.apply_filters(Filters::default(), window, cx);
+                                view.apply_filters(view.cleared_filters(), window, cx);
                             }
                         }))
                         .child(Type::Button.apply(div()).py(px(4.)).child(label)),
