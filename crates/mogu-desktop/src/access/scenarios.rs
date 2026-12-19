@@ -780,12 +780,13 @@ fn oauth_layout_and_scope_across_languages_and_modes(cx: &mut TestAppContext) {
                 let copy = w.find("access-copy");
                 let message = copy.label().unwrap();
                 for word in if language == "ko" {
-                    ["첨부", "업로드", "구독", "read,issues:create"]
+                    ["첨부", "업로드", "구독·해제", "수정", "read,issues:create"]
                 } else {
                     [
                         "attachments",
                         "uploads",
-                        "subscriptions",
+                        "unsubscribing",
+                        "updating issues",
                         "read,issues:create",
                     ]
                 } {

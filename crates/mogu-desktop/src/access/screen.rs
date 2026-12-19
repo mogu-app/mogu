@@ -164,8 +164,8 @@ impl MonthView {
                 "Personal keys are read-only. Approve read access for the same user and workspace first, then choose whether to allow editing.",
             ),
             Step::Consent => tr(
-                "read,issues:create 권한으로 이슈를 읽고 생성하거나 상태를 변경할 수 있습니다. 첨부 파일 생성, 업로드, 구독 권한도 포함됩니다. 승인만으로 변경되지 않습니다. 달력에서 다시 실행하세요.",
-                "The read,issues:create scope allows reading and creating issues, changing status, adding attachments, uploads and subscriptions. Approval makes no changes. Repeat your action in the calendar.",
+                "read,issues:create는 이슈 조회·생성·수정, 첨부 생성, 파일 업로드, 구독·해제를 허용합니다. Mogu는 이슈 생성과 상태 변경에만 쓰기 권한을 씁니다. 승인 후 달력에서 다시 실행하세요.",
+                "read,issues:create allows reading, creating and updating issues, adding attachments, file uploads, and subscribing or unsubscribing. Mogu only writes new issues and status changes. After approval, repeat your action in the calendar.",
             ),
             _ if leaving => tr(
                 "기기에 저장한 연결 정보와 개인 키, 불러온 이슈를 삭제합니다. Linear 이슈는 유지됩니다.",
