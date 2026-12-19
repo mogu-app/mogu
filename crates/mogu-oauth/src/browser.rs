@@ -51,7 +51,7 @@ impl Session {
         self.begin(Flow::Connect(Scope::Read, expected))
     }
 
-    /// First OAuth connection after the user explicitly selected read and edit.
+    /// First OAuth connection after disclosing that connecting requests read and edit.
     /// Pass the current account when moving from a personal key to OAuth.
     pub fn begin_initial_edit_after_consent(
         self: &Arc<Self>,

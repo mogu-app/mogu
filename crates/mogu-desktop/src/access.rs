@@ -42,8 +42,6 @@ pub(super) struct Access {
     browser: oauth::Browser,
     workspaces: oauth::Workspaces,
     scroll: ScrollHandle,
-    scope_read: FocusHandle,
-    scope_edit: FocusHandle,
     scope_info: FocusHandle,
     advanced: FocusHandle,
     personal: FocusHandle,
@@ -121,19 +119,13 @@ impl Access {
         let remove = link_focus();
         let change_language = link_focus();
         let secondary = link_focus();
-        let mut scope_focus = || {
-            let handle = cx.focus_handle().tab_stop(true);
-            let scroll = scroll.clone();
-            cx.on_focus(&handle, window, move |_, _, cx| {
-                scroll.set_offset(point(px(0.), px(0.)));
-                cx.notify();
-            })
-            .detach();
-            handle
-        };
-        let scope_read = scope_focus();
-        let scope_edit = scope_focus();
-        let scope_info = scope_focus();
+        let scope_info = cx.focus_handle().tab_stop(true);
+        let scroll_top = scroll.clone();
+        cx.on_focus(&scope_info, window, move |_, _, cx| {
+            scroll_top.set_offset(point(px(0.), px(0.)));
+            cx.notify();
+        })
+        .detach();
         let submit = cx.focus_handle().tab_stop(true);
         for focus in [submit.clone(), id.focus_handle(cx)] {
             cx.on_focus(&focus, window, |view, _, cx| {
@@ -146,8 +138,6 @@ impl Access {
         }
         Self {
             scroll,
-            scope_read,
-            scope_edit,
             scope_info,
             id,
             browser: oauth::Browser::default(),
@@ -656,7 +646,8 @@ mod tests {
             cx.update_window(handle, |_, window, cx| {
                 window.render_frame(cx);
                 assert_eq!(window.scale_factor(), scale);
-                if window.try_find("personal").is_some() {
+                if window.try_find("advanced").is_some() {
+                    window.click("advanced", cx);
                     window.click("personal", cx);
                 }
                 assert!(view.read(cx).access.key.read(cx).presentation().is_masked());

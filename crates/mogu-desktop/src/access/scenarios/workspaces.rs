@@ -1,10 +1,9 @@
-use super::{Fixture, Named, Session, TestAppContext, TestWindowExt, day, demo, px, size, start};
+use super::{
+    Fixture, InitialEdit, Named, Session, TestAppContext, TestWindowExt, day, demo, px, size, start,
+};
 
 fn connected(cx: &mut TestAppContext) -> (Fixture, Session, Fixture) {
-    let (device, app) = start(cx);
-    app.click(cx, "advanced");
-    app.input_id(cx, "Example123");
-    device.answer(cx, Ok(()));
+    let (device, app) = super::legacy_read(cx);
     let second = device.slot(1);
     second.0.lock().unwrap().workspace = Some(Named {
         id: "orchard".into(),
@@ -13,12 +12,13 @@ fn connected(cx: &mut TestAppContext) -> (Fixture, Session, Fixture) {
     (device, app, second)
 }
 
-fn begin(app: &Session, cx: &mut TestAppContext, edit: bool) {
+fn begin(app: &Session, cx: &mut TestAppContext) {
     app.click(cx, "workspace-switch");
     app.click(cx, "workspace-add");
-    if edit {
-        app.click(cx, "scope-edit");
-    }
+    app.run(cx, |_, w, _| {
+        assert!(w.try_find("scope-read").is_none() && w.try_find("scope-edit").is_none());
+        assert!(super::collapsed_scope_summary(w).contains("편집"));
+    });
     app.click(cx, "workspace-connect");
 }
 
@@ -34,8 +34,8 @@ fn workspace_switch_restores_only_its_filters_and_access(cx: &mut TestAppContext
     app.click(cx, "all");
     app.run(cx, |_, w, cx| w.click(day(12).num_days_from_ce(), cx));
     let epoch = app.run(cx, |view, _, cx| view.read(cx).board.epoch());
-    begin(&app, cx, true);
-    assert_eq!(second.0.lock().unwrap().authorizations, [true]);
+    begin(&app, cx);
+    assert_eq!(second.0.lock().unwrap().authorizations, [InitialEdit]);
     second.answer(cx, Ok(()));
     app.run(cx, |view, w, cx| {
         let v = view.read(cx);
@@ -81,14 +81,14 @@ fn workspace_switch_restores_only_its_filters_and_access(cx: &mut TestAppContext
 fn workspace_cancel_duplicate_and_denial_preserve_calendar(cx: &mut TestAppContext) {
     let (device, app, second) = connected(cx);
     let epoch = app.run(cx, |view, _, cx| view.read(cx).board.epoch());
-    begin(&app, cx, false);
-    assert_eq!(second.0.lock().unwrap().authorizations, [false]);
+    begin(&app, cx);
+    assert_eq!(second.0.lock().unwrap().authorizations, [InitialEdit]);
     app.click(cx, "workspace-close");
-    begin(&app, cx, true);
+    begin(&app, cx);
     second.answer(cx, Err(mogu_oauth::Error::Denied));
     app.click(cx, "workspace-close");
     second.0.lock().unwrap().workspace = None;
-    begin(&app, cx, false);
+    begin(&app, cx);
     second.answer(cx, Ok(()));
     app.run(cx, |view, w, cx| {
         let v = view.read(cx);
@@ -108,7 +108,7 @@ fn workspace_cancel_duplicate_and_denial_preserve_calendar(cx: &mut TestAppConte
 fn workspace_pending_recovery_only_after_verification(cx: &mut TestAppContext) {
     let (device, app, second) = connected(cx);
     second.0.lock().unwrap().identity_failed = true;
-    begin(&app, cx, false);
+    begin(&app, cx);
     second.answer(cx, Ok(()));
     assert_eq!(device.0.lock().unwrap().prefs.pending_slot, Some(1));
     let restored = Session::open(cx, &device);
@@ -124,7 +124,7 @@ fn workspace_pending_recovery_only_after_verification(cx: &mut TestAppContext) {
             "orchard"
         )
     });
-    assert_eq!(second.0.lock().unwrap().authorizations, [false]);
+    assert_eq!(second.0.lock().unwrap().authorizations, [InitialEdit]);
     assert!(device.0.lock().unwrap().prefs.pending_slot.is_none());
     switch(&restored, cx, 0);
     second.0.lock().unwrap().workspace = None;
@@ -136,11 +136,11 @@ fn workspace_pending_recovery_only_after_verification(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn workspace_toolbar_and_permission_picker_fit_small_window(cx: &mut TestAppContext) {
+fn workspace_toolbar_and_connection_button_fit_small_window(cx: &mut TestAppContext) {
     let (_, app, second) = connected(cx);
     cx.simulate_window_resize(app.handle, size(px(640.), px(440.)));
     second.0.lock().unwrap().workspace.as_mut().unwrap().name = "A long workspace name ".repeat(10);
-    begin(&app, cx, false);
+    begin(&app, cx);
     second.answer(cx, Ok(()));
     app.run(cx, |_, w, cx| {
         for id in ["workspace-switch", "account", "refresh"] {
@@ -194,7 +194,7 @@ fn workspace_personal_key_survives_adding_and_removing_oauth(cx: &mut TestAppCon
 #[gpui_kit::test]
 fn workspace_failed_active_login_still_allows_return_to_original(cx: &mut TestAppContext) {
     let (device, app, second) = connected(cx);
-    begin(&app, cx, false);
+    begin(&app, cx);
     second.answer(cx, Ok(()));
     second.0.lock().unwrap().verify_failed = true;
     let restored = Session::open(cx, &device);
@@ -214,7 +214,7 @@ fn workspace_failed_active_login_still_allows_return_to_original(cx: &mut TestAp
 #[gpui_kit::test]
 fn workspace_deletion_marker_and_retry_target_only_the_active_slot(cx: &mut TestAppContext) {
     let (device, app, second) = connected(cx);
-    begin(&app, cx, false);
+    begin(&app, cx);
     second.answer(cx, Ok(()));
     second.0.lock().unwrap().oauth_delete_failed = true;
     app.click(cx, "account");
@@ -260,7 +260,7 @@ fn workspace_pending_can_be_cancelled_and_forgotten_without_touching_active(
 ) {
     let (device, app, second) = connected(cx);
     second.0.lock().unwrap().identity_failed = true;
-    begin(&app, cx, false);
+    begin(&app, cx);
     second.answer(cx, Ok(()));
     second.0.lock().unwrap().identity_failed = false;
     app.run(cx, |_, w, cx| {
@@ -279,7 +279,7 @@ fn workspace_pending_can_be_cancelled_and_forgotten_without_touching_active(
     assert!(second.0.lock().unwrap().grant.is_none());
     second.0.lock().unwrap().verify_failed = false;
     app.click(cx, "workspace-close");
-    begin(&app, cx, false);
+    begin(&app, cx);
     second.answer(cx, Ok(()));
     app.run(cx, |view, _, cx| {
         assert_eq!(
@@ -293,7 +293,7 @@ fn workspace_pending_can_be_cancelled_and_forgotten_without_touching_active(
 fn workspace_manage_expired_inactive_connection_without_removing_current(cx: &mut TestAppContext) {
     let (device, app, second) = connected(cx);
     app.click(cx, "all");
-    begin(&app, cx, false);
+    begin(&app, cx);
     second.answer(cx, Ok(()));
     switch(&app, cx, 0);
     second.0.lock().unwrap().verify_failed = true;
@@ -314,7 +314,7 @@ fn workspace_manage_expired_inactive_connection_without_removing_current(cx: &mu
 #[gpui_kit::test]
 fn workspace_failed_registry_save_leaves_marker_for_retry(cx: &mut TestAppContext) {
     let (device, app, second) = connected(cx);
-    begin(&app, cx, false);
+    begin(&app, cx);
     second.answer(cx, Ok(()));
     app.run(cx, |view, w, cx| {
         view.update(cx, |v, cx| {
@@ -338,14 +338,14 @@ fn workspace_failed_registry_save_leaves_marker_for_retry(cx: &mut TestAppContex
 fn workspace_can_reuse_marker_only_after_confirming_the_os_entry_is_empty(cx: &mut TestAppContext) {
     let (device, app, second) = connected(cx);
     device.marker_for(1).begin().unwrap();
-    begin(&app, cx, false);
+    begin(&app, cx);
     assert!(!device.marker_for(1).pending().unwrap());
     second.answer(cx, Ok(()));
     switch(&app, cx, 0);
     device.marker_for(2).begin().unwrap();
     let unknown = device.slot(2);
     unknown.0.lock().unwrap().grant = Some(mogu_linear::OAuthAccess::ReadOnly);
-    begin(&app, cx, false);
+    begin(&app, cx);
     assert!(device.marker_for(2).pending().unwrap());
     assert!(unknown.0.lock().unwrap().authorizations.is_empty());
     app.run(cx, |view, w, cx| {
@@ -353,8 +353,11 @@ fn workspace_can_reuse_marker_only_after_confirming_the_os_entry_is_empty(cx: &m
         assert!(view.read(cx).board.identity() == Some(&demo::identity()));
     });
     app.click(cx, "workspace-close");
-    begin(&app, cx, false);
-    assert_eq!(device.slot(3).0.lock().unwrap().authorizations, [false]);
+    begin(&app, cx);
+    assert_eq!(
+        device.slot(3).0.lock().unwrap().authorizations,
+        [InitialEdit]
+    );
     app.click(cx, "workspace-close");
 }
 
@@ -362,10 +365,13 @@ fn workspace_can_reuse_marker_only_after_confirming_the_os_entry_is_empty(cx: &m
 fn workspace_unreadable_entry_does_not_prevent_adding_another(cx: &mut TestAppContext) {
     let (device, app, unreadable) = connected(cx);
     unreadable.0.lock().unwrap().oauth_open_failed = true;
-    begin(&app, cx, false);
+    begin(&app, cx);
     assert!(unreadable.0.lock().unwrap().authorizations.is_empty());
     app.click(cx, "workspace-close");
-    begin(&app, cx, false);
-    assert_eq!(device.slot(2).0.lock().unwrap().authorizations, [false]);
+    begin(&app, cx);
+    assert_eq!(
+        device.slot(2).0.lock().unwrap().authorizations,
+        [InitialEdit]
+    );
     app.click(cx, "workspace-close");
 }

@@ -148,38 +148,18 @@ fn preview(c: Palette) -> Div {
 }
 
 impl MonthView {
-    fn select_initial_scope(&mut self, edit: bool, window: &mut Window, cx: &mut Context<Self>) {
-        self.access.browser.initial_edit = edit;
-        let focus = if edit {
-            &self.access.scope_edit
-        } else {
-            &self.access.scope_read
-        };
-        window.focus(focus, cx);
-        cx.notify();
-    }
-
-    pub(super) fn scope_picker(&self, colors: Palette, cx: &mut Context<Self>) -> Div {
+    pub(super) fn permission_notice(&self, colors: Palette, cx: &mut Context<Self>) -> Div {
         let a = &self.access;
         let expanded = a.browser.scope_details;
-        let read = tr("이슈와 마감일을 확인해요.", "View issues and due dates.");
-        let edit = tr(
-            "이슈 생성, 상태 변경과 마감일 지정이 가능해요.",
-            "Create issues, change status and set due dates.",
+        let description = tr(
+            "Linear 이슈를 조회하고 편집해요.",
+            "View and edit Linear issues.",
         );
-        let description = if a.browser.initial_edit { edit } else { read };
         let info = tr("권한 안내", "Permissions");
-        let details = if a.browser.initial_edit {
-            tr(
-                "Linear의 read,issues:create에는 일반 이슈 수정, 첨부 생성, 파일 업로드, 구독·해제도 포함돼요. Mogu는 이슈 생성, 상태 변경과 마감일 지정·취소에만 쓰기 권한을 사용해요.",
-                "Linear’s read,issues:create also allows updating issues, adding attachments, file uploads, and subscribing or unsubscribing. Mogu only creates issues, changes status and sets or clears due dates.",
-            )
-        } else {
-            tr(
-                "읽기 권한(read)만 요청해요. 편집은 나중에 켤 수 있어요.",
-                "Only read access is requested. You can enable editing later.",
-            )
-        };
+        let details = tr(
+            "Linear의 read,issues:create에는 일반 이슈 수정, 첨부 생성, 파일 업로드, 구독·해제도 포함돼요. Mogu는 이슈 생성, 상태 변경과 마감일 지정·취소에만 쓰기 권한을 사용해요.",
+            "Linear’s read,issues:create also allows updating issues, adding attachments, file uploads, and subscribing or unsubscribing. Mogu only creates issues, changes status and sets or clears due dates.",
+        );
         let privacy = tr(
             "달력과 마감일 미지정 목록은 기기에서 필터링하고, 인증 정보는 OS 보안 저장소에 보관해요.",
             "Mogu filters calendar and undated issues on this device and keeps credentials in the OS secure store.",
@@ -188,76 +168,10 @@ impl MonthView {
             "Mogu는 Linear와 연동하는 독립 캘린더입니다.",
             "Mogu is an independent calendar for Linear.",
         );
-        let option = |id: &'static str, label: &'static str, focus: &FocusHandle, editing: bool| {
-            let selected = a.browser.initial_edit == editing;
-            control(id, label, focus, colors)
-                .flex_1()
-                .rounded(px(10.))
-                .aria_selected(selected)
-                .aria_toggled(if selected {
-                    Toggled::True
-                } else {
-                    Toggled::False
-                })
-                .aria_description(if editing { edit } else { read })
-                .on_click(cx.listener(move |view, _, window, cx| {
-                    view.select_initial_scope(editing, window, cx);
-                }))
-                .child(
-                    Type::Button
-                        .apply(div())
-                        .h(px(BUTTON))
-                        .flex()
-                        .justify_center()
-                        .items_center()
-                        .gap(px(6.))
-                        .rounded(px(7.))
-                        .when(selected, |s| {
-                            s.bg(colors.surface)
-                                .shadow_sm()
-                                .child(Icon::new(IconName::Check).size(px(14.)))
-                        })
-                        .when(!selected, |s| {
-                            s.text_color(colors.muted)
-                                .hover(|s| s.text_color(colors.text))
-                        })
-                        .child(label),
-                )
-        };
         div()
             .flex()
             .flex_col()
             .gap(px(GAP))
-            .child(
-                div()
-                    .flex()
-                    .rounded(px(11.))
-                    .bg(colors.subtle)
-                    .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
-                        let stroke = &event.keystroke;
-                        if event.prefer_character_input || stroke.modifiers.modified() {
-                            return;
-                        }
-                        match stroke.key.as_str() {
-                            "left" => view.select_initial_scope(false, window, cx),
-                            "right" => view.select_initial_scope(true, window, cx),
-                            _ => return,
-                        }
-                        cx.stop_propagation();
-                    }))
-                    .child(option(
-                        "scope-read",
-                        tr("조회만", "View only"),
-                        &a.scope_read,
-                        false,
-                    ))
-                    .child(option(
-                        "scope-edit",
-                        tr("조회 및 편집", "View and edit"),
-                        &a.scope_edit,
-                        true,
-                    )),
-            )
             .child(
                 Type::Caption
                     .apply(div())
@@ -338,7 +252,7 @@ impl MonthView {
         let advanced = (form || consent) && a.browser.advanced;
         let needs_id = self.client_id().is_none() && !advanced;
         let can_configure = !a.browser_session() && !personal;
-        let choose_scope = form && can_configure && !a.browser.blocked;
+        let connecting = form && can_configure && !a.browser.blocked;
         let waiting = stage == Step::Waiting;
         let busy = matches!(stage, Step::Deleting | Step::Checking);
         let heading = match stage {
@@ -365,7 +279,7 @@ impl MonthView {
                 "현재 워크스페이스의 연결과 필터를 이 기기에서 삭제합니다. 다른 연결과 Linear 이슈는 유지됩니다.",
                 "Removes this workspace connection and filters from the device. Other connections and Linear issues stay unchanged.",
             ),
-            _ if busy || choose_scope => "",
+            _ if busy || connecting => "",
             _ if form && a.browser_session() => tr(
                 "저장된 권한으로 계정 확인을 다시 시도하거나 연결을 해제하세요.",
                 "Retry account verification with the saved grant or disconnect.",
@@ -437,26 +351,28 @@ impl MonthView {
                         .on_click(cx.listener(|v, _, w, cx| v.show_advanced(w, cx))),
                 )
             })
-            .when(choose_scope && self.access.workspaces.slot == 0, |s| {
-                s.child(
-                    link(
-                        "personal",
-                        tr("개인 키로 조회", "Personal key"),
-                        &a.personal,
+            .when(
+                connecting && advanced && self.access.workspaces.slot == 0,
+                |s| {
+                    s.child(
+                        link(
+                            "personal",
+                            tr("개인 키로 조회", "Personal key"),
+                            &a.personal,
+                        )
+                        .on_click(cx.listener(|v, _, w, cx| {
+                            v.access.scroll.set_offset(point(px(0.), px(0.)));
+                            v.access.browser.advanced = false;
+                            v.access.browser.scope_details = false;
+                            v.access.browser.personal = true;
+                            v.access.error = None;
+                            v.access.key.update(cx, |i, cx| i.focus(w, cx));
+                            cx.notify();
+                        })),
                     )
-                    .on_click(cx.listener(|v, _, w, cx| {
-                        v.access.scroll.set_offset(point(px(0.), px(0.)));
-                        v.access.browser.advanced = false;
-                        v.access.browser.initial_edit = false;
-                        v.access.browser.scope_details = false;
-                        v.access.browser.personal = true;
-                        v.access.error = None;
-                        v.access.key.update(cx, |i, cx| i.focus(w, cx));
-                        cx.notify();
-                    })),
-                )
-            })
-            .when(choose_scope && !advanced, |s| s.child(div().flex_1()))
+                },
+            )
+            .when(connecting && !advanced, |s| s.child(div().flex_1()))
             .when(form, |s| {
                 s.child(
                     link("language", tr("English", "한국어"), &a.change_language).on_click(
@@ -495,14 +411,14 @@ impl MonthView {
         let compact = height < px(560.);
         // Anchor the form to its collapsed height so opening the disclosure
         // leaves the same button under the pointer. Allow scrolling on short windows.
-        let centered = (height - px(if compact { 280. } else { 354. })) / 2.;
-        let expanded_room = height - px(if compact { 434. } else { 526. });
+        let centered = (height - px(if compact { 228. } else { 298. })) / 2.;
+        let expanded_room = height - px(if compact { 382. } else { 470. });
         let form_top = centered.min(expanded_room).max(px(0.));
         let body = div()
             .flex()
             .flex_none()
-            .when(choose_scope && !advanced, |s| s.pt(form_top))
-            .when(!choose_scope || advanced, |s| s.my_auto())
+            .when(connecting && !advanced, |s| s.pt(form_top))
+            .when(!connecting || advanced, |s| s.my_auto())
             .flex_col()
             .w_full()
             .max_w(px(if compact { 432. } else { 352. }))
@@ -524,9 +440,7 @@ impl MonthView {
                     .role(Role::Heading)
                     .test_support()
                     .aria_label(heading)
-                    .when(choose_scope && !compact, |s| {
-                        s.mb(px(12.)).text_size(px(28.))
-                    })
+                    .when(connecting && !compact, |s| s.mb(px(12.)).text_size(px(28.)))
                     .child(heading),
             )
             .when(!copy.is_empty(), |s| {
@@ -552,7 +466,7 @@ impl MonthView {
             "Removed locally. Check app revocation in Linear.",
         );
         let body = body
-            .when(choose_scope, |s| s.child(self.scope_picker(colors, cx)))
+            .when(connecting, |s| s.child(self.permission_notice(colors, cx)))
             .when(advanced, |s| {
                 s.child(Type::Caption.apply(div()).child(instructions))
                     .child(Type::Caption.apply(div()).child(mogu_oauth::REDIRECT_URI))
@@ -604,18 +518,19 @@ impl MonthView {
                                 view.start_browser(window, cx);
                             }
                         }))
-                        .when(choose_scope, |s| s.mx(px(-4.)).mt(px(2.)))
-                        .child(button_face(label, None, colors).h(px(44.)).when(
-                            choose_scope,
-                            |s| {
-                                s.border_color(colors.accent.fill)
-                                    .hover(|s| s.opacity(0.88))
-                            },
-                        )),
+                        .when(connecting, |s| s.mx(px(-4.)).mt(px(2.)))
+                        .child(
+                            button_face(label, None, colors)
+                                .h(px(44.))
+                                .when(connecting, |s| {
+                                    s.border_color(colors.accent.fill)
+                                        .hover(|s| s.opacity(0.88))
+                                }),
+                        ),
                 )
             })
             .when(
-                !choose_scope && (form || consent && !a.browser_session()),
+                !connecting && (form || consent && !a.browser_session()),
                 |s| {
                     s.child(
                         Type::Caption
@@ -631,7 +546,7 @@ impl MonthView {
                     || self.local.prefs.pending_slot.is_some()),
                 |s| s.child(self.workspace_control(colors, cx)),
             )
-            .when(!choose_scope && !leaving && !busy, |s| {
+            .when(!connecting && !leaving && !busy, |s| {
                 s.child(
                     Type::Caption
                         .apply(div())

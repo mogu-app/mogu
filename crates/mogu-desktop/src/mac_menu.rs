@@ -157,6 +157,7 @@ mod tests {
             .update_window(handle, |_, w, cx| {
                 w.render_frame(cx);
                 assert!(w.is_fullscreen());
+                w.click("advanced", cx);
                 w.click("personal", cx);
                 w.input("fixture", cx);
                 let focus = w.focused(cx).unwrap();

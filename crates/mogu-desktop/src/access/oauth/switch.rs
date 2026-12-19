@@ -384,11 +384,6 @@ impl MonthView {
         spaces.busy = true;
         spaces.error = None;
         w.focus(&spaces.close, cx);
-        let request = if self.access.browser.initial_edit {
-            GrantRequest::InitialEdit
-        } else {
-            GrantRequest::Read
-        };
         let device = self.access.device_for(slot);
         let marker = self.access.marker_for(slot);
         let epoch = self.board.epoch();
@@ -442,7 +437,9 @@ impl MonthView {
                     let source = session.clone();
                     let authorizer = device.clone();
                     let auth = executor
-                        .spawn(async move { authorizer.authorize(source, None, request) })
+                        .spawn(async move {
+                            authorizer.authorize(source, None, GrantRequest::InitialEdit)
+                        })
                         .await
                         .map_err(Failure::OAuth)?;
                     let waiting = view
@@ -508,7 +505,6 @@ impl MonthView {
                 spaces.busy = false;
                 spaces.cancel = None;
                 spaces.adding = false;
-                v.access.browser.initial_edit = false;
                 v.access.browser.scope_details = false;
                 match result {
                     Ok(c) if v.board.epoch() == epoch && spaces.open => {

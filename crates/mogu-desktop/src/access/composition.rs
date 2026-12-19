@@ -14,6 +14,7 @@ fn masked_input_preserves_korean_composition_across_scale_changes(cx: &mut TestA
     cx.simulate_window_resize(handle, size(px(640.), px(440.)));
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
+        window.click("advanced", cx);
         window.click("personal", cx);
         let input = view.read(cx).access.key.clone();
         input.update(cx, |field, cx| field.focus(window, cx));

@@ -37,7 +37,6 @@ impl MonthView {
         }
         if spaces.adding {
             self.access.browser.scope_details = false;
-            self.access.browser.initial_edit = false;
         }
         spaces.dismiss();
         w.focus(&spaces.trigger, cx);
@@ -90,11 +89,7 @@ impl MonthView {
         let id = self.access.id.focus_handle(cx);
         if !spaces.busy {
             if spaces.adding {
-                options.extend([
-                    &self.access.scope_read,
-                    &self.access.scope_edit,
-                    &self.access.scope_info,
-                ]);
+                options.push(&self.access.scope_info);
                 if self.client_id().is_none() {
                     options.push(&id);
                 }
@@ -213,7 +208,7 @@ impl MonthView {
                 )
             })
             .when(!spaces.busy && spaces.adding, |s| {
-                s.child(self.scope_picker(c, cx))
+                s.child(self.permission_notice(c, cx))
                     .when(self.client_id().is_none(), |s| {
                         s.child(
                             Type::Caption
@@ -318,8 +313,11 @@ impl MonthView {
                                     v.access.workspaces.error = None;
                                     v.access.workspaces.adding = true;
                                     v.access.browser.scope_details = false;
-                                    v.access.browser.initial_edit = false;
-                                    w.focus(&v.access.scope_read, cx);
+                                    if v.client_id().is_some() {
+                                        w.focus(&v.access.submit, cx);
+                                    } else {
+                                        w.focus(&v.access.id.focus_handle(cx), cx);
+                                    }
                                     cx.notify();
                                 }))
                                 .child(

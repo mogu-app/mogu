@@ -25,7 +25,6 @@ pub(super) struct Pending {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum GrantRequest {
-    Read,
     InitialEdit,
     Upgrade,
 }
@@ -45,7 +44,6 @@ impl Device {
         request: GrantRequest,
     ) -> Result<Pending> {
         let auth = match request {
-            GrantRequest::Read => session.begin_read(expected)?,
             GrantRequest::InitialEdit => session.begin_initial_edit_after_consent(expected)?,
             GrantRequest::Upgrade => session.begin_edit_after_consent()?,
         };
@@ -80,7 +78,6 @@ pub(super) struct Browser {
     session: Option<Session>,
     cancel: Option<Box<dyn FnOnce() + Send>>,
     pub advanced: bool,
-    pub(super) initial_edit: bool,
     pub(super) scope_details: bool,
     pub personal: bool,
     pub blocked: bool,
@@ -278,12 +275,8 @@ impl MonthView {
         let session = self.access.browser.session.clone();
         let request = if session.is_some() {
             GrantRequest::Upgrade
-        } else if self.access.step == Step::Consent
-            || (self.access.browser.initial_edit && !self.access.browser.blocked)
-        {
-            GrantRequest::InitialEdit
         } else {
-            GrantRequest::Read
+            GrantRequest::InitialEdit
         };
         let device = self.access.device();
         let epoch = self.board.epoch();
@@ -409,7 +402,6 @@ impl MonthView {
         self.access.error = None;
         self.access.step = Step::Checking;
         self.access.browser.session = Some(session.clone());
-        self.access.browser.initial_edit = false;
         let pending = cx.background_spawn(async move {
             let client = device.verify(session)?;
             let identity = client.identity().map_err(Failure::Linear)?;
@@ -448,7 +440,6 @@ impl MonthView {
     }
 
     fn browser_failed(&mut self, error: Failure, window: &mut Window, cx: &mut Context<Self>) {
-        self.access.browser.initial_edit = false;
         let connected = self.access.client.is_some();
         self.access.step = if connected { Step::Consent } else { Step::Form };
         if connected && self.board.loading() {
@@ -487,7 +478,6 @@ impl MonthView {
                 self.access.error = None;
                 self.access.browser.advanced = false;
                 self.access.browser.personal = false;
-                self.access.browser.initial_edit = false;
                 self.access.clear(window, cx);
                 self.access
                     .id
