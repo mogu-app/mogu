@@ -1,31 +1,58 @@
 use super::*;
 
 impl MonthView {
-    pub(crate) fn schedule_notice(
+    pub(crate) fn closed_schedule_notice(
+        &mut self,
+        colors: Palette,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if self.grid.panel.is_some() || self.board.identity().is_none() {
+            return None;
+        }
+        let notice = self.schedule_notice(colors, cx)?;
+        Some(
+            div()
+                .absolute()
+                .bottom(px(8.))
+                .right(px(8.))
+                .w(px(360.))
+                .shadow_md()
+                .occlude()
+                .child(notice)
+                .into_any_element(),
+        )
+    }
+
+    pub(in crate::grid) fn schedule_notice_height(&self) -> Pixels {
+        let s = &self.schedule;
+        if !s.saving && s.feedback.is_none() {
+            px(0.)
+        } else if !s.saving && s.undo.is_some() && matches!(s.feedback, Some(Err(_))) {
+            px(60.)
+        } else {
+            px(36.)
+        }
+    }
+
+    pub(in crate::grid) fn schedule_notice(
         &mut self,
         colors: Palette,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let s = &self.schedule;
+        let target = s.undo.as_ref().filter(|_| !s.saving).map(|i| {
+            (
+                i.identifier.clone(),
+                crate::date_label(i.due_date, &locale()),
+            )
+        });
         let message = if s.saving {
             tr("마감일 저장 중…", "Saving due date…").to_owned()
         } else {
             match s.feedback? {
                 Ok(()) => {
-                    if let Some(issue) = &s.undo {
-                        if is_english(&locale()) {
-                            format!(
-                                "{} · Due {}",
-                                issue.identifier,
-                                issue.due_date.format("%b %-d, %Y")
-                            )
-                        } else {
-                            format!(
-                                "{} · {} 마감",
-                                issue.identifier,
-                                issue.due_date.format("%Y. %m. %d")
-                            )
-                        }
+                    if let Some((id, date)) = &target {
+                        format!("{id} · {date}")
                     } else {
                         tr("마감일 지정을 취소했어요", "Due date removed").into()
                     }
@@ -48,53 +75,66 @@ impl MonthView {
                 Err(EditError::Rejected(e)) => explanation(Failure::Linear(e)),
             }
         };
-        let undo = s.undo.as_ref().filter(|_| !s.saving).map(|i| {
-            let label = tr("실행 취소", "Undo");
-            if matches!(s.feedback, Some(Err(_))) {
-                format!("{} · {} · {label}", i.identifier, i.due_date)
-            } else {
-                label.to_owned()
-            }
-        });
+        let failed = matches!(s.feedback, Some(Err(_))) && !s.saving;
+        let height = self.schedule_notice_height();
+        let label = tr("실행 취소", "Undo");
+        let hint = message.clone();
         let hide = tr("닫기", "Dismiss");
         Some(
             Type::Caption
                 .apply(div())
                 .id("schedule-notice")
-                .role(if matches!(s.feedback, Some(Err(_))) && !s.saving {
-                    Role::Alert
-                } else {
-                    Role::Status
-                })
+                .role(if failed { Role::Alert } else { Role::Status })
                 .test_support()
                 .aria_label(message.clone())
                 .flex()
                 .flex_none()
                 .items_center()
-                .justify_center()
-                .gap(px(12.))
+                .gap(px(4.))
                 .bg(colors.subtle)
-                .px(px(12.))
-                .h(px(36.))
-                .child(div().min_w_0().truncate().child(message))
-                .when_some(undo, |row, undo| {
-                    row.child(
-                        control(
-                            "schedule-undo",
-                            undo.clone(),
-                            &self.grid.handle("panel-schedule-undo", cx),
-                            colors,
-                        )
-                        .rounded(px(6.))
-                        .flex_none()
-                        .font_weight(FontWeight::BOLD)
-                        .hover(|s| s.bg(colors.divider))
-                        .child(undo)
-                        .on_click(cx.listener(|view, _, w, cx| {
-                            view.undo_due(w, cx);
-                        })),
-                    )
-                })
+                .px(px(6.))
+                .h(height)
+                .tooltip(move |w, cx| Tooltip::new(hint.clone()).build(w, cx))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .justify_center()
+                        .when(target.is_none() || failed, |s| {
+                            s.child(div().truncate().child(message))
+                        })
+                        .when_some(target, |row, (id, date)| {
+                            let description = format!("{id} · {date} · {label}");
+                            row.child(
+                                control(
+                                    "schedule-undo",
+                                    description.clone(),
+                                    &self.grid.handle("panel-schedule-undo", cx),
+                                    colors,
+                                )
+                                .tooltip(move |w, cx| {
+                                    Tooltip::new(description.clone()).build(w, cx)
+                                })
+                                .rounded(px(6.))
+                                .p(px(2.))
+                                .flex()
+                                .items_center()
+                                .gap(px(6.))
+                                .hover(|s| s.bg(colors.divider))
+                                .child(div().min_w_0().truncate().child(id))
+                                .child(div().flex_none().child(date))
+                                .child(div().flex_1())
+                                .child(div().flex_none().font_weight(FontWeight::BOLD).child(label))
+                                .on_click(cx.listener(
+                                    |view, _, w, cx| {
+                                        view.undo_due(w, cx);
+                                    },
+                                )),
+                            )
+                        }),
+                )
                 .when(!s.saving, |row| {
                     row.child(
                         control(

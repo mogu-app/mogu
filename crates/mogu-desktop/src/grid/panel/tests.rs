@@ -35,7 +35,7 @@ fn split_survives_empty_day_navigation_detail_and_resize(cx: &mut TestAppContext
             w.render_frame(cx);
             w.click("all", cx);
             w.click(empty, cx);
-            assert_eq!(w.find("panel-date").label(), Some("2026-12-23"));
+            assert_eq!(w.find("panel-date").label(), Some("2026. 12. 23.(수)"));
             assert!(w.try_find("day-empty").is_some());
             assert_eq!(w.find("panel-close").focused(), Some(true));
             let default = height(w);
@@ -57,7 +57,10 @@ fn split_survives_empty_day_navigation_detail_and_resize(cx: &mut TestAppContext
             w.click("panel-next-day", cx);
             assert_eq!(view.read(cx).calendar.selected, Some(date));
             assert!(w.try_find("day-empty").is_none());
+            assert!(w.find("list-API-1").label().unwrap().contains("유나"));
             w.click("list-API-1", cx);
+            assert_eq!(w.find("panel-back").label(), Some("목록"));
+            assert!(w.try_find("detail-due").is_none());
             assert!(w.try_find("panel-undated").is_none());
             assert!(w.try_find("panel-split").is_none());
             w.press("escape", cx);
@@ -75,6 +78,7 @@ fn split_survives_empty_day_navigation_detail_and_resize(cx: &mut TestAppContext
         set_locale("en");
         view.update(cx, |v, cx| {
             v.mode = Mode::Dark;
+            v.grid.panel_width = Some(px(280.));
             cx.notify();
         });
         w.render_frame(cx);
@@ -82,6 +86,9 @@ fn split_survives_empty_day_navigation_detail_and_resize(cx: &mut TestAppContext
             w.find("calendar-scroll").bounds().right(),
             w.find("day-panel").bounds().left()
         );
+        assert_eq!(w.find("panel-date").label(), Some("Wed, Dec 23, 2026"));
+        assert_eq!(w.find("day-panel").bounds().size.width, px(280.));
+        assert!(w.find("panel-close").bounds().right() <= w.find("day-panel").bounds().right());
         assert_eq!(w.find("panel-split").label(), Some("Undated list height"));
         assert!(height(w) < preferred);
         assert!(
@@ -110,6 +117,17 @@ fn split_survives_empty_day_navigation_detail_and_resize(cx: &mut TestAppContext
         w.click("panel-previous-day", cx);
         assert_eq!(w.find("panel-close").focused(), Some(true));
         assert_eq!(view.read(cx).calendar.selected, Some(first));
+        w.click("panel-close", cx);
+        w.click("mine", cx);
+        w.click_at(date.num_days_from_ce(), point(px(11.), px(11.)), cx);
+        assert!(!w.find("list-API-1").label().unwrap().contains("유나"));
+        w.click("list-API-1", cx);
+        assert_eq!(w.find("panel-back").label(), Some("List"));
+        w.click("panel-back", cx);
+        assert_eq!(w.find("list-API-1").focused(), Some(true));
+        w.click("panel-close", cx);
+        w.click("issue-API-1", cx);
+        assert!(w.try_find("panel-back").is_none());
     })
     .unwrap();
 }
