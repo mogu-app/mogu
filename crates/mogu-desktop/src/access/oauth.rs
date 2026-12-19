@@ -186,11 +186,7 @@ impl MonthView {
             let _ = view.update_in(cx, |view, window, cx| {
                 view.access.form();
                 match result {
-                    Ok(None) if slot == 0 => view.authenticate(true, window, cx),
-                    Ok(None) => {
-                        view.access.error = Some(Failure::OAuth(Error::Reauthorize));
-                        window.focus(&view.access.submit, cx);
-                    }
+                    Ok(None) => view.resume_empty_store(window, cx),
                     Ok(Some(session)) => view.verify_session(session, window, cx),
                     Err(error) => {
                         match error {
@@ -212,6 +208,18 @@ impl MonthView {
             });
         })
         .detach();
+    }
+
+    fn resume_empty_store(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.access.form();
+        self.access.browser.advanced = false;
+        if self.access.workspaces.slot == 0 {
+            self.authenticate(true, window, cx);
+        } else {
+            self.access.error = Some(Failure::OAuth(Error::Reauthorize));
+            window.focus(&self.access.submit, cx);
+        }
+        cx.notify();
     }
 
     pub(super) fn show_advanced(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -281,6 +289,7 @@ impl MonthView {
         let device = self.access.device();
         let epoch = self.board.epoch();
         let executor = cx.background_executor().clone();
+        let retry_store = self.access.step == Step::Form && self.access.browser.blocked;
         self.access.step = Step::Checking;
         self.access.error = None;
         let open = executor.spawn(async move {
@@ -304,7 +313,7 @@ impl MonthView {
                         view.browser_failed(Failure::OAuth(e), window, cx);
                     }
                     // A different instance may have saved a grant while the
-                    // picker was open. It is not consent for this connection.
+                    // connection form was open. Do not adopt that account.
                     Ok((_, true, _)) if !view.access.browser.recovering_store => {
                         view.browser_failed(Failure::OAuth(Error::AlreadyConnected), window, cx);
                     }
@@ -312,7 +321,14 @@ impl MonthView {
                         view.access.browser.recovering_store = false;
                         view.access.browser.blocked = false;
                         view.local.prefs.set_oauth_client_id(&id);
-                        view.launch_browser(session, expected, exists, request, window, cx);
+                        // Retry checks the vault only. A new grant requires an
+                        // explicit Connect action with the permission notice.
+                        if retry_store && !exists {
+                            drop(session);
+                            view.resume_empty_store(window, cx);
+                        } else {
+                            view.launch_browser(session, expected, exists, request, window, cx);
+                        }
                     }
                 }
             });

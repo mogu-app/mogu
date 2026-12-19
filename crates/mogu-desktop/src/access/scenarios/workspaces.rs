@@ -86,6 +86,7 @@ fn workspace_cancel_duplicate_and_denial_preserve_calendar(cx: &mut TestAppConte
     app.click(cx, "workspace-close");
     begin(&app, cx);
     second.answer(cx, Err(mogu_oauth::Error::Denied));
+    assert_eq!(second.0.lock().unwrap().authorizations, [InitialEdit; 2]);
     app.click(cx, "workspace-close");
     second.0.lock().unwrap().workspace = None;
     begin(&app, cx);

@@ -1114,6 +1114,39 @@ fn storage_failure_does_not_open_browser_or_restore_a_different_account(cx: &mut
 }
 
 #[gpui_kit::test]
+fn retry_empty_oauth_store_restores_a_key_or_waits_for_connect(cx: &mut TestAppContext) {
+    for has_key in [false, true] {
+        let device = Fixture::default();
+        {
+            let mut state = device.0.lock().unwrap();
+            state.prefs.set_oauth_client_id("Example123");
+            state.oauth_open_failed = true;
+            if has_key {
+                state.key = crate::credentials::parse_key("fixture");
+            }
+        }
+        let (device, app) = with_device(cx, device);
+        device.0.lock().unwrap().oauth_open_failed = false;
+        app.click(cx, "continue");
+        assert!(device.0.lock().unwrap().authorizations.is_empty());
+        app.run(cx, |view, w, cx| {
+            let access = &view.read(cx).access;
+            if has_key {
+                assert!(access.connected() && !access.client.as_ref().unwrap().can_edit());
+            } else {
+                assert!(access.step == Step::Form && w.try_find("scope-info").is_some());
+                w.click("continue", cx);
+            }
+        });
+        if !has_key {
+            assert_eq!(device.0.lock().unwrap().authorizations, [InitialEdit]);
+            app.click(cx, "cancel");
+        }
+        app.run(cx, |_, w, _| w.remove_window());
+    }
+}
+
+#[gpui_kit::test]
 fn missing_client_id_blocks_cross_account_restore_and_removes_hidden_grant(
     cx: &mut TestAppContext,
 ) {
