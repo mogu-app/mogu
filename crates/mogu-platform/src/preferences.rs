@@ -111,12 +111,17 @@ fn valid_filters(filters: &Filters) -> bool {
 }
 
 impl Preferences {
-    // Accept short public app identifiers only. Exclude Linear credential
-    // prefixes, long opaque secrets, URLs and pasted configuration text.
+    /// Keep short IDs from existing installations and accept full hexadecimal IDs.
+    /// This checks format only. Never supply credentials in place of a public ID.
     pub fn public_client_id(id: &str) -> bool {
-        (1..=24).contains(&id.len())
-            && id.bytes().all(|b| b.is_ascii_alphanumeric())
-            && !id.to_ascii_lowercase().contains("secret")
+        match id.len() {
+            1..=24 => {
+                id.bytes().all(|b| b.is_ascii_alphanumeric())
+                    && !id.to_ascii_lowercase().contains("secret")
+            }
+            32 => id.bytes().all(|b| b.is_ascii_hexdigit()),
+            _ => false,
+        }
     }
 
     pub fn oauth_client_id(&self) -> Option<&str> {

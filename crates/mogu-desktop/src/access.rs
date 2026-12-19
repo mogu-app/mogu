@@ -86,13 +86,9 @@ impl Access {
             }
         })
         .detach();
-        let id = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder("Client ID")
-                .validate(|text, _| {
-                    text.is_empty() || mogu_platform::Preferences::public_client_id(text)
-                })
-        });
+        // Validate the whole value on submission. Rejecting a keystroke here can
+        // leave an earlier, valid ID in the field and authorize the wrong app.
+        let id = cx.new(|cx| InputState::new(window, cx).placeholder("Client ID"));
         cx.subscribe_in(&id, window, |view, _, event, window, cx| {
             if view.access.browser.advanced && matches!(event, InputEvent::PressEnter { .. }) {
                 view.start_browser(window, cx);

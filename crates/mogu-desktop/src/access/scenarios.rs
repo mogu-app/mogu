@@ -589,6 +589,22 @@ impl Session {
             w.click("continue", cx);
         });
     }
+
+    fn replace_id(&self, cx: &mut TestAppContext, value: &str, chunk: usize) {
+        use gpui_kit::EntityInputHandler;
+        self.run(cx, |view, w, cx| {
+            let input = view.read(cx).access.id.clone();
+            input.update(cx, |field, cx| {
+                field.set_value("Previous", w, cx);
+                field.select_all(w, cx);
+                for start in (0..value.len()).step_by(chunk) {
+                    field.replace_text_in_range(None, &value[start..start + chunk], w, cx);
+                }
+                assert_eq!(field.value().as_ref(), value);
+            });
+        });
+        self.click(cx, "continue");
+    }
 }
 
 impl Fixture {
@@ -602,6 +618,51 @@ impl Fixture {
             .send(result)
             .unwrap();
         cx.run_until_parked();
+    }
+}
+
+#[gpui_kit::test]
+fn full_length_client_id_reaches_read_consent_by_typing_or_paste(cx: &mut TestAppContext) {
+    let id = "0123456789abcdef0123456789ABCDEF";
+    for chunk in [1, id.len()] {
+        let (device, app) = start(cx);
+        app.click(cx, "continue");
+        app.replace_id(cx, id, chunk);
+        app.run(cx, |view, _, cx| {
+            assert!(view.read(cx).access.step == Step::Waiting);
+            let state = device.0.lock().unwrap();
+            assert_eq!(state.prefs.oauth_client_id(), Some(id));
+            assert_eq!(state.authorizations, [false]);
+        });
+        app.click(cx, "cancel");
+        app.run(cx, |_, w, _| w.remove_window());
+    }
+}
+
+#[gpui_kit::test]
+fn invalid_client_id_never_submits_an_earlier_value_or_prefix(cx: &mut TestAppContext) {
+    let (device, app) = start(cx);
+    app.click(cx, "continue");
+    for invalid in [
+        "z123456789abcdef0123456789ABCDEF",
+        "0123456789abcdef0123456789ABCDEF0",
+        "0123456789abcdef012345678",
+        "lin_api_fake",
+    ] {
+        for chunk in [1, invalid.len()] {
+            app.replace_id(cx, invalid, chunk);
+            app.run(cx, |view, _, cx| {
+                let access = &view.read(cx).access;
+                assert_eq!(
+                    access.error,
+                    Some(Failure::OAuth(mogu_oauth::Error::ClientId))
+                );
+                assert!(access.id.read(cx).value().is_empty());
+                let state = device.0.lock().unwrap();
+                assert!(state.prefs.oauth_client_id().is_none());
+                assert!(state.authorizations.is_empty());
+            });
+        }
     }
 }
 

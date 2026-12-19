@@ -161,7 +161,10 @@ fn public_client_id_roundtrip_excludes_credentials() {
         "lin_oauth_example",
         "clientSecret",
         "https://example.org",
-        "12345678901234567890123456789012",
+        "0123456789abcdef0123456789abcdef0",
+        "0123456789abcdef0123456789abcdeg",
+        "0123456789abcdef0123456789abcde",
+        "0123456789abcdef012345678",
     ] {
         assert!(!prefs.set_oauth_client_id(invalid));
     }
@@ -179,4 +182,21 @@ fn public_client_id_roundtrip_excludes_credentials() {
         Preferences::load_from(&path).unwrap().oauth_client_id(),
         None
     );
+}
+
+#[test]
+fn hexadecimal_client_id_roundtrips_without_truncation() {
+    let (_dir, path) = fixture();
+    let mut prefs = Preferences::default();
+    let id = "0123456789abcdef0123456789ABCDEF";
+    assert!(prefs.set_oauth_client_id(id));
+    prefs.save_to(&path).unwrap();
+    assert_eq!(
+        Preferences::load_from(&path).unwrap().oauth_client_id(),
+        Some(id)
+    );
+    for n in 25..32 {
+        assert!(!prefs.set_oauth_client_id(&id[..n]));
+    }
+    assert_eq!(prefs.oauth_client_id(), Some(id));
 }

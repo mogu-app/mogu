@@ -1,6 +1,6 @@
 # Mogu와 Linear 연결하기
 
-v0.0.2 알파는 공용 OAuth Client ID를 포함하지 않습니다. **조회만 하려면 개인 키**, 이슈 생성과 상태 변경까지 필요하면 워크스페이스에서 등록한 **OAuth 앱**을 사용하세요. 데스크톱 앱에서만 연결합니다. 웹 데모는 가상 데이터를 사용합니다.
+**조회만 하려면 개인 키**, 이슈 생성과 상태 변경까지 필요하면 **브라우저 연결**을 사용하세요. 데스크톱 앱에서만 연결합니다. 웹 데모는 가상 데이터를 사용합니다.
 
 ## 개인 키로 조회
 
@@ -10,9 +10,11 @@ v0.0.2 알파는 공용 OAuth Client ID를 포함하지 않습니다. **조회�
 
 ## 브라우저로 연결
 
-워크스페이스에서 이미 Mogu용 앱을 등록했다면 관리자에게 공개 **Client ID**만 받으세요. 앱 비밀값이나 개인 키는 Client ID 입력란에 넣지 마세요.
+**Linear 연결하기**가 보이면 바로 2단계부터 시작하세요. **Client ID 설정**이 보이면 워크스페이스 관리자에게 Mogu용 OAuth 앱의 공개 **Client ID**만 받으세요. 앱 비밀값이나 개인 키는 Client ID 입력란에 넣지 마세요.
 
-1. Mogu의 **Client ID 설정** 또는 **고급 설정**을 열고 공개 Client ID를 입력합니다. 이 버전은 영문자와 숫자로 구성된 최대 24자의 ID를 지원합니다.
+> 공개된 **v0.0.2 알파 설치본**에는 기본 ID가 없고 영문자와 숫자로 구성된 최대 24자의 ID만 지원합니다. 32자리 16진수 ID는 [#77](https://github.com/mogu-app/mogu/issues/77) 수정이 포함된 빌드에서 전체를 입력하세요. ID를 잘라서 입력하면 연결할 수 없습니다.
+
+1. **Client ID 설정** 또는 **고급 설정**을 열고 공개 Client ID를 입력합니다.
 2. **Linear 연결하기**를 누르고 브라우저에서 워크스페이스와 계정을 확인한 뒤 읽기 권한을 승인합니다. 승인 중에는 Mogu를 열어 두세요.
 3. 편집이 필요할 때 날짜 칸의 **+**, 상세의 **현재 상태**, 또는 **환경설정 → 편집 권한 요청**을 선택합니다. 개인 키로 연결 중이면 같은 계정과 워크스페이스의 읽기 승인을 먼저 진행합니다.
 4. 추가 권한을 승인한 뒤 달력에서 원하는 작업을 다시 실행합니다. 승인 자체로 이슈가 바뀌지 않습니다. 거절해도 조회는 계속할 수 있습니다.
@@ -45,6 +47,6 @@ v0.0.2 알파는 공용 OAuth Client ID를 포함하지 않습니다. **조회�
 
 ## English
 
-Select **Personal key** to view deadlines with a read-only Linear key. To edit, use **Set up Client ID** with the public ID of a Linear OAuth app registered for your workspace. This alpha ships without a shared ID. Register the exact loopback redirect URI above for an authorization code flow with PKCE. Keep secrets out of the ID field.
+Select **Personal key** to view deadlines with a read-only Linear key. To edit, choose **Connect Linear**. If you see **Set up Client ID**, enter your workspace's public OAuth app ID first. The published v0.0.2 alpha ships without a shared ID and accepts up to 24 alphanumeric characters. For a 32-digit hexadecimal ID, use a build containing the #77 fix. Never shorten an ID. Register the exact loopback redirect URI above for an authorization code flow with PKCE. Keep secrets out of the ID field.
 
 Approve read access first. Editing is optional. Linear's `issues:create` scope also permits general issue updates, attachments, uploads and subscription changes. Mogu only creates issues and changes status. After granting access, repeat the action in the calendar. If a save is unconfirmed, refresh before trying again. Disconnect in Settings and check Linear if you also need to revoke the grant or delete the personal key.
