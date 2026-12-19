@@ -24,6 +24,7 @@ struct State {
     key: Option<Key>,
     reads: usize,
     grant: Option<mogu_linear::OAuthAccess>,
+    oauth_opens: usize,
     authorizations: Vec<GrantRequest>,
     approval: Option<futures::channel::oneshot::Sender<mogu_oauth::Result<()>>>,
     oauth_delete_failed: bool,
@@ -33,6 +34,9 @@ struct State {
     identity_failed: bool,
     blocked: Option<futures::channel::oneshot::Receiver<()>>,
     prefs: Preferences,
+    prefs_unreadable: bool,
+    prefs_reads: usize,
+    prefs_writes: usize,
     fail_delete: bool,
     fail_page_two: bool,
     failure: Option<LoadError>,
@@ -40,7 +44,7 @@ struct State {
 }
 
 #[derive(Clone, Default)]
-pub(super) struct Fixture(
+pub(crate) struct Fixture(
     Arc<Mutex<State>>,
     Arc<std::sync::OnceLock<tempfile::TempDir>>,
 );
@@ -63,6 +67,22 @@ fn named(row: &Named) -> Value {
 }
 
 impl Fixture {
+    pub(crate) fn load_preferences(&self) -> std::io::Result<Preferences> {
+        let mut state = self.0.lock().unwrap();
+        state.prefs_reads += 1;
+        if state.prefs_unreadable {
+            return Err(std::io::ErrorKind::InvalidData.into());
+        }
+        Ok(state.prefs.clone())
+    }
+
+    pub(crate) fn save_preferences(&self, prefs: &Preferences) -> bool {
+        let mut state = self.0.lock().unwrap();
+        state.prefs_writes += 1;
+        state.prefs = prefs.clone();
+        true
+    }
+
     pub(super) fn slot(&self, slot: u64) -> Self {
         if slot == 0 {
             return self.clone();
@@ -182,7 +202,8 @@ impl Fixture {
     }
 
     pub(super) fn open(&self, id: &str) -> mogu_oauth::Result<(Self, bool)> {
-        let state = self.0.lock().unwrap();
+        let mut state = self.0.lock().unwrap();
+        state.oauth_opens += 1;
         if state.oauth_open_failed || (state.grant.is_some() && id != "Example123") {
             return Err(mogu_oauth::Error::Storage);
         }
@@ -255,12 +276,7 @@ impl Session {
             gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
                 cx.new(|cx| {
                     let mut view = MonthView::new(day(24), window, cx);
-                    view.access.fixture = store.clone();
-                    view.local.prefs = store.0.lock().unwrap().prefs.clone();
-                    view.local.use_test_writer(cx, move |prefs| {
-                        store.0.lock().unwrap().prefs = prefs.clone();
-                        true
-                    });
+                    view.access.fixture = store;
                     view
                 })
             })
@@ -269,10 +285,7 @@ impl Session {
         cx.simulate_window_resize(handle, size(px(1400.), px(960.)));
         let app = Self { handle, view };
         app.run(cx, |view, w, cx| {
-            view.update(cx, |v, cx| {
-                v.apply_preferences(w, cx);
-                v.restore_connection(w, cx);
-            });
+            view.update(cx, |v, cx| v.restore(w, cx));
         });
         app
     }
