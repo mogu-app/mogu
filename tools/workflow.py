@@ -1,4 +1,4 @@
-"""Issue worktrees and pull requests for the GitHub repository at origin."""
+"""Local worktrees, develop pushes and release-only pull requests."""
 
 import json
 from pathlib import Path
@@ -8,11 +8,13 @@ import sys
 
 
 BASE = "origin/main"
+DEVELOP = "origin/develop"
+VERSION = r"v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)"
 JOBS = {"Rust (macos-latest)", "Rust (windows-latest)"}
 PR_FIELDS = (
     "number,url,state,isDraft,headRefName,headRefOid,baseRefName,isCrossRepository,"
     "mergeStateStatus,reviewDecision,reviewRequests,latestReviews,statusCheckRollup,"
-    "closingIssuesReferences,mergeCommit"
+    "mergeCommit"
 )
 
 
@@ -41,38 +43,35 @@ def gh(repo, *args, **kwargs):
     return output("gh", *args, "--repo", "github.com/" + repo, **kwargs)
 
 
-def branch_issue(branch):
-    # Orca can prepend a user namespace to a new worktree's branch.
-    match = re.fullmatch(r"(?:[\w.-]+/)?issue[/-]([1-9][0-9]*)(?:-[a-z0-9-]+)?", branch)
-    if not match:
-        raise SystemExit("Use an issue/<number> branch. Publishing main or detached HEAD is disabled.")
-    return int(match[1])
+def task_branch(name):
+    # Existing numbered worktrees can finish locally alongside new named ones.
+    if re.fullmatch(r"[1-9][0-9]*", name):
+        return "issue/" + name
+    if not re.fullmatch(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*", name):
+        raise SystemExit("Use a short task name such as month-scroll.")
+    return "task/" + name
 
 
-def open_issue(repo, number):
-    issue = json.loads(output("gh", "api", "--hostname", "github.com",
-                              f"repos/{repo}/issues/{number}"))
-    if "pull_request" in issue or issue["state"] != "open" or issue["number"] != number:
-        raise SystemExit(f"Expected open issue #{number} in {repo}.")
-    return issue
-
-
-def fetch_main():
+def fetch(*branches):
     subprocess.run(["git", "fetch", "--no-tags", "origin",
-                    "refs/heads/main:refs/remotes/origin/main"], check=True)
+                    *(f"refs/heads/{b}:refs/remotes/origin/{b}" for b in branches)], check=True)
 
 
-def start(number, path, primary):
-    repo = repository()
-    issue = open_issue(repo, number)
-    branch = f"issue/{number}"
-    if git("ls-remote", "--heads", "origin", f"refs/heads/{branch}"):
-        raise SystemExit(f"{branch} already exists on origin. Resume the existing branch.")
-    dest = path or primary.with_name(f"{primary.name}-issue-{number}")
-    fetch_main()
+def require_ancestor(earlier, later):
+    if subprocess.run(["git", "merge-base", "--is-ancestor", earlier, later]).returncode:
+        raise SystemExit(f"Expected {earlier} to be included in {later}.")
+
+
+def start(name, path, primary):
+    branch = task_branch(name)
+    dest = path or primary.with_name(f"{primary.name}-{branch.replace('/', '-')}")
+    base = "refs/heads/develop"
+    if subprocess.run(["git", "show-ref", "--verify", "--quiet", base]).returncode:
+        fetch("develop")
+        base = "refs/remotes/" + DEVELOP
     subprocess.run(["git", "worktree", "add", "--no-track", "-b", branch,
-                    str(dest.resolve()), BASE], check=True)
-    print(issue["html_url"], branch, dest.resolve())
+                    str(dest.resolve()), base], check=True)
+    print(branch, dest.resolve())
 
 
 def body(path):
@@ -108,59 +107,68 @@ def clean_head():
     return git("rev-parse", "HEAD")
 
 
-def existing_pr(repo, branch):
-    results = json.loads(gh(repo, "pr", "list", "--head", branch, "--state", "open",
-                            "--json", "number,isCrossRepository,headRefName,baseRefName,url"))
-    same = [pr for pr in results if not pr["isCrossRepository"] and pr["headRefName"] == branch]
-    if len(same) > 1 or (same and same[0]["baseRefName"] != "main"):
-        raise SystemExit("Unexpected open pull request for this branch.")
-    return same[0] if same else None
+def develop_head():
+    if git("branch", "--show-current") != "develop":
+        raise SystemExit("Run from develop. Keep task branches local.")
+    return clean_head()
 
 
-def publish(args, check):
-    branch = git("branch", "--show-current")
-    number = branch_issue(branch)
-    repo = repository()
-    commit = clean_head()
-    issue = open_issue(repo, number)
-    fetch_main()
-    if not git("diff", "--name-only", BASE + "...HEAD"):
-        raise SystemExit("No changes relative to origin/main.")
-    current = existing_pr(repo, branch)
-    if current:
-        linked_issue(pull_request(repo, current["number"]))
-    else:
-        if not args.body_file:
-            raise SystemExit("Pass --body-file for the new pull request.")
-        description = body(args.body_file) + f"\n\nCloses #{number}\n"
+def validated_push(commit, branch, check):
     check()
-    if clean_head() != commit or git("branch", "--show-current") != branch:
+    if develop_head() != commit:
         raise SystemExit("Checkout changed during validation.")
     subprocess.run(["git", "push", "--no-follow-tags", "origin",
                     f"{commit}:refs/heads/{branch}"], check=True)
-    if current:
-        print(current["url"])
+
+
+def publish(check):
+    commit = develop_head()
+    repository()
+    fetch("main")
+    require_ancestor(BASE, commit)
+    validated_push(commit, "develop", check)
+
+
+def release(args, check):
+    commit = develop_head()
+    if not re.fullmatch(VERSION, args.version):
+        raise SystemExit("Expected a release version such as v0.1.0.")
+    branch = "release/" + args.version
+    repo = repository()
+    fetch("main", "develop")
+    if commit != git("rev-parse", DEVELOP):
+        raise SystemExit("Publish the reviewed develop commit first.")
+    require_ancestor(BASE, commit)
+    if not git("diff", "--name-only", BASE, commit):
+        raise SystemExit("No changes relative to origin/main.")
+    if git("ls-remote", "--tags", "origin", "refs/tags/" + args.version):
+        raise SystemExit("This version already has a tag.")
+    results = json.loads(gh(repo, "pr", "list", "--state", "open", "--limit", "100",
+                            "--json", "number,isCrossRepository,headRefName,baseRefName,url"))
+    releases = [pr for pr in results if not pr["isCrossRepository"]
+                and pr["headRefName"].startswith("release/")]
+    if releases and (len(releases) != 1 or releases[0]["headRefName"] != branch
+                     or releases[0]["baseRefName"] != "main"):
+        raise SystemExit("Resolve the existing release pull request first.")
+    description = None if releases else body(args.body_file)
+    validated_push(commit, branch, check)
+    if releases:
+        print(releases[0]["url"])
         return
     print(gh(repo, "pr", "create", "--base", "main", "--head", branch, "--title",
-             args.title or issue["title"], "--body-file", "-", input=description))
+             "Mogu " + args.version, "--body-file", "-", input=description))
 
 
 def pull_request(repo, number):
     return json.loads(gh(repo, "pr", "view", str(number), "--json", PR_FIELDS))
 
 
-def linked_issue(pr):
-    if pr["isCrossRepository"] or pr["baseRefName"] != "main":
-        raise SystemExit("Expected an in-repository pull request targeting main.")
-    number = branch_issue(pr["headRefName"])
-    issue_url = pr["url"].rsplit("/pull/", 1)[0] + f"/issues/{number}"
-    if not any(item.get("url") == issue_url for item in pr["closingIssuesReferences"]):
-        raise SystemExit(f"Missing closing link for #{number}.")
-    return number
-
-
 def check_merge(pr, reviewed):
-    number = linked_issue(pr)
+    if (pr["isCrossRepository"] or pr["baseRefName"] != "main"
+            or not re.fullmatch(r"release/" + VERSION, pr["headRefName"])
+            or not re.fullmatch("[0-9a-f]{40}", reviewed)):
+        raise SystemExit("Review an in-repository release targeting main at its full SHA.")
+
     if pr["state"] != "OPEN" or pr["isDraft"] or pr["headRefOid"] != reviewed:
         raise SystemExit("Review the current head of an open, non-draft pull request.")
     if pr["mergeStateStatus"] != "CLEAN":
@@ -179,11 +187,13 @@ def check_merge(pr, reviewed):
             raise SystemExit("All commit statuses must pass.")
     if not JOBS.issubset(passed):
         raise SystemExit("Both macOS and Windows CI must pass.")
-    return number
 
 
 def merge(repo, pr, reviewed):
-    open_issue(repo, check_merge(pr, reviewed))
+    check_merge(pr, reviewed)
+    fetch("main", "develop")
+    require_ancestor(BASE, reviewed)
+    require_ancestor(reviewed, DEVELOP)
     print(gh(repo, "pr", "merge", str(pr["number"]), "--squash",
              "--match-head-commit", reviewed))
 
@@ -208,31 +218,25 @@ def checkout_for(ref, head):
             continue
         if (current != ref or checkout or "HEAD " + head not in fields or not path.is_dir()
                 or any(f.split(" ", 1)[0] in ("locked", "prunable") for f in fields)):
-            raise SystemExit("Expected at most one unlocked worktree at the merged PR head.")
+            raise SystemExit("Expected at most one unlocked worktree at the integrated task head.")
         checkout = path
     return checkout
 
 
-def finish(pr, primary):
-    if Path.cwd() != primary or pr["state"] != "MERGED":
-        raise SystemExit("Run finish from the primary worktree after the PR is merged.")
-    linked_issue(pr)
-    branch = pr["headRefName"]
+def finish(name, primary):
+    if Path.cwd() != primary and git("branch", "--show-current") != "develop":
+        raise SystemExit("Run finish from develop or the primary worktree.")
+    branch = task_branch(name)
     ref = "refs/heads/" + branch
-    head = pr["headRefOid"]
-    result = (pr.get("mergeCommit") or {}).get("oid")
-    if not all(isinstance(oid, str) and re.fullmatch("[0-9a-f]{40}", oid) for oid in (head, result)):
-        raise SystemExit("Expected full PR head and merge commit SHAs.")
-    fetch_main()
-    # A squash leaves the PR head outside main. Verify the two identities separately.
-    if subprocess.run(["git", "merge-base", "--is-ancestor", result,
-                       "refs/remotes/" + BASE]).returncode:
-        raise SystemExit("PR merge commit is not in origin/main.")
+    head = git("rev-parse", "--verify", ref)
+    fetch("develop")
+    require_ancestor(head, "refs/remotes/" + DEVELOP)
+
     # A case-insensitive filesystem can resolve a renamed branch under its former spelling.
     local = git("for-each-ref", "--ignore-case",
                 "--format=%(refname)%09%(objectname)%09%(symref)", ref)
     if local != f"{ref}\t{head}\t":
-        raise SystemExit("Local branch has changed since the merge.")
+        raise SystemExit("Local branch spelling or HEAD changed.")
     path = checkout_for(ref, head)
     if path:
         # Both status and worktree remove can overlook edits hidden by index flags.
@@ -270,32 +274,34 @@ def commands(actions):
     creation.add_argument("--milestone", required=True)
     creation.add_argument("--body-file", type=Path, required=True)
     work = actions.add_parser("start")
-    work.add_argument("issue", type=number)
+    work.add_argument("name")
     work.add_argument("--path", type=Path)
+    actions.add_parser("publish")
     prs = actions.add_parser("pr").add_subparsers(dest="operation", required=True)
     create = prs.add_parser("create")
-    create.add_argument("--title")
-    create.add_argument("--body-file", type=Path)
-    prs.add_parser("status").add_argument("pr", type=number, nargs="?")
+    create.add_argument("version")
+    create.add_argument("--body-file", type=Path, required=True)
+    prs.add_parser("status").add_argument("pr", type=number)
     integrate = prs.add_parser("merge")
     integrate.add_argument("pr", type=number)
     integrate.add_argument("--reviewed", required=True, help="Full commit SHA reviewed")
-    actions.add_parser("finish").add_argument("pr", type=number)
+    actions.add_parser("finish").add_argument("name")
 
 
 def run(args, primary, check):
     if args.action == "start":
-        start(args.issue, args.path, primary)
+        start(args.name, args.path, primary)
     elif args.action == "issue":
         issue_command(args)
     elif args.action == "finish":
-        repo = repository()
-        finish(pull_request(repo, args.pr), primary)
+        finish(args.name, primary)
+    elif args.action == "publish":
+        publish(check)
     elif args.operation == "create":
-        publish(args, check)
+        release(args, check)
     else:
         repo = repository()
-        pr = pull_request(repo, args.pr or git("branch", "--show-current"))
+        pr = pull_request(repo, args.pr)
         if args.operation == "status":
             print(json.dumps(pr, ensure_ascii=False, indent=2))
         else:

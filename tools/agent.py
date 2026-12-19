@@ -20,12 +20,7 @@ def main_root():
     return Path(first[len("worktree "):]).resolve()
 
 
-def check(offline=False):
-    branch = git("branch", "--show-current")
-    if branch and branch != "main":
-        number = workflow.branch_issue(branch)
-        if not offline:
-            workflow.open_issue(workflow.repository(), number)
+def check():
     protected = [":(icase)docs/local", ":(icase).scratch", ":(icase,glob)**/.env",
                  ":(icase,glob)**/.env.*", ":(exclude,icase,glob)**/.env.example"]
     private = git("ls-files", "--", *protected)
@@ -36,7 +31,14 @@ def check(offline=False):
     commands = [["git", "diff", "--check"], ["git", "diff", "--cached", "--check"]]
     for ref in ["refs/remotes/origin/main", "refs/heads/main"]:
         if subprocess.run(["git", "show-ref", "--verify", "--quiet", ref]).returncode == 0:
-            commands.append(["git", "diff", "--check", ref + "...HEAD"])
+            # A local root rewrite can temporarily precede its publication.
+            # Compare the complete trees when no shared base exists.
+            shared = subprocess.run(["git", "merge-base", ref, "HEAD"],
+                                    stdout=subprocess.DEVNULL, check=False)
+            if shared.returncode not in (0, 1):
+                raise SystemExit("Could not verify the history baseline.")
+            commands.append(["git", "diff", "--check",
+                             ref + ("...HEAD" if shared.returncode == 0 else "..HEAD")])
             if git("rev-list", "-1", ref + "..HEAD", "--", *protected):
                 raise SystemExit("Private paths found in branch history.")
             break
@@ -65,7 +67,7 @@ def run():
     actions.add_parser("context")
     actions.add_parser("read").add_argument("document", choices=["PRD", "ROADMAP"])
     actions.add_parser("check").add_argument("--offline", action="store_true",
-                                            help="Skip the GitHub issue lookup")
+                                            help=argparse.SUPPRESS)
     workflow.commands(actions)
     args = parser.parse_args()
     if getattr(args, "body_file", None) and str(args.body_file) != "-":
@@ -76,7 +78,7 @@ def run():
     root = Path(git("rev-parse", "--show-toplevel")).resolve()
     os.chdir(root)
     if args.action == "check":
-        check(args.offline)
+        check()
         return
     primary = main_root()
     if args.action not in ("context", "read"):

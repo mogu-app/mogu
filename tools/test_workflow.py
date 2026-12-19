@@ -20,8 +20,7 @@ HOOK = Path(__file__).resolve().parents[1] / ".githooks" / "pre-push"
 def ready():
     return dict(number=123, url="https://github.com/example/project/pull/123",
                 state="OPEN", isDraft=False, isCrossRepository=False,
-                headRefName="issue/17", headRefOid="a" * 40, baseRefName="main",
-                closingIssuesReferences=[dict(url="https://github.com/example/project/issues/17")],
+                headRefName="release/v0.0.3", headRefOid="a" * 40, baseRefName="main",
                 reviewDecision="", reviewRequests=[], latestReviews=[], mergeStateStatus="CLEAN",
                 statusCheckRollup=[dict(__typename="CheckRun", workflowName="Rust CI", name=name,
                                         conclusion="SUCCESS", status="COMPLETED") for name in wf.JOBS])
@@ -33,16 +32,19 @@ class GuardTests(unittest.TestCase):
             with self.subTest(name=name), self.assertRaises(SystemExit):
                 wf.body(Path(name))
 
-    def test_branches_and_main_guard(self):
-        for name in ("issue/17", "issue/17-tools", "dev/issue-17-workflow"):
-            self.assertEqual(wf.branch_issue(name), 17)
-        for name in ("", "main", "issue/0", "dev/main", "issue/17/extra", "issue/latest"):
+    def test_only_develop_can_publish(self):
+        self.assertEqual(wf.task_branch("scroll-month"), "task/scroll-month")
+        self.assertEqual(wf.task_branch("17"), "issue/17")
+        for name in ("", "../main", "0", "refs/heads/develop", "release/v1.0.0"):
             with self.assertRaises(SystemExit):
-                wf.branch_issue(name)
-        with patch.object(wf, "git", return_value="main"), patch.object(wf, "gh") as gh:
-            with self.assertRaises(SystemExit):
-                wf.publish(None, None)
-            gh.assert_not_called()
+                wf.task_branch(name)
+        for name in ("", "main", "issue/17", "task/scroll", "release/v0.0.1"):
+            with self.subTest(name=name), patch.object(wf, "git", return_value=name), patch.object(wf, "gh") as gh:
+                with self.assertRaises(SystemExit):
+                    wf.publish(None)
+                with self.assertRaises(SystemExit):
+                    wf.release(None, None)
+                gh.assert_not_called()
 
     def test_no_other_push_destination(self):
         url = "git@github.com:example/project.git"
@@ -52,24 +54,18 @@ class GuardTests(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 wf.repository()
 
-    def test_closed_issue_and_pull_request_are_not_work_items(self):
-        for item in (dict(number=17, state="closed"),
-                     dict(number=17, state="open", pull_request={})):
-            with patch.object(wf, "output", return_value=json.dumps(item)):
-                with self.assertRaises(SystemExit):
-                    wf.open_issue("example/project", 17)
 
     def test_merge_checks_both_jobs_reviews_target_and_exact_head(self):
         pr = ready()
         head = pr["headRefOid"]
-        self.assertEqual(wf.check_merge(pr, head), 17)
+        wf.check_merge(pr, head)
         checks = pr["statusCheckRollup"]
         for change in (
             dict(state="MERGED"), dict(isDraft=True), dict(isCrossRepository=True),
             dict(baseRefName="other"), dict(headRefOid="b" * 40), dict(mergeStateStatus="DIRTY"),
             dict(reviewDecision="REVIEW_REQUIRED"), dict(reviewRequests=[{"login": "tester"}]),
-            dict(latestReviews=[{"state": "CHANGES_REQUESTED"}]), dict(closingIssuesReferences=[]),
-            dict(closingIssuesReferences=[dict(url="https://github.com/other/repo/issues/17")]),
+            dict(latestReviews=[{"state": "CHANGES_REQUESTED"}]), dict(headRefName="issue/17"),
+            dict(headRefName="develop"), dict(headRefName="release/v1.0"),
             dict(statusCheckRollup=checks[:1]), dict(statusCheckRollup=[]),
             dict(statusCheckRollup=[dict(c, workflowName="Other") for c in checks]),
             dict(statusCheckRollup=checks + [dict(state="PENDING")]),
@@ -77,8 +73,9 @@ class GuardTests(unittest.TestCase):
         ):
             with self.subTest(change=change), self.assertRaises(SystemExit):
                 wf.check_merge(dict(pr, **change), head)
-        with patch.object(wf, "open_issue"), patch.object(wf, "gh") as gh, redirect_stdout(StringIO()):
+        with patch.object(wf, "fetch"), patch.object(wf, "require_ancestor") as ancestor, patch.object(wf, "gh") as gh, redirect_stdout(StringIO()):
             wf.merge("example/project", pr, head)
+            ancestor.assert_called_with(head, wf.DEVELOP)
             gh.assert_called_once_with("example/project", "pr", "merge", "123", "--squash",
                                        "--match-head-commit", head)
 
@@ -87,7 +84,10 @@ class GuardTests(unittest.TestCase):
         def push(lines):
             return subprocess.run(["sh", str(HOOK)], input=lines, text=True,
                                   capture_output=True).returncode
-        branch = "HEAD a refs/heads/issue/17 b\n"
+        branch = "HEAD a refs/heads/develop b\n"
+        self.assertNotEqual(push("HEAD a refs/heads/issue/17 b\n"), 0)
+        self.assertNotEqual(push("HEAD a refs/heads/task/panel b\n"), 0)
+        self.assertEqual(push("HEAD a refs/heads/release/v1.0.0 b\n"), 0)
         self.assertEqual(push(branch), 0)
         self.assertNotEqual(push(branch + "HEAD a refs/heads/main c\n"), 0)
         self.assertNotEqual(push("(delete) 0 refs/heads/main c\n"), 0)
@@ -114,62 +114,93 @@ class LocalWorkflowTests(unittest.TestCase):
         wf.git("add", ".gitignore")
         wf.git("commit", "-qm", "base")
         wf.git("push", "-q", "origin", "main")
-        self.base = wf.git("rev-parse", "HEAD")
+        self.original = wf.git("rev-parse", "HEAD")
+        wf.git("switch", "-qc", "develop")
         wf.git("commit", "--allow-empty", "-qm", "local only")
+        self.base = wf.git("rev-parse", "HEAD")
         Path("pending").write_text("untouched", encoding="utf-8")
-        for name, value in (("repository", "example/project"),
-                            ("open_issue", dict(title="Demo", html_url="test"))):
-            stub = patch.object(wf, name, return_value=value)
-            stub.start()
-            self.addCleanup(stub.stop)
+        stub = patch.object(wf, "repository", return_value="example/project")
+        stub.start()
+        self.addCleanup(stub.stop)
         with redirect_stdout(StringIO()):
-            wf.start(17, self.dest, self.primary)
+            wf.start("17", self.dest, self.primary)
         os.chdir(self.dest)
 
-    def test_start_uses_origin_and_publish_pushes_only_branch(self):
-        self.assertEqual(wf.git("rev-parse", "HEAD"), self.base)
-        self.assertFalse(Path("pending").exists())
-        args = SimpleNamespace(body_file=Path("-"), title=None)
-        with patch.object(wf, "gh", side_effect=["[]", "url"]) as gh, \
-                patch("sys.stdin", StringIO("details")), redirect_stdout(StringIO()):
-            with self.assertRaises(SystemExit):
-                wf.publish(args, lambda: None)
-            Path("feature").write_text("change", encoding="utf-8")
-            with self.assertRaises(SystemExit):
-                wf.publish(args, lambda: None)
-            wf.git("add", "feature")
-            wf.git("commit", "-qm", "feature")
-            wf.publish(args, lambda: None)
-            self.assertIn("Closes #17", gh.call_args.kwargs["input"])
-            self.assertIn("issue/17", gh.call_args.args)
-        self.assertEqual(wf.git("rev-parse", "origin/main"), self.base)
-        self.assertEqual(wf.git("rev-parse", "origin/issue/17"), wf.git("rev-parse", "HEAD"))
-        with patch.object(wf, "gh", side_effect=[json.dumps([ready()]), json.dumps(ready())]) as gh, \
-                redirect_stdout(StringIO()):
-            wf.publish(args, lambda: None)
-            self.assertEqual([c.args[2] for c in gh.call_args_list], ["list", "view"])
-
-    def merged_pr(self, squash=True):
+    def integrate(self):
         Path("feature").write_text("feature", encoding="utf-8")
         wf.git("add", "feature")
         wf.git("commit", "-qm", "change")
         head = wf.git("rev-parse", "HEAD")
         os.chdir(self.primary)
-        if squash:
-            wf.git("merge", "--squash", "issue/17")
-            wf.git("commit", "-qm", "squash")
-        else:
-            wf.git("merge", "--no-ff", "-qm", "merge", "issue/17")
-        wf.git("push", "-q", "origin", "main")
-        return dict(ready(), headRefOid=head, state="MERGED",
-                    mergeCommit={"oid": wf.git("rev-parse", "HEAD")})
+        wf.git("merge", "--ff-only", "issue/17")
+        wf.git("push", "-q", "origin", "develop")
+        return head
 
-    def test_finish_after_squash_removes_exact_ref_and_its_config(self):
-        pr = self.merged_pr()
-        self.assertIn(pr["headRefOid"], wf.git("rev-list", "origin/main..issue/17"))
+    def test_work_is_local_until_develop_publish_and_release_is_explicit(self):
+        self.assertEqual(wf.git("rev-parse", "HEAD"), self.base)
+        self.assertFalse(Path("pending").exists())
+        os.chdir(self.primary)
+        args = SimpleNamespace(version="v0.0.3", body_file=Path("-"))
+        with patch.object(wf, "gh") as gh:
+            with self.assertRaises(SystemExit):
+                wf.publish(lambda: None)
+            Path(".scratch").mkdir()
+            Path("pending").rename(".scratch/pending")
+            Path("feature").write_text("feature", encoding="utf-8")
+            wf.git("add", "feature")
+            wf.git("commit", "-qm", "integration")
+            wf.publish(lambda: None)
+            gh.assert_not_called()
+        head = wf.git("rev-parse", "HEAD")
+        self.assertEqual(wf.git("rev-parse", "origin/main"), self.original)
+        self.assertEqual(wf.git("rev-parse", "origin/develop"), head)
+        self.assertEqual(wf.git("ls-remote", "--heads", "origin", "issue/*", "release/*"), "")
+        with patch.object(wf, "gh", side_effect=["[]", "url"]) as gh, patch("sys.stdin", StringIO("details")), redirect_stdout(StringIO()):
+            wf.release(args, lambda: None)
+            self.assertEqual(gh.call_args.kwargs["input"], "details")
+            self.assertIn("release/v0.0.3", gh.call_args.args)
+            self.assertIn("main", gh.call_args.args)
+        self.assertEqual(wf.git("rev-parse", "origin/release/v0.0.3"), head)
+        with patch.object(wf, "gh", return_value=json.dumps([ready()])) as gh, redirect_stdout(StringIO()):
+            wf.release(args, lambda: None)
+            self.assertEqual([c.args[2] for c in gh.call_args_list], ["list"])
+            args.version = "v0.0.4"
+            with self.assertRaises(SystemExit):
+                wf.release(args, lambda: None)
+
+    def test_no_push_if_head_changes_and_no_pr_for_unpublished_work(self):
+        self.integrate()
+        Path("pending").unlink()
+        def change():
+            wf.git("commit", "--allow-empty", "-qm", "concurrent change")
+        with self.assertRaises(SystemExit):
+            wf.publish(change)
+        self.assertNotEqual(wf.git("rev-parse", "HEAD"), wf.git("rev-parse", "origin/develop"))
+        with patch.object(wf, "gh") as gh:
+            for version in ("latest", "v01.2.3", "v0.0.4"):
+                with self.subTest(version=version), self.assertRaises(SystemExit):
+                    wf.release(SimpleNamespace(version=version), lambda: None)
+            gh.assert_not_called()
+
+    def test_next_release_requires_sync_after_squash(self):
+        head = self.integrate()
+        Path("pending").unlink()
+        wf.git("switch", "-q", "main")
+        wf.git("merge", "--squash", "develop")
+        wf.git("commit", "-qm", "squash")
+        wf.git("push", "-q", "origin", "main")
+        wf.git("switch", "-q", "develop")
+        with self.assertRaises(SystemExit):
+            wf.publish(lambda: None)
+        wf.git("merge", "--no-edit", "origin/main")
+        self.assertEqual(wf.git("diff", "--name-only", head), "")
+        wf.publish(lambda: None)
+
+    def test_finish_after_integration_removes_exact_ref_and_its_config(self):
+        self.integrate()
         wf.git("config", "branch.issue/17.remote", "origin")
         wf.git("config", "branch.issue/170.remote", "origin")
-        wf.finish(pr, self.primary)
+        wf.finish("17", self.primary)
         self.assertFalse(self.dest.exists())
         self.assertEqual(wf.git("branch", "--list", "issue/17"), "")
         self.assertNotIn("branch.issue/17.remote", wf.git("config", "--local", "--name-only", "-l"))
@@ -177,31 +208,28 @@ class LocalWorkflowTests(unittest.TestCase):
         self.assertEqual(Path("pending").read_text(encoding="utf-8"), "untouched")
 
     def test_finish_requires_verified_result_and_unchanged_branch(self):
-        pr = self.merged_pr()
-        for bad in (None, {}, {"oid": "HEAD"}, {"oid": pr["headRefOid"]}):
-            with self.subTest(result=bad), self.assertRaises(SystemExit):
-                wf.finish(dict(pr, mergeCommit=bad), self.primary)
+        self.integrate()
         wf.git("-C", str(self.dest), "commit", "--allow-empty", "-qm", "later")
         with self.assertRaises(SystemExit):
-            wf.finish(pr, self.primary)
+            wf.finish("17", self.primary)
         self.assertTrue(self.dest.exists())
         self.assertEqual(wf.git("log", "-1", "--format=%s", "issue/17"), "later")
 
     def test_finish_keeps_locked_or_duplicate_checkouts(self):
-        pr = self.merged_pr()
+        self.integrate()
         wf.git("worktree", "lock", str(self.dest))
         with self.assertRaises(SystemExit):
-            wf.finish(pr, self.primary)
+            wf.finish("17", self.primary)
         wf.git("worktree", "unlock", str(self.dest))
         duplicate = self.primary.parent / "duplicate"
         wf.git("worktree", "add", "--force", str(duplicate), "issue/17")
         with self.assertRaises(SystemExit):
-            wf.finish(pr, self.primary)
+            wf.finish("17", self.primary)
         self.assertTrue(self.dest.exists())
         self.assertTrue(duplicate.exists())
 
     def test_finish_preserves_files_masked_by_index_flags(self):
-        pr = self.merged_pr()
+        self.integrate()
         feature = self.dest / "feature"
         for flag in ("assume-unchanged", "skip-worktree"):
             with self.subTest(flag=flag):
@@ -209,31 +237,31 @@ class LocalWorkflowTests(unittest.TestCase):
                 feature.write_text("local change", encoding="utf-8")
                 self.assertEqual(wf.git("-C", str(self.dest), "status", "--porcelain"), "")
                 with self.assertRaises(SystemExit):
-                    wf.finish(pr, self.primary)
+                    wf.finish("17", self.primary)
                 self.assertEqual(feature.read_text(encoding="utf-8"), "local change")
                 wf.git("-C", str(self.dest), "update-index", "--no-" + flag, "feature")
                 wf.git("-C", str(self.dest), "restore", "feature")
 
     def test_finish_rejects_case_only_branch_rename(self):
-        pr = self.merged_pr()
+        head = self.integrate()
         wf.git("-C", str(self.dest), "branch", "-m", "temporary")
         wf.git("-C", str(self.dest), "branch", "-m", "ISSUE/17")
         with self.assertRaises(SystemExit):
-            wf.finish(pr, self.primary)
+            wf.finish("17", self.primary)
         self.assertEqual(wf.git("-C", str(self.dest), "symbolic-ref", "HEAD"), "refs/heads/ISSUE/17")
-        self.assertEqual(wf.git("-C", str(self.dest), "rev-parse", "HEAD"), pr["headRefOid"])
+        self.assertEqual(wf.git("-C", str(self.dest), "rev-parse", "HEAD"), head)
 
     def test_finish_preserves_branch_in_detached_bisect(self):
         wf.git("commit", "--allow-empty", "-qm", "first")
-        pr = self.merged_pr()
+        head = self.integrate()
         wf.git("-C", str(self.dest), "bisect", "start", "HEAD", self.base)
         self.assertEqual(wf.git("-C", str(self.dest), "branch", "--show-current"), "")
         with self.assertRaises(SystemExit):
-            wf.finish(pr, self.primary)
-        self.assertEqual(wf.git("rev-parse", "issue/17"), pr["headRefOid"])
+            wf.finish("17", self.primary)
+        self.assertEqual(wf.git("rev-parse", "issue/17"), head)
 
     def test_finish_preserves_late_commit_after_worktree_removal(self):
-        pr = self.merged_pr()
+        self.integrate()
         wf.git("worktree", "remove", str(self.dest))
         wf.git("commit", "--allow-empty", "-qm", "later")
         later = wf.git("rev-parse", "HEAD")
@@ -246,19 +274,17 @@ class LocalWorkflowTests(unittest.TestCase):
 
         with patch.object(wf, "git", side_effect=advance_before_delete):
             with self.assertRaises(subprocess.CalledProcessError):
-                wf.finish(pr, self.primary)
+                wf.finish("17", self.primary)
         self.assertEqual(wf.git("rev-parse", "issue/17"), later)
 
     def test_finish_requires_merger_and_preserves_local_content(self):
-        pr = self.merged_pr(squash=False)
-        with self.assertRaises(SystemExit):
-            wf.finish(dict(pr, state="OPEN"), self.primary)
+        self.integrate()
         wf.git("config", "status.showUntrackedFiles", "no")
         for name in ("untracked", "feature"):
             path = self.dest / name
             path.write_text("preserve", encoding="utf-8")
             with self.assertRaises(SystemExit):
-                wf.finish(pr, self.primary)
+                wf.finish("17", self.primary)
             self.assertEqual(path.read_text(encoding="utf-8"), "preserve")
             if name == "feature":
                 wf.git("-C", str(self.dest), "restore", "feature")
@@ -268,10 +294,10 @@ class LocalWorkflowTests(unittest.TestCase):
         note.parent.mkdir()
         note.touch()
         with self.assertRaises(SystemExit):
-            wf.finish(pr, self.primary)
+            wf.finish("17", self.primary)
         self.assertTrue(note.exists())
         note.unlink()
         note.parent.rmdir()
-        wf.finish(pr, self.primary)
+        wf.finish("17", self.primary)
         self.assertFalse(self.dest.exists())
         self.assertEqual(Path("pending").read_text(encoding="utf-8"), "untouched")

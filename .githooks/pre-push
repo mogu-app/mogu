@@ -1,9 +1,10 @@
 #!/bin/sh
 while read -r local_ref local_sha remote_ref remote_sha
 do
-    if test "$remote_ref" = refs/heads/main
-    then
-        echo "Push an issue branch and open a pull request instead of updating main." >&2
+    case "$remote_ref" in
+    refs/heads/main|refs/heads/issue/*|refs/heads/task/*)
+        echo "Publish develop and use a release pull request for main." >&2
         exit 1
-    fi
+        ;;
+    esac
 done

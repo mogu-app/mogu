@@ -2,8 +2,9 @@ name: Rust CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, develop]
   pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -29,7 +30,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Test issue and pull request workflow
+      - name: Test development and release workflow
         run: python -B -m unittest discover -s tools -v
 
       - name: Install stable Rust with rustfmt and Clippy
