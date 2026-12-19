@@ -24,6 +24,8 @@ struct State {
     approval: Option<futures::channel::oneshot::Sender<mogu_oauth::Result<()>>>,
     oauth_delete_failed: bool,
     oauth_open_failed: bool,
+    verify_failed: bool,
+    identity_failed: bool,
     blocked: Option<futures::channel::oneshot::Receiver<()>>,
     prefs: Preferences,
     fail_delete: bool,
@@ -136,6 +138,9 @@ impl Fixture {
                 }});
             } else {
                 assert!(query.starts_with("query Identity "));
+                if self.0.lock().unwrap().identity_failed {
+                    return Err(LoadError::Network);
+                }
             }
             Ok(json!({"data": data}))
         };
@@ -146,15 +151,18 @@ impl Fixture {
         }
     }
 
-    pub(super) fn open(&self, _: &str) -> mogu_oauth::Result<(Self, bool)> {
+    pub(super) fn open(&self, id: &str) -> mogu_oauth::Result<(Self, bool)> {
         let state = self.0.lock().unwrap();
-        if state.oauth_open_failed {
+        if state.oauth_open_failed || (state.grant.is_some() && id != "Example123") {
             return Err(mogu_oauth::Error::Storage);
         }
         Ok((self.clone(), state.grant.is_some()))
     }
 
     pub(super) fn verify(&self, _: Self) -> Result<LinearClient, Failure> {
+        if self.0.lock().unwrap().verify_failed {
+            return Err(Failure::OAuth(mogu_oauth::Error::Network));
+        }
         let grant = self.0.lock().unwrap().grant;
         Ok(self
             .clone()
@@ -820,5 +828,143 @@ fn storage_failure_does_not_open_browser_or_restore_a_different_account(cx: &mut
         assert!(view.read(cx).access.browser.blocked);
         assert!(w.try_find("personal").is_none());
         assert_eq!(device.0.lock().unwrap().reads, reads);
+    });
+}
+
+#[gpui_kit::test]
+fn missing_client_id_blocks_cross_account_restore_and_removes_hidden_grant(
+    cx: &mut TestAppContext,
+) {
+    let (device, app) = start(cx);
+    app.enter(cx, "other");
+    app.run(cx, |_, w, _| w.remove_window());
+    let reads = {
+        let mut state = device.0.lock().unwrap();
+        state.grant = Some(mogu_linear::OAuthAccess::Issues);
+        state.oauth_delete_failed = true;
+        state.reads
+    };
+    let app = Session::open(cx, &device);
+    app.run(cx, |view, w, cx| {
+        assert_eq!(device.0.lock().unwrap().reads, reads);
+        assert!(view.read(cx).access.client.is_none());
+        assert!(w.try_find("personal").is_none());
+        w.click("remove-key", cx);
+        w.click("continue", cx);
+    });
+    assert!(device.marker().pending().unwrap());
+    app.run(cx, |_, w, _| w.remove_window());
+    let retry = Session::open(cx, &device);
+    device.0.lock().unwrap().oauth_delete_failed = false;
+    retry.click(cx, "continue");
+    assert!(!device.marker().pending().unwrap());
+    assert!(device.0.lock().unwrap().grant.is_none());
+    retry.click(cx, "advanced");
+    retry.input_id(cx, "Example123");
+    retry.run(cx, |view, w, cx| {
+        assert!(view.read(cx).access.step == Step::Waiting);
+        w.click("cancel", cx);
+    });
+}
+
+#[gpui_kit::test]
+fn personal_disconnect_checks_oauth_even_without_a_known_session(cx: &mut TestAppContext) {
+    let (device, app) = start(cx);
+    app.enter(cx, "fixture");
+    device.0.lock().unwrap().grant = Some(mogu_linear::OAuthAccess::ReadOnly);
+    app.click(cx, "account");
+    app.click(cx, "disconnect");
+    app.click(cx, "continue");
+    assert!(device.0.lock().unwrap().grant.is_none());
+    assert!(!device.marker().pending().unwrap());
+}
+
+#[gpui_kit::test]
+fn saved_edit_grant_retries_verification_without_reusing_read_client(cx: &mut TestAppContext) {
+    let (device, app) = start(cx);
+    app.click(cx, "advanced");
+    app.input_id(cx, "Example123");
+    device.answer(cx, Ok(()));
+    app.december(cx);
+    app.click(cx, "all");
+    let late = app.run(cx, |view, w, cx| {
+        let late = view.update(cx, |v, _| {
+            v.board.request(v.calendar.month.range()).unwrap()
+        });
+        w.click("account", cx);
+        w.click("enable-edit", cx);
+        w.click("continue", cx);
+        late
+    });
+    device.0.lock().unwrap().verify_failed = true;
+    device.answer(cx, Ok(()));
+    app.run(cx, |view, w, cx| {
+        view.update(cx, |v, cx| {
+            v.receive(late, Err(LoadError::Unauthorized), w, cx)
+        });
+        assert!(view.read(cx).access.client.is_none());
+        assert!(w.try_find("cancel").is_none());
+        w.press("escape", cx);
+        assert!(!view.read(cx).access.connected());
+        w.click("remove-key", cx);
+        w.click("cancel", cx);
+    });
+    {
+        let mut state = device.0.lock().unwrap();
+        state.verify_failed = false;
+        state.identity_failed = true;
+    }
+    app.click(cx, "continue");
+    app.run(cx, |view, _, cx| {
+        assert!(view.read(cx).access.client.is_none());
+        assert_eq!(
+            view.read(cx).access.error,
+            Some(Failure::Linear(LoadError::Network))
+        );
+    });
+    device.0.lock().unwrap().identity_failed = false;
+    app.click(cx, "continue");
+    app.count(cx, 5);
+    app.click(cx, "next");
+    app.run(cx, |view, _, cx| {
+        let v = view.read(cx);
+        assert!(v.access.connected() && v.access.client.as_ref().unwrap().can_edit());
+        assert_eq!(v.calendar.month.first(), day(31).succ_opt().unwrap());
+        assert_eq!(device.0.lock().unwrap().authorizations, [false, true]);
+    });
+}
+
+#[gpui_kit::test]
+fn edit_cancel_keeps_read_but_committed_grant_can_be_removed_after_identity_failure(
+    cx: &mut TestAppContext,
+) {
+    let (device, app) = start(cx);
+    app.click(cx, "advanced");
+    app.input_id(cx, "Example123");
+    device.answer(cx, Ok(()));
+    let read = app.run(cx, |view, _, cx| {
+        view.read(cx).access.client.clone().unwrap()
+    });
+    app.click(cx, "account");
+    app.click(cx, "enable-edit");
+    app.click(cx, "continue");
+    app.click(cx, "cancel");
+    app.run(cx, |view, _, cx| {
+        let v = view.read(cx);
+        assert!(v.access.connected() && Arc::ptr_eq(&read, v.access.client.as_ref().unwrap()));
+    });
+    app.click(cx, "account");
+    app.click(cx, "enable-edit");
+    app.click(cx, "continue");
+    device.0.lock().unwrap().identity_failed = true;
+    device.answer(cx, Ok(()));
+    app.click(cx, "remove-key");
+    app.click(cx, "continue");
+    app.run(cx, |view, _, cx| {
+        let v = view.read(cx);
+        assert!(v.access.step == Step::Form && v.access.client.is_none());
+        assert!(v.board.identity().is_none());
+        assert!(device.0.lock().unwrap().grant.is_none());
+        assert!(!device.marker().pending().unwrap());
     });
 }

@@ -150,6 +150,7 @@ impl MonthView {
             }
             Step::Consent => tr("편집을 허용할까요?", "Allow editing?"),
             _ if leaving => tr("Linear 연결을 해제할까요?", "Disconnect Linear?"),
+            _ if form && a.browser_session() => tr("연결을 확인해 주세요", "Check your connection"),
             _ if personal => tr("개인 키로 조회하기", "View with a personal key"),
             _ => tr("마감일을 한눈에", "Deadlines at a glance"),
         };
@@ -171,6 +172,14 @@ impl MonthView {
                 "Removes saved connections, personal keys and loaded issues from this device. Linear issues stay unchanged.",
             ),
             _ if busy => "",
+            _ if form && a.browser_session() => tr(
+                "저장된 권한으로 계정 확인을 다시 시도하거나 연결을 해제하세요.",
+                "Retry account verification with the saved grant or disconnect.",
+            ),
+            _ if form && a.browser.blocked && needs_id => tr(
+                "이전 연결을 확인할 수 없습니다. 기존 공개 Client ID를 입력하거나 연결을 해제하세요.",
+                "Cannot check the previous connection. Enter the original public Client ID or disconnect.",
+            ),
             _ if personal => tr(
                 "읽기 권한이 있는 개인 API 키를 입력하세요.",
                 "Enter a Personal API Key with read access.",

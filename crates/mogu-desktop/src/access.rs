@@ -360,7 +360,7 @@ impl MonthView {
                     Ok(Some((client, identity))) => {
                         view.access.saved_key = true;
                         view.access.clear(window, cx);
-                        view.attach_client(client, identity, window, cx);
+                        view.attach_client(client, identity, false, window, cx);
                     }
                     Ok(None) => view.access.saved_key = false,
                     Err(error @ Failure::Credentials(StorageError::Delete)) => {
@@ -401,12 +401,14 @@ impl MonthView {
         &mut self,
         client: Arc<LinearClient>,
         identity: mogu_core::Identity,
+        preserve_month: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if let Some(old) = self.access.client.replace(client) {
             old.disconnect();
-        } else {
+        }
+        if !preserve_month {
             self.calendar.navigate(Navigation::Today, today());
         }
         self.request_lifetime = None;

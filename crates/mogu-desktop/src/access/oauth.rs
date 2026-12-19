@@ -65,6 +65,8 @@ impl Device {
 
 #[derive(Default)]
 pub(super) struct Browser {
+    // Keep the account boundary across verification retries, never the old client.
+    pending_account: Option<Account>,
     session: Option<Session>,
     cancel: Option<Box<dyn FnOnce() + Send>>,
     pub advanced: bool,
@@ -96,14 +98,14 @@ impl Access {
     pub(super) fn remove_browser(&self, id: Option<String>, cx: &App) -> Task<Result<bool>> {
         let device = self.device();
         let session = self.browser.session.clone();
-        let blocked = self.browser.blocked;
         cx.background_spawn(async move {
-            if session.is_none() && !blocked {
-                return Ok(true);
-            }
-            // A pending marker after restart may still have a revocable grant.
-            let session = session
-                .or_else(|| id.and_then(|id| device.open(&id).ok().map(|(session, _)| session)));
+            // Even a personal-key connection can coexist with an orphaned OS
+            // entry. Fall back to local deletion if it cannot be opened.
+            let session = session.or_else(|| {
+                open_store(&device, id.as_deref())
+                    .ok()
+                    .map(|(session, _)| session)
+            });
             device.remove_session(session)
         })
     }
@@ -113,6 +115,17 @@ impl Access {
             cancel();
         }
     }
+}
+
+// Session::open accepts printable IDs but rejects an entry bound to a
+// different ID. Without configuration, use an ID outside the public ID
+// alphabet only to check for an empty vault. Never authenticate with it.
+fn open_store(device: &Device, id: Option<&str>) -> Result<(Session, bool)> {
+    let (session, exists) = device.open(id.unwrap_or("missing-client-id"))?;
+    if exists && id.is_none() {
+        return Err(Error::Storage);
+    }
+    Ok((session, exists))
 }
 
 fn account(identity: &Identity) -> Account {
@@ -145,13 +158,8 @@ impl MonthView {
             {
                 return Err(Failure::Credentials(StorageError::Delete));
             }
-            if let Some(id) = id {
-                let (session, exists) = device.open(&id).map_err(Failure::OAuth)?;
-                if exists {
-                    return Ok(Some(session));
-                }
-            }
-            Ok(None)
+            let (session, exists) = open_store(&device, id.as_deref()).map_err(Failure::OAuth)?;
+            Ok(exists.then_some(session))
         });
         cx.spawn_in(window, async move |view, cx| {
             let result = pending.await;
@@ -321,10 +329,21 @@ impl MonthView {
     }
 
     fn verify_session(&mut self, session: Session, window: &mut Window, cx: &mut Context<Self>) {
+        // Authorization has committed. The old read binding no longer
+        // matches the grant, even if checking the new identity fails.
+        if let Some(old) = self.access.client.take() {
+            old.disconnect();
+            self.request_lifetime = None;
+            self.access.browser.pending_account = self.board.identity().map(account);
+            self.board.begin_session();
+            self.grid_changed(window, cx);
+        }
         let epoch = self.board.epoch();
         let device = self.access.device();
-        let expected = self.board.identity().map(account);
-        let upgrading = expected.is_some() && !self.access.browser_session();
+        let expected = self.access.browser.pending_account.clone();
+        self.access.browser.advanced = false;
+        self.access.browser.personal = false;
+        self.access.error = None;
         self.access.step = Step::Checking;
         self.access.browser.session = Some(session.clone());
         let pending = cx.background_spawn(async move {
@@ -347,12 +366,12 @@ impl MonthView {
                         view.browser_failed(error, window, cx);
                     }
                     Ok((client, identity)) => {
+                        let upgrading = view.access.browser.pending_account.take().is_some();
                         let consent = upgrading && !client.can_edit();
-                        view.access.browser.advanced = false;
                         view.access.browser.blocked = false;
                         view.access.error = None;
                         view.access.clear(window, cx);
-                        view.attach_client(client, identity, window, cx);
+                        view.attach_client(client, identity, upgrading, window, cx);
                         if consent {
                             view.request_edit_access(window, cx);
                         }
@@ -391,6 +410,7 @@ impl MonthView {
                 self.access.step = Step::Checking;
             }
             Step::Confirm => self.cancel_disconnect(window, cx),
+            Step::Form if self.access.browser_session() => return,
             Step::Consent | Step::Form => {
                 self.access.scroll.set_offset(point(px(0.), px(0.)));
                 self.access.error = None;
