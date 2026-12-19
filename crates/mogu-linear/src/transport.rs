@@ -5,6 +5,7 @@ use ureq::{
     Agent, Body,
     http::{HeaderMap, HeaderValue, Request, Response, header},
 };
+use zeroize::Zeroizing;
 
 const MAX_BYTES: u64 = 4 * 1024 * 1024;
 pub(super) type Transport =
@@ -21,11 +22,23 @@ pub(super) fn http() -> Transport {
     Box::new(move |request| agent.run(request).map_err(|_| Network))
 }
 
-pub(super) fn read(send: &Transport, key: &str, payload: Value) -> Result<Value, LoadError> {
+pub(super) fn execute(
+    send: &Transport,
+    key: &str,
+    bearer: bool,
+    payload: Value,
+) -> Result<Value, LoadError> {
     if key.is_empty() || !key.bytes().all(|byte| byte.is_ascii_graphic()) {
         return Err(Unauthorized);
     }
-    let mut auth = HeaderValue::from_str(key).map_err(|_| Unauthorized)?;
+    let authorization;
+    let value = if bearer {
+        authorization = Zeroizing::new(format!("Bearer {key}"));
+        authorization.as_str()
+    } else {
+        key
+    };
+    let mut auth = HeaderValue::from_str(value).map_err(|_| Unauthorized)?;
     auth.set_sensitive(true);
     let request = Request::post("https://api.linear.app/graphql")
         .header(header::AUTHORIZATION, auth)

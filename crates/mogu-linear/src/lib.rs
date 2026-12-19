@@ -1,9 +1,9 @@
-//! Blocking, read-only Linear adapter. Call from a background thread.
+//! Blocking Linear adapter. Call from a background thread.
 #![forbid(unsafe_code)]
 
 mod client;
 mod transport;
-pub use client::LinearClient;
+pub use client::{EditError, LinearClient, OAuthAccess};
 
 use chrono::{NaiveDate, ParseError};
 
