@@ -341,6 +341,27 @@ class LocalWorkflowTests(unittest.TestCase):
         self.assertEqual(wf.git("diff", "--name-only", head), "")
         wf.publish(lambda: None)
 
+    def test_local_finish_only_removes_clean_integrated_folder_without_network(self):
+        wf.git("commit", "--allow-empty", "-qm", "offline")
+        head = wf.git("rev-parse", "HEAD")
+        os.chdir(self.primary)
+        with patch.object(wf, "fetch") as fetch:
+            with self.assertRaises(SystemExit):
+                wf.finish("17", self.primary, local_only=True)
+            wf.git("merge", "--ff-only", "issue/17")
+            note = self.dest / ".scratch" / "keep"
+            note.parent.mkdir()
+            note.touch()
+            with self.assertRaises(SystemExit):
+                wf.finish("17", self.primary, local_only=True)
+            self.assertTrue(note.exists())
+            note.unlink()
+            wf.finish("17", self.primary, local_only=True)
+            fetch.assert_not_called()
+        self.assertFalse(self.dest.exists())
+        self.assertEqual(wf.git("rev-parse", "issue/17"), head)
+        self.assertEqual(wf.git("rev-parse", "develop"), head)
+
     def test_finish_after_integration_removes_exact_ref_and_its_config(self):
         self.integrate()
         wf.git("config", "branch.issue/17.remote", "origin")

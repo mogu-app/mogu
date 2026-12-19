@@ -313,14 +313,17 @@ def checkout_for(ref, head):
     return checkout
 
 
-def finish(name, primary):
+def finish(name, primary, *, local_only=False):
     if Path.cwd() != primary and git("branch", "--show-current") != "develop":
         raise SystemExit("Run finish from develop or the primary worktree.")
     branch = task_branch(name)
     ref = "refs/heads/" + branch
     head = git("rev-parse", "--verify", ref)
-    fetch("develop")
-    require_ancestor(head, "refs/remotes/" + DEVELOP)
+    if local_only:
+        require_ancestor(head, "refs/heads/develop")
+    else:
+        fetch("develop")
+        require_ancestor(head, "refs/remotes/" + DEVELOP)
 
     # A case-insensitive filesystem can resolve a renamed branch under its former spelling.
     local = git("for-each-ref", "--ignore-case",
@@ -340,6 +343,9 @@ def finish(name, primary):
         subprocess.run(["git", "worktree", "remove", str(path)], check=True)
     if checkout_for(ref, head):
         raise SystemExit("Branch is still checked out.")
+    if local_only:
+        # Keep the branch until the integration has also reached the remote.
+        return
     # Compare and delete atomically. An unconditional branch -D could lose a late commit.
     git("update-ref", "--no-deref", "-d", ref, head)
     section = "branch." + branch
@@ -376,7 +382,10 @@ def commands(actions):
     integrate = prs.add_parser("merge")
     integrate.add_argument("pr", type=number)
     integrate.add_argument("--reviewed", required=True, help="Full commit SHA reviewed")
-    actions.add_parser("finish").add_argument("name")
+    cleanup = actions.add_parser("finish")
+    cleanup.add_argument("name")
+    cleanup.add_argument("--local", action="store_true",
+                         help="Remove a clean worktree after local develop integration, keeping its branch")
 
 
 def run(args, primary, check):
@@ -385,7 +394,7 @@ def run(args, primary, check):
     elif args.action == "issue":
         issue_command(args)
     elif args.action == "finish":
-        finish(args.name, primary)
+        finish(args.name, primary, local_only=args.local)
     elif args.action == "publish":
         publish(check)
     elif args.operation == "create":
