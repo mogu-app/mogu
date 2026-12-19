@@ -35,6 +35,7 @@ impl MonthView {
             self.grid.panel_focus = None;
             return;
         };
+        let area = size(area.width, area.height - self.schedule_notice_height());
         let active = self
             .grid
             .focus
@@ -171,7 +172,19 @@ impl MonthView {
             let id = i.id.clone();
             let name = i.assignee.as_ref().map_or(missing(), |a| a.name.as_str());
             let project = i.project.as_ref().map_or("", |p| p.name.as_str());
-            let hint = format!("{} {} · {} · {name}", i.identifier, i.title, i.state);
+            let show_name = !self.board.identity().is_some_and(|identity| {
+                self.board.filters().is_mine(&identity.viewer.id)
+                    && i.assignee
+                        .as_ref()
+                        .is_some_and(|a| a.id == identity.viewer.id)
+            });
+            let mut hint = format!("{} {} · {}", i.identifier, i.title, i.state);
+            if show_name {
+                hint.push_str(&format!(" · {name}"));
+            }
+            if !project.is_empty() {
+                hint.push_str(&format!(" · {project}"));
+            }
             control(SharedString::from(key), hint.clone(), &handle, colors)
                 .flex_none()
                 .flex()
@@ -208,37 +221,58 @@ impl MonthView {
                         cx.notify();
                     }
                 }))
-                .child(status_dot(i, colors, false).mb(px(18.)))
                 .child(
                     div()
                         .flex_1()
                         .min_w_0()
                         .child(
                             div()
-                                .truncate()
-                                .font_weight(FontWeight::MEDIUM)
-                                .child(i.title.replace(['\r', '\n'], " ")),
+                                .flex()
+                                .items_center()
+                                .gap(px(8.))
+                                .child(status_dot(i, colors, false))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .truncate()
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .child(i.title.replace(['\r', '\n'], " ")),
+                                ),
                         )
                         .child(
                             Type::Caption
                                 .apply(div())
+                                .ml(px(16.))
                                 .font_features(tabular())
                                 .text_color(colors.muted)
                                 .flex()
                                 .gap(px(6.))
-                                .child(div().min_w_0().truncate().child(i.identifier.clone()))
-                                .when(!project.is_empty(), |row| {
-                                    row.child("·")
-                                        .child(div().min_w_0().truncate().child(project.to_owned()))
-                                })
-                                .child(div().flex_1())
                                 .child(
                                     div()
-                                        .min_w_0()
-                                        .max_w(px(84.))
+                                        .flex_none()
+                                        .max_w(px(96.))
                                         .truncate()
-                                        .child(name.to_owned()),
-                                ),
+                                        .child(i.identifier.clone()),
+                                )
+                                .when(show_name, |row| {
+                                    row.child(
+                                        div()
+                                            .flex_none()
+                                            .max_w(px(78.))
+                                            .truncate()
+                                            .child(name.to_owned()),
+                                    )
+                                })
+                                .when(!project.is_empty(), |row| {
+                                    row.child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .truncate()
+                                            .child(project.to_owned()),
+                                    )
+                                }),
                         ),
                 )
                 .child(
@@ -291,6 +325,7 @@ impl MonthView {
         else {
             return div().into_any_element();
         };
+
         let date = crate::date_label(issue.due_date, &locale());
         let fields = [
             ("due", tr("마감일", "Due date"), date.as_str()),
@@ -415,8 +450,11 @@ impl MonthView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let detail = self.grid.panel.as_ref().unwrap().detail.is_some();
-        let split = self.grid.split.layout(area.height);
-        let header = self.panel_header(detail, split.compact, colors, cx);
+        let split = self
+            .grid
+            .split
+            .layout(area.height - self.schedule_notice_height());
+        let header = self.panel_header(layout.width, split.compact, colors, cx);
         div()
             .id("day-panel")
             .on_key_down(cx.listener(|view, event, window, cx| view.state_key(event, window, cx)))
@@ -477,5 +515,6 @@ impl MonthView {
                         .child(self.undated_list(colors, split.height, window, cx)),
                 )
             })
+            .children(self.schedule_notice(colors, cx))
     }
 }

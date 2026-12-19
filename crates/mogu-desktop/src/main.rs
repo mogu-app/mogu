@@ -314,9 +314,9 @@ impl Render for MonthView {
                 .child(self.filter_bar(window, colors, cx))
                 .child(div().flex_none().h(px(1.)).bg(colors.divider))
                 .child(self.status(colors, cx))
-                .children(self.schedule_notice(colors, cx))
             })
             .child(self.render_grid(window, colors, cx))
+            .children(self.closed_schedule_notice(colors, cx))
             .children(self.compose_layer(window, colors, cx))
             .children(self.workspace_menu(window, colors, cx))
     }

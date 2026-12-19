@@ -1,5 +1,31 @@
 use super::*;
 
+pub(super) fn list_date(date: Date, month_year: i32, narrow: bool, language: &str) -> String {
+    let other_year = date.year() != month_year;
+    if is_english(language) {
+        let pattern = match (narrow, other_year) {
+            (true, true) => "%a, %b %-d, %Y",
+            (true, false) => "%a, %b %-d",
+            (false, true) => "%A, %b %-d, %Y",
+            (false, false) => "%A, %b %-d",
+        };
+        return date.format(pattern).to_string();
+    }
+    let weekday =
+        ["일", "월", "화", "수", "목", "금", "토"][date.weekday().num_days_from_sunday() as usize];
+    let prefix = if other_year {
+        format!("{}년 ", date.year())
+    } else {
+        String::new()
+    };
+    let suffix = if narrow {
+        format!("({weekday})")
+    } else {
+        format!(" {weekday}요일")
+    };
+    format!("{prefix}{}월 {}일{suffix}", date.month(), date.day())
+}
+
 impl MonthView {
     fn step_day(
         &mut self,
@@ -27,7 +53,7 @@ impl MonthView {
         let focus = self.grid.handle(key, cx).tab_stop(day.is_some());
         control(key, label, &focus, colors)
             .flex_none()
-            .p(px(5.))
+            .p(px(4.))
             .rounded(px(6.))
             .when(day.is_none(), |s| {
                 s.opacity(0.4)
@@ -68,7 +94,7 @@ impl MonthView {
             .items_center()
             .gap(px(4.))
             .rounded(px(6.))
-            .p(px(5.))
+            .p(px(4.))
             .text_color(colors.muted)
             .hover(|s| s.bg(colors.subtle))
             .tooltip(move |w, cx| Tooltip::new(label).build(w, cx))
@@ -85,7 +111,7 @@ impl MonthView {
 
     pub(super) fn panel_header(
         &mut self,
-        detail: bool,
+        width: Pixels,
         compact: bool,
         colors: Palette,
         cx: &mut Context<Self>,
@@ -93,126 +119,83 @@ impl MonthView {
         let panel = self.grid.panel.as_ref().unwrap();
         let date = panel.date;
         let via_list = panel.via_list;
-        let count = self.board.on_day(date).len();
-        let lang = locale();
-        let english = is_english(&lang);
-        let count_label = if english {
-            format!("· {count} {}", if count == 1 { "issue" } else { "issues" })
-        } else {
-            format!("· {count}건")
-        };
+        let detail = panel.detail.is_some();
+        let narrow = compact || width < px(320.);
         let connected = self.access.client.is_some();
         let close = self.grid.handle("panel-close", cx);
         let top = div()
             .flex()
             .items_center()
             .flex_none()
-            .px(px(if compact && !detail { 8. } else { 16. }))
-            .h(px(if compact && !detail { 44. } else { 54. }))
-            .gap(px(if detail { 6. } else { 2. }))
+            .px(px(10.))
+            .h(px(if compact { 44. } else { 54. }))
+            .gap(px(2.))
             .when(detail, |s| s.border_b_1().border_color(colors.divider))
             .when(detail && via_list, |s| {
+                let list = tr("목록", "List");
                 s.child(
                     control(
                         "panel-back",
-                        tr("뒤로", "Back"),
+                        list,
                         &self.grid.handle("panel-back", cx),
                         colors,
                     )
-                    .p(px(6.))
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .p(px(4.))
                     .rounded(px(6.))
                     .hover(|s| s.bg(colors.subtle))
                     .on_click(cx.listener(|view, _, window, cx| view.back(window, cx)))
-                    .child(Icon::new(IconName::ChevronLeft).size(px(18.))),
+                    .child(Icon::new(IconName::ChevronLeft).size(px(16.)))
+                    .child(list),
                 )
             })
-            .child(
-                Type::Button
-                    .apply(div())
-                    .id("panel-date")
-                    .test_support()
-                    .aria_label(date.to_string())
-                    .when(detail, |s| s.flex_none())
-                    .when(!detail, |s| {
-                        s.min_w_0()
-                            .truncate()
-                            .text_color(colors.muted)
-                            .text_size(px(13.))
-                            .ml(px(6.))
-                    })
-                    .child(if detail || compact {
-                        date.to_string()
-                    } else {
-                        month_heading(date, &lang).1
-                    }),
-            )
-            .child(
-                Type::Caption
-                    .apply(div())
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_color(colors.muted)
-                    .child(count_label),
-            )
+            .when(detail, |s| s.child(div().flex_1()))
             .when(!detail, |s| {
-                s.when(compact && connected, |s| {
-                    s.child(self.new_issue(date, true, colors, cx))
-                })
+                s.child(
+                    Type::Button
+                        .apply(div())
+                        .id("panel-date")
+                        .test_support()
+                        .aria_label(crate::date_label(date, &locale()))
+                        .flex_1()
+                        .min_w_0()
+                        .ml(px(4.))
+                        .text_size(px(if narrow { 13. } else { 15. }))
+                        .whitespace_nowrap()
+                        .child(list_date(
+                            date,
+                            self.calendar.month.first().year(),
+                            narrow,
+                            &locale(),
+                        )),
+                )
                 .child(self.step_day(date, false, colors, cx))
                 .child(self.step_day(date, true, colors, cx))
+                .when(compact && connected, |s| {
+                    s.child(self.new_issue(date, true, colors, cx))
+                })
             })
             .child(
                 control("panel-close", tr("닫기", "Close"), &close, colors)
-                    .p(px(6.))
+                    .flex_none()
+                    .p(px(4.))
                     .rounded(px(6.))
                     .hover(|s| s.bg(colors.subtle))
                     .on_click(cx.listener(|view, _, window, cx| view.close_panel(window, cx)))
-                    .child(Icon::new(IconName::Close).size(px(18.))),
+                    .child(Icon::new(IconName::Close).size(px(16.))),
             );
-        if detail || compact {
+        if detail || compact || !connected {
             return top;
         }
-        let day = if english {
-            date.day().to_string()
-        } else {
-            format!("{}일", date.day())
-        };
-        let weekday = if english {
-            date.format("%A").to_string()
-        } else {
-            [
-                "일요일",
-                "월요일",
-                "화요일",
-                "수요일",
-                "목요일",
-                "금요일",
-                "토요일",
-            ][date.weekday().num_days_from_sunday() as usize]
-                .to_owned()
-        };
         div().flex_none().child(top).child(
             div()
-                .h(px(42.))
                 .flex()
                 .items_center()
-                .gap(px(10.))
-                .pl(px(22.))
-                .pr(px(16.))
-                .child(Type::Month.apply(div()).text_size(px(30.)).child(day))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_size(px(17.))
-                        .text_color(colors.muted)
-                        .child(weekday),
-                )
-                .when(connected, |s| {
-                    s.child(self.new_issue(date, false, colors, cx))
-                }),
+                .h(px(40.))
+                .pl(px(10.))
+                .child(self.new_issue(date, false, colors, cx)),
         )
     }
 }
