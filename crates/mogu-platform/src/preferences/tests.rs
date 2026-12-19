@@ -344,3 +344,41 @@ fn pending_consent_only_recovers_an_unregistered_positive_slot() {
         assert_eq!(loaded.pending_slot, None);
     }
 }
+
+#[test]
+fn writer_excludes_other_processes_across_slot_switches_and_replacement() {
+    let _serial = crate::LOCK_REOPEN_TESTS.lock().unwrap();
+    const CHILD: &str = "MOGU_TEST_PREFERENCES_LOCK_DIR";
+    if let Some(dir) = std::env::var_os(CHILD) {
+        let error = Preferences::acquire_writer_in(Path::new(&dir)).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::WouldBlock);
+        return;
+    }
+
+    let (_dir, path) = fixture();
+    let dir = path.parent().unwrap();
+    let writer = Preferences::acquire_writer_in(dir).unwrap();
+    let mut prefs = Preferences {
+        workspace_slots: BTreeMap::from([
+            (0, ("one".into(), "me".into())),
+            (1, ("two".into(), "me".into())),
+        ]),
+        ..Preferences::default()
+    };
+    prefs.save_to(&path).unwrap();
+    prefs.active_slot = 1;
+    prefs.save_to(&path).unwrap();
+    let child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "preferences::tests::writer_excludes_other_processes_across_slot_switches_and_replacement",
+        ])
+        .env(CHILD, dir)
+        .status()
+        .unwrap();
+    assert!(child.success());
+    drop(writer);
+    assert_eq!(fs::metadata(dir.join("preferences.lock")).unwrap().len(), 0);
+    let _next_writer = Preferences::acquire_writer_in(dir).unwrap();
+    assert_eq!(Preferences::load_from(&path).unwrap().active_slot, 1);
+}
