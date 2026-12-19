@@ -128,6 +128,69 @@ fn panel_drag_keeps_selection_and_respects_the_seven_column_limit(cx: &mut TestA
 }
 
 #[gpui_kit::test]
+fn wheel_during_panel_drag_does_not_close_the_issue(cx: &mut TestAppContext) {
+    use gpui_kit::{MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent};
+    let (handle, view) = open(cx);
+    cx.update_window(handle, |_, w, cx| {
+        w.click("issue-API-1", cx);
+        w.hover("panel-resize", cx);
+        let month = view.read(cx).calendar.month;
+        let start = w.find("panel-resize").bounds().center();
+        // Drag past the width limit, so the pointer is over the calendar.
+        let position = w.find("calendar-scroll").bounds().center();
+        let button = MouseButton::Left;
+        for event in [
+            MouseDownEvent {
+                button,
+                position: start,
+                click_count: 1,
+                ..Default::default()
+            }
+            .to_platform_input(),
+            MouseMoveEvent {
+                position,
+                pressed_button: Some(button),
+                ..Default::default()
+            }
+            .to_platform_input(),
+        ] {
+            w.dispatch_event(event, cx);
+            w.render_frame(cx);
+        }
+        assert!(cx.has_active_drag());
+        assert!(w.find("calendar-scroll").bounds().contains(&position));
+        let down = ScrollDelta::Lines(point(0., -1.));
+        w.dispatch_event(
+            ScrollEvent {
+                position,
+                delta: down,
+                ..Default::default()
+            }
+            .to_platform_input(),
+            cx,
+        );
+        w.render_frame(cx);
+        assert_eq!(view.read(cx).calendar.month, month);
+        assert_eq!(w.find("issue-detail").label(), Some("API-1"));
+
+        w.dispatch_event(
+            MouseUpEvent {
+                button,
+                position,
+                click_count: 1,
+                ..Default::default()
+            }
+            .to_platform_input(),
+            cx,
+        );
+        assert!(!cx.has_active_drag());
+        w.scroll("calendar-scroll", down, cx);
+        assert_eq!(view.read(cx).calendar.month, month.next().unwrap());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn panel_keyboard_and_overlay_preserve_user_width(cx: &mut TestAppContext) {
     let (handle, view) = open(cx);
     cx.simulate_window_scale_factor_change(handle, 2.);
