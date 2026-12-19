@@ -9,6 +9,7 @@ pub(in crate::access) struct Workspaces {
     pub(super) sessions: BTreeMap<u64, Session>,
     names: BTreeMap<u64, Identity>,
     loading: BTreeSet<u64>,
+    occupied: BTreeSet<u64>,
     selecting: Option<u64>,
     failed: Option<u64>,
     manage: FocusHandle,
@@ -49,6 +50,7 @@ impl Workspaces {
             sessions: BTreeMap::new(),
             names: BTreeMap::new(),
             loading: BTreeSet::new(),
+            occupied: BTreeSet::new(),
             selecting: None,
             failed: None,
             manage: cx.focus_handle().tab_stop(true),
@@ -365,7 +367,10 @@ impl MonthView {
         let recovering = prefs.pending_slot.is_some();
         let slot = prefs.pending_slot.unwrap_or_else(|| {
             (1..)
-                .find(|s| !prefs.workspace_slots.contains_key(s))
+                .find(|s| {
+                    !prefs.workspace_slots.contains_key(s)
+                        && !self.access.workspaces.occupied.contains(s)
+                })
                 .unwrap()
         });
         let known = prefs.workspace_slots.clone();
@@ -390,25 +395,31 @@ impl MonthView {
         let executor = cx.background_executor().clone();
         cx.spawn_in(w, async move |view, cx| {
             let mut keep = recovering;
+            let mut occupied = false;
             let result: Checked<Connection> = async {
                 if !save.ok_or(StorageError::Save)?.await.unwrap_or(false) {
                     return Err(StorageError::Save.into());
                 }
                 let opener = device.clone();
-                let (session, exists) = executor
+                let (session, exists, marked) = executor
                     .spawn(async move {
-                        if marker
-                            .and_then(|m| m.pending())
-                            .map_err(|_| Error::Storage)?
-                        {
-                            return Err(Error::Storage);
+                        let marker = marker.map_err(|_| Error::Storage)?;
+                        let pending = marker.pending().map_err(|_| Error::Storage)?;
+                        let (session, exists) = opener.open(&id)?;
+                        // The previous process can exit after it saves the new
+                        // registry but before it removes its disconnect marker.
+                        // Check for an empty entry under the slot lease first.
+                        if pending && !exists {
+                            marker.finish().map_err(|_| Error::Storage)?;
                         }
-                        opener.open(&id)
+                        Ok((session, exists, pending))
                     })
                     .await
                     .map_err(Failure::OAuth)?;
-                if exists && !recovering {
-                    return Err(Failure::OAuth(Error::AlreadyConnected));
+                if exists && (marked || !recovering) {
+                    occupied = true;
+                    keep = false;
+                    return Err(Failure::OAuth(Error::Storage));
                 }
                 if !exists {
                     keep = false;
@@ -486,6 +497,9 @@ impl MonthView {
             .await;
             let _ = view.update_in(cx, |v, w, cx| {
                 let spaces = &mut v.access.workspaces;
+                if occupied {
+                    spaces.occupied.insert(slot);
+                }
                 spaces.busy = false;
                 spaces.cancel = None;
                 spaces.adding = false;

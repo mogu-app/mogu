@@ -333,3 +333,27 @@ fn workspace_failed_registry_save_leaves_marker_for_retry(cx: &mut TestAppContex
     assert_eq!(device.0.lock().unwrap().prefs.active_slot, 0);
     assert_eq!(device.0.lock().unwrap().prefs.workspace_slots.len(), 1);
 }
+
+#[gpui_kit::test]
+fn workspace_can_reuse_marker_only_after_confirming_the_os_entry_is_empty(cx: &mut TestAppContext) {
+    let (device, app, second) = connected(cx);
+    device.marker_for(1).begin().unwrap();
+    begin(&app, cx, false);
+    assert!(!device.marker_for(1).pending().unwrap());
+    second.answer(cx, Ok(()));
+    switch(&app, cx, 0);
+    device.marker_for(2).begin().unwrap();
+    let unknown = device.slot(2);
+    unknown.0.lock().unwrap().grant = Some(mogu_linear::OAuthAccess::ReadOnly);
+    begin(&app, cx, false);
+    assert!(device.marker_for(2).pending().unwrap());
+    assert!(unknown.0.lock().unwrap().authorizations.is_empty());
+    app.run(cx, |view, w, cx| {
+        assert!(w.try_find("workspace-error").is_some());
+        assert!(view.read(cx).board.identity() == Some(&demo::identity()));
+    });
+    app.click(cx, "workspace-close");
+    begin(&app, cx, false);
+    assert_eq!(device.slot(3).0.lock().unwrap().authorizations, [false]);
+    app.click(cx, "workspace-close");
+}
