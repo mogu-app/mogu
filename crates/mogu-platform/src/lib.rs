@@ -6,7 +6,7 @@ mod oauth;
 mod preferences;
 
 pub use issue::open_issue;
-pub use oauth::{open_authorization, open_oauth, remove_oauth};
+pub use oauth::{open_authorization, open_oauth, open_oauth_slot, remove_oauth, remove_oauth_slot};
 pub use preferences::{DisconnectMarker, Preferences};
 
 /// Read the device's civil date. Linear due dates never pass through this clock.

@@ -28,6 +28,11 @@ pub struct Preferences {
     pub language: String,
     pub mode: String,
     pub accent: String,
+    /// Credential slot -> (workspace ID, viewer ID). Names come from Linear.
+    pub workspace_slots: BTreeMap<u64, (String, String)>,
+    pub active_slot: u64,
+    /// Additional connection awaiting identity verification after consent.
+    pub pending_slot: Option<u64>,
     // workspace ID -> viewer ID -> selections. Never store display names.
     accounts: BTreeMap<String, BTreeMap<String, Filters>>,
     last: Option<(String, String)>,
@@ -40,6 +45,9 @@ impl Default for Preferences {
             language: LANGUAGES[0].into(),
             mode: MODES[0].into(),
             accent: ACCENTS[0].into(),
+            workspace_slots: BTreeMap::new(),
+            active_slot: 0,
+            pending_slot: None,
             accounts: BTreeMap::new(),
             last: None,
         }
@@ -59,14 +67,26 @@ pub struct DisconnectMarker(PathBuf);
 
 impl DisconnectMarker {
     pub fn local() -> io::Result<Self> {
+        Self::for_slot(0)
+    }
+
+    pub fn for_slot(slot: u64) -> io::Result<Self> {
         let prefs = path()?;
-        Ok(Self::in_directory(
+        Ok(Self::in_directory_for_slot(
             prefs.parent().ok_or(ErrorKind::InvalidInput)?,
+            slot,
         ))
     }
 
     pub fn in_directory(dir: &Path) -> Self {
-        Self(dir.join("disconnect.pending"))
+        Self::in_directory_for_slot(dir, 0)
+    }
+
+    pub fn in_directory_for_slot(dir: &Path, slot: u64) -> Self {
+        match slot {
+            0 => Self(dir.join("disconnect.pending")),
+            _ => Self(dir.join(format!("disconnect-{slot}.pending"))),
+        }
     }
 
     pub fn pending(&self) -> io::Result<bool> {
@@ -99,6 +119,20 @@ fn valid_id(id: &str) -> bool {
         && id
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+}
+
+fn valid_slot_ids((workspace, viewer): &(String, String)) -> bool {
+    // Linear credentials can contain only otherwise valid ID characters.
+    [workspace, viewer]
+        .into_iter()
+        .all(|id| valid_id(id) && !id.starts_with("lin_"))
+}
+
+fn active_slot<T>(slots: &BTreeMap<u64, T>, selected: Option<u64>) -> u64 {
+    selected
+        .filter(|slot| slots.contains_key(slot))
+        .or_else(|| slots.keys().next().copied())
+        .unwrap_or_default()
 }
 
 fn valid_filters(filters: &Filters) -> bool {
@@ -151,7 +185,27 @@ impl Preferences {
         if doc["version"] != VERSION {
             return Err(ErrorKind::InvalidData.into());
         }
+        // A connection may have no saved filters. Validate it independently.
+        let mut workspace_slots = BTreeMap::new();
+        if let Some(slots) = doc["workspace_slots"].as_object() {
+            for (key, record) in slots {
+                // Only accept the canonical decimal spelling of each slot.
+                if let Ok(slot) = key.parse::<u64>()
+                    && slot.to_string() == *key
+                    && let Ok(ids) = <(String, String)>::deserialize(record)
+                    && valid_slot_ids(&ids)
+                {
+                    workspace_slots.insert(slot, ids);
+                }
+            }
+        }
         let mut prefs = Self {
+            active_slot: active_slot(&workspace_slots, doc["active_slot"].as_u64()),
+            // A corrupt identity must not turn an occupied slot into a new grant.
+            pending_slot: doc["pending_slot"].as_u64().filter(|slot| {
+                *slot != 0 && doc["workspace_slots"].get(slot.to_string()).is_none()
+            }),
+            workspace_slots,
             oauth_client_id: doc["oauth_client_id"]
                 .as_str()
                 .filter(|id| Self::public_client_id(id))
@@ -202,9 +256,20 @@ impl Preferences {
     }
 
     fn save_to(&self, path: &Path) -> io::Result<()> {
+        let workspace_slots: BTreeMap<_, _> = self
+            .workspace_slots
+            .iter()
+            .filter(|(_, ids)| valid_slot_ids(ids))
+            .map(|(&slot, ids)| (slot, ids))
+            .collect();
         let doc = json!({
             "version": VERSION,
             "oauth_client_id": self.oauth_client_id,
+            "workspace_slots": workspace_slots,
+            "active_slot": active_slot(&workspace_slots, Some(self.active_slot)),
+            "pending_slot": self.pending_slot.filter(|slot| {
+                *slot != 0 && !self.workspace_slots.contains_key(slot)
+            }),
             "language": choice(Some(&self.language), LANGUAGES),
             "mode": choice(Some(&self.mode), MODES),
             "accent": choice(Some(&self.accent), ACCENTS),
