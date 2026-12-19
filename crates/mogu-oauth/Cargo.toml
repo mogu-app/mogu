@@ -1,0 +1,15 @@
+[package]
+name = "mogu-oauth"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+base64 = "0.22"
+getrandom = "0.4"
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.10"
+ureq = { version = "3.6", default-features = false, features = ["rustls"] }
+url.workspace = true
+zeroize = { workspace = true, features = ["serde"] }
