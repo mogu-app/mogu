@@ -1,8 +1,8 @@
-# 알파 설치본 빌드와 확인
+# 설치본 빌드와 확인
 
 ## Linear OAuth 기본값
 
-**Settings → Secrets and variables → Actions → Variables**에서 저장소 변수 `MOGU_LINEAR_CLIENT_ID`에 등록한 Linear OAuth 앱의 공개 Client ID를 넣는다. #77 이후의 **Package alpha**는 macOS와 Windows의 릴리즈 컴파일 단계에 이 값을 전달한다. 값이 비어 있으면 사용자가 앱에서 직접 설정할 수 있다. 잘못된 형식이면 빌드를 중단한다. 지원하는 값은 영문·숫자 1~24자(대소문자 구분 없이 `secret` 포함 시 제외) 또는 32자리 16진수다. 변경 시 새 설치본부터 적용되며 기기에 이미 저장한 ID가 우선한다.
+**Settings → Secrets and variables → Actions → Variables**에서 저장소 변수 `MOGU_LINEAR_CLIENT_ID`에 등록한 Linear OAuth 앱의 공개 Client ID를 넣는다. Mogu v0.0.3부터 **Package alpha**는 macOS와 Windows의 릴리즈 컴파일 단계에 이 값을 전달한다. 값이 비어 있으면 사용자가 앱에서 직접 설정할 수 있다. 잘못된 형식이면 빌드를 중단한다. 지원하는 값은 영문·숫자 1~24자(대소문자 구분 없이 `secret` 포함 시 제외) 또는 32자리 16진수다. 변경 시 새 설치본부터 적용되며 기기에 이미 저장한 ID가 우선한다.
 
 [저장소 변수](https://docs.github.com/en/actions/concepts/workflows-and-actions/variables)는 기본적으로 로그에서 마스킹되지 않는다. 빌드 로그 노출을 줄이기 위해 [재사용 워크플로의 secrets 입력](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#jobsjob_idsecretssecret_id)으로 전달한다. 별도 저장소 시크릿은 필요 없다. 값은 배포 파일에서 확인할 수 있고 로그 마스킹도 완전히 보장되지 않는다. 형식만으로 비밀값을 구분할 수 없으므로 Client Secret, 개인 키, 토큰은 절대 입력하지 않는다.
 
