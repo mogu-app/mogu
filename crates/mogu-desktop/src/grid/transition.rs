@@ -29,7 +29,8 @@ struct Change {
 
 enum Feedback {
     LoadingFailed(LoadError),
-    Saving(Arc<()>, Box<Change>),
+    MissingCurrent,
+    Saving(Arc<WorkflowState>),
     Saved(Box<Change>),
     Failed(LoadError, Box<Change>),
     Reconcile(EditError),
@@ -149,9 +150,6 @@ impl MonthView {
             self.close_picker(window, cx);
             return;
         }
-        if matches!(panel.transition.feedback, Some(Feedback::Saving(..))) {
-            return;
-        }
         let Some(issue) = panel
             .detail
             .as_deref()
@@ -159,10 +157,11 @@ impl MonthView {
         else {
             return;
         };
-        if issue
-            .state_id
-            .as_deref()
-            .is_none_or(|id| id.trim().is_empty())
+        if self.grid.pending_states.contains_key(&issue.id)
+            || issue
+                .state_id
+                .as_deref()
+                .is_none_or(|id| id.trim().is_empty())
         {
             return;
         }
@@ -194,19 +193,27 @@ impl MonthView {
                     return;
                 }
                 match result {
-                    Ok(states) if !states.is_empty() => {
-                        let index = states
+                    Ok(states) => {
+                        let Some(index) = states
                             .iter()
                             .position(|s| Some(&s.id) == menu.expected.state_id.as_ref())
-                            .unwrap_or(0);
+                        else {
+                            panel.transition.feedback = Some(Feedback::MissingCurrent);
+                            view.close_picker(window, cx);
+                            return;
+                        };
+                        if matches!(
+                            panel.transition.feedback,
+                            Some(Feedback::MissingCurrent | Feedback::LoadingFailed(_))
+                        ) {
+                            panel.transition.feedback = None;
+                        }
                         menu.rows = states.into_iter().map(|s| (s, cx.focus_handle())).collect();
                         menu.scroll.scroll_to_item(index);
                         window.focus(&menu.rows[index].1, cx);
                     }
-                    result => {
-                        panel.transition.feedback = Some(Feedback::LoadingFailed(
-                            result.err().unwrap_or(LoadError::InvalidResponse),
-                        ));
+                    Err(error) => {
+                        panel.transition.feedback = Some(Feedback::LoadingFailed(error));
                         view.close_picker(window, cx);
                     }
                 }
@@ -224,7 +231,7 @@ impl MonthView {
         let Some(panel) = &mut self.grid.panel else {
             return;
         };
-        if matches!(panel.transition.feedback, Some(Feedback::Saving(..)))
+        if self.grid.pending_states.contains_key(&change.expected.id)
             || panel.detail.as_ref() != Some(&change.expected.id)
         {
             return;
@@ -244,8 +251,11 @@ impl MonthView {
             return;
         }
         let epoch = self.board.epoch();
-        let token = Arc::new(());
-        panel.transition.feedback = Some(Feedback::Saving(token.clone(), Box::new(change.clone())));
+        let token = Arc::new(change.target.clone());
+        self.grid
+            .pending_states
+            .insert(change.expected.id.clone(), token.clone());
+        panel.transition.feedback = Some(Feedback::Saving(token.clone()));
         window.focus(&self.grid.handle("panel-state", cx), cx);
         cx.notify();
         let pending = cx.background_spawn(async move {
@@ -257,16 +267,24 @@ impl MonthView {
         cx.spawn_in(window, async move |view, cx| {
             let (result, change) = pending.await;
             let _ = view.update_in(cx, |view, window, cx| {
-                if epoch != view.board.epoch() {
+                if epoch != view.board.epoch()
+                    || !view
+                        .grid
+                        .pending_states
+                        .get(&change.expected.id)
+                        .is_some_and(|active| Arc::ptr_eq(active, &token))
+                {
                     return;
                 }
+                view.grid.pending_states.remove(&change.expected.id);
+                cx.notify();
                 // A submitted write can finish after navigation. Re-read the current
                 // range, but attach feedback only to the initiating panel.
                 let refresh = !matches!(result, Err(EditError::Rejected(_)));
                 if let Some(panel) = &mut view.grid.panel
                     && panel.detail.as_ref() == Some(&change.expected.id)
                     && matches!(&panel.transition.feedback,
-                        Some(Feedback::Saving(active, _)) if Arc::ptr_eq(active, &token))
+                        Some(Feedback::Saving(active)) if Arc::ptr_eq(active, &token))
                 {
                     panel.transition.feedback = Some(match result {
                         Ok(issue) => Feedback::Saved(Box::new(Change {
@@ -283,7 +301,6 @@ impl MonthView {
                         }
                         Err(error) => Feedback::Reconcile(error),
                     });
-                    cx.notify();
                 }
                 if refresh {
                     view.refresh(window, cx);

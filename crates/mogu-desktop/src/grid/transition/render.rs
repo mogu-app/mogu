@@ -22,14 +22,20 @@ impl Transition {
         (trigger, action): (&FocusHandle, &FocusHandle),
         viewport: Size<Pixels>,
         colors: Palette,
-        demo: bool,
+        view: &MonthView,
         cx: &mut Context<MonthView>,
     ) -> Div {
         let missing = issue
             .state_id
             .as_deref()
             .is_none_or(|v| v.trim().is_empty());
-        let saving = matches!(self.feedback, Some(Feedback::Saving(..)));
+        let pending = view
+            .grid
+            .pending_states
+            .get(&issue.id)
+            .cloned()
+            .map(Feedback::Saving);
+        let saving = pending.is_some();
         let label = tr("상태", "Status");
         let face = div()
             .flex()
@@ -52,7 +58,7 @@ impl Transition {
                     .child(label),
             );
         let field = div().flex_none().flex().flex_col().gap(px(6.));
-        if demo || missing {
+        if (view.demo && view.access.client.is_none()) || missing {
             return field
                 .child(row.child(face.flex_1().min_w_0()))
                 .when(missing, |s| {
@@ -126,11 +132,10 @@ impl Transition {
                 )
             },
         );
-        field
-            .child(row.child(anchor))
-            .when_some(self.feedback.as_ref(), |s, feedback| {
-                s.child(feedback.render(issue, action, colors, cx))
-            })
+        field.child(row.child(anchor)).when_some(
+            pending.as_ref().or(self.feedback.as_ref()),
+            |s, feedback| s.child(feedback.render(issue, action, colors, cx)),
+        )
     }
 }
 
@@ -141,6 +146,10 @@ impl Picker {
         colors: Palette,
         cx: &mut Context<MonthView>,
     ) -> impl IntoElement + use<> {
+        let mut counts = HashMap::new();
+        for (state, _) in &self.rows {
+            *counts.entry(&state.name).or_insert(0usize) += 1;
+        }
         div()
             .id("state-menu")
             .test_support()
@@ -165,8 +174,15 @@ impl Picker {
             .children(self.rows.iter().enumerate().map(|(index, (state, focus))| {
                 let checked = self.expected.state_id.as_ref() == Some(&state.id);
                 let token = self.token.clone();
-                let tip = state.name.clone();
-                control(("state-option", index), state.name.clone(), focus, colors)
+                // Keep the distinguishing part visible even if a long name is truncated.
+                let duplicate = counts[&state.name] > 1;
+                let label = if duplicate {
+                    format!("{} · {} · {}", index + 1, state.name, state.id)
+                } else {
+                    state.name.clone()
+                };
+                let tip = label.clone();
+                control(("state-option", index), label, focus, colors)
                     .aria_selected(checked)
                     .rounded(px(6.))
                     .hover(|s| s.bg(colors.subtle))
@@ -198,6 +214,14 @@ impl Picker {
                             .items_center()
                             .gap(px(GAP))
                             .child(dot(state.color, colors))
+                            .when(duplicate, |s| {
+                                s.child(
+                                    Type::Caption
+                                        .apply(div())
+                                        .text_color(colors.muted)
+                                        .child(format!("#{}", index + 1)),
+                                )
+                            })
                             .child(
                                 div()
                                     .flex_1()
@@ -244,11 +268,19 @@ impl Feedback {
         let retry = tr("다시 시도", "Retry");
         let refresh = Some((tr("새로고침", "Refresh"), Action::Refresh));
         let (message, action) = match self {
-            Self::Saving(_, c) => (
+            Self::MissingCurrent => (
+                tr(
+                    "현재 상태가 팀 목록에 없습니다. 새로고침하거나 Linear에서 확인하세요.",
+                    "Current status missing from the team list. Refresh or check in Linear.",
+                )
+                .to_owned(),
+                refresh,
+            ),
+            Self::Saving(target) => (
                 format!(
                     "{}{}{}",
                     tr("", "Changing to "),
-                    c.target.name,
+                    target.name,
                     tr("(으)로 변경하는 중…", "…")
                 ),
                 None,
@@ -327,8 +359,8 @@ impl Feedback {
                     .child(Icon::new(IconName::Check).size(px(14.)))
             })
             .when_some(
-                if let Self::Saving(_, c) = self {
-                    Some(c.target.color)
+                if let Self::Saving(target) = self {
+                    Some(target.color)
                 } else {
                     None
                 },

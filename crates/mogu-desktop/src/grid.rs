@@ -17,6 +17,8 @@ pub(super) struct Grid {
     wheel: wheel::Wheel,
     month: Option<mogu_calendar::Month>,
     epoch: u64,
+    // Writes belong to this session, independent of the visible month and panel.
+    pending_states: HashMap<String, std::sync::Arc<mogu_core::WorkflowState>>,
     panel: Option<Panel>,
     focus: HashMap<String, FocusHandle>,
     overlay: bool,
@@ -209,6 +211,11 @@ impl MonthView {
                 wheel: std::mem::take(&mut self.grid.wheel),
                 month: Some(self.calendar.month),
                 epoch: self.board.epoch(),
+                pending_states: if self.grid.epoch == self.board.epoch() {
+                    std::mem::take(&mut self.grid.pending_states)
+                } else {
+                    HashMap::new()
+                },
                 ..Default::default()
             };
             return;

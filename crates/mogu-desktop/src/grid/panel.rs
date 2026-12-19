@@ -303,14 +303,11 @@ impl MonthView {
                     .font_weight(FontWeight::BOLD)
                     .child(issue.title.clone()),
             )
-            .child(panel.transition.render(
-                issue,
-                (&state, &action),
-                area,
-                colors,
-                self.demo && self.access.client.is_none(),
-                cx,
-            ))
+            .child(
+                panel
+                    .transition
+                    .render(issue, (&state, &action), area, colors, self, cx),
+            )
             .children(fields.into_iter().map(|(key, label, value)| {
                 div()
                     .id(SharedString::from(format!("detail-{key}")))

@@ -16,6 +16,8 @@ struct Server {
     deny: bool,
     uncertain: bool,
     reads: usize,
+    last_range_start: Option<String>,
+    checks: usize,
 }
 
 struct Fixture {
@@ -45,6 +47,7 @@ impl Fixture {
                 assert_eq!(request["variables"]["team"], "app");
                 data["team"] = json!({"id":"app","states":{"nodes":states,"pageInfo":page}});
             } else if query.contains("query CurrentState") {
+                db.checks += 1;
                 if db.deny {
                     return Err(LoadError::Forbidden);
                 }
@@ -73,7 +76,14 @@ impl Fixture {
                 } else {
                     assert!(query.contains("query Calendar"));
                     db.reads += 1;
-                    data["issues"] = json!({"nodes":[issue],"pageInfo":page});
+                    let first = request["variables"]["first"].as_str().unwrap();
+                    db.last_range_start = Some(first.to_owned());
+                    let nodes = if first <= "2026-12-24" {
+                        vec![issue]
+                    } else {
+                        vec![]
+                    };
+                    data["issues"] = json!({"nodes":nodes,"pageInfo":page});
                 }
             }
             Ok(json!({"data":data}))
@@ -311,6 +321,26 @@ fn reopening_the_same_issue_only_receives_the_new_snapshot(cx: &mut TestAppConte
         w.click("panel-state", cx);
         w.click("panel-close", cx);
         w.click("issue-APP-1", cx);
+        w.click("panel-state", cx);
+        assert!(
+            w.find("state-feedback")
+                .label()
+                .unwrap()
+                .contains("검수 중")
+        );
+        assert!(
+            f.view
+                .read(cx)
+                .grid
+                .panel
+                .as_ref()
+                .unwrap()
+                .transition
+                .picker
+                .is_none()
+        );
+        w.click("panel-close", cx);
+        w.click("issue-APP-1", cx);
     });
     f.run(cx, |w, cx| {
         assert_eq!(w.find("detail-state").label(), Some("검수 중"));
@@ -320,4 +350,130 @@ fn reopening_the_same_issue_only_receives_the_new_snapshot(cx: &mut TestAppConte
         assert!(panel.transition.picker.is_none());
     });
     assert_eq!(f.server.lock().unwrap().writes, ["qa"]);
+}
+
+#[gpui_kit::test]
+fn pending_write_survives_month_changes_and_refreshes_current_range(cx: &mut TestAppContext) {
+    let f = Fixture::new(cx);
+    f.run(cx, |w, cx| w.click("panel-state", cx));
+    // Queue navigation and a second submission before the first response can run.
+    f.run(cx, |w, cx| {
+        w.click(("state-option", 1usize), cx);
+        f.view.update(cx, |v, cx| {
+            let issue = v.board.visible_issue("APP-1").unwrap().clone();
+            for step in [crate::Navigation::Next, crate::Navigation::Previous] {
+                v.calendar.navigate(step, issue.due_date);
+                v.grid_changed(w, cx);
+                assert!(v.grid.pending_states.contains_key(&issue.id));
+            }
+            v.enter_day(
+                issue.due_date,
+                "issue-APP-1".into(),
+                Some(issue.id.clone()),
+                w,
+                cx,
+            );
+            v.open_picker(w, cx);
+            assert!(v.grid.panel.as_ref().unwrap().transition.picker.is_none());
+            v.save_state(
+                super::Change {
+                    expected: issue.clone(),
+                    target: mogu_core::WorkflowState {
+                        id: "peer".into(),
+                        name: "검수 중".into(),
+                        color: None,
+                    },
+                    undo: false,
+                },
+                w,
+                cx,
+            );
+            assert_eq!(v.grid.pending_states[&issue.id].id, "qa");
+            v.calendar.navigate(crate::Navigation::Next, issue.due_date);
+            v.grid_changed(w, cx);
+        });
+    });
+    f.run(cx, |_, cx| {
+        let v = f.view.read(cx);
+        assert!(v.grid.pending_states.is_empty());
+        assert!(v.grid.panel.is_none());
+        assert!(v.board.issues().is_empty());
+        let db = f.server.lock().unwrap();
+        assert_eq!(db.checks, 1);
+        assert_eq!(db.writes, ["qa"]);
+        assert_eq!(db.reads, 1);
+        assert_eq!(db.last_range_start.as_deref(), Some("2026-12-27"));
+    });
+}
+
+#[gpui_kit::test]
+fn missing_current_choice_blocks_selection_until_refresh(cx: &mut TestAppContext) {
+    let f = Fixture::new(cx);
+    f.run(cx, |w, cx| {
+        f.view.update(cx, |v, cx| {
+            let mut issues = crate::demo::issues();
+            issues[0].state_id = Some("old-id-same-name".into());
+            let request = v.board.request(v.calendar.month.range()).unwrap();
+            v.receive(request, Ok(issues), w, cx);
+        });
+        w.render_frame(cx);
+        w.click("panel-state", cx);
+    });
+    f.run(cx, |w, cx| {
+        assert_eq!(w.find("panel-state").focused(), Some(true));
+        assert!(w.find("state-feedback").label().unwrap().contains("Linear"));
+        assert!(
+            f.view
+                .read(cx)
+                .grid
+                .panel
+                .as_ref()
+                .unwrap()
+                .transition
+                .picker
+                .is_none()
+        );
+        w.click("panel-action", cx);
+    });
+    f.run(cx, |w, cx| w.click("panel-state", cx));
+    f.run(cx, |w, cx| {
+        assert_eq!(w.find(("state-option", 0usize)).focused(), Some(true));
+        assert!(
+            f.view
+                .read(cx)
+                .grid
+                .panel
+                .as_ref()
+                .unwrap()
+                .transition
+                .feedback
+                .is_none()
+        );
+    });
+    let db = f.server.lock().unwrap();
+    assert_eq!(db.reads, 1);
+    assert_eq!(db.checks, 0);
+    assert!(db.writes.is_empty());
+}
+
+#[gpui_kit::test]
+fn duplicate_names_are_distinct_and_select_by_id(cx: &mut TestAppContext) {
+    let f = Fixture::new(cx);
+    f.run(cx, |w, cx| w.click("panel-state", cx));
+    f.run(cx, |w, cx| {
+        assert_eq!(
+            w.find(("state-option", 0usize)).label(),
+            Some("In Progress")
+        );
+        for (index, id) in [(1usize, "qa"), (2, "peer")] {
+            let row = w.find(("state-option", index));
+            assert!(row.label().unwrap().contains(id));
+        }
+        w.click(("state-option", 2usize), cx);
+    });
+    f.run(cx, |w, cx| w.click("panel-state", cx));
+    f.run(cx, |w, _| {
+        assert_eq!(w.find(("state-option", 2usize)).focused(), Some(true))
+    });
+    assert_eq!(f.server.lock().unwrap().writes, ["peer"]);
 }
