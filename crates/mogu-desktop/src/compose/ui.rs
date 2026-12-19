@@ -2,6 +2,9 @@ use super::*;
 use gpui_kit::assets::IconName as Glyph;
 use std::collections::HashMap;
 
+pub(super) const KEEP: usize = 8;
+const DISCARD: usize = 9;
+const CHECK: usize = 10;
 const CLOSE: usize = 4;
 const DETAILS: usize = 5;
 const SUBMIT: usize = 6;
@@ -176,7 +179,12 @@ impl Draft {
             } else {
                 self.options.is_some()
             };
-        let name = format!("{} · {}", field.label(), value.full);
+        let reset = self.cleared[field as usize];
+        let hint = tr("팀 변경으로 해제", "Team changed");
+        let mut name = format!("{} · {}", field.label(), value.full);
+        if reset {
+            name.push_str(&format!(" · {hint}"));
+        }
         let button = control(
             ("compose-field", field as usize),
             name.clone(),
@@ -189,7 +197,7 @@ impl Draft {
         .flex()
         .items_center()
         .gap(px(5.))
-        .h(px(38.))
+        .h(px(if reset { 52. } else { 38. }))
         .tooltip(move |w, cx| Tooltip::new(name.clone()).build(w, cx))
         .when(!enabled, |s| s.text_color(c.muted).cursor_default())
         .when(enabled, |s| {
@@ -210,7 +218,17 @@ impl Draft {
                 }))
         })
         .child(Icon::new(field.icon()).size(px(15.)))
-        .child(value.render())
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .child(value.render())
+                .when(reset, |s| {
+                    s.child(Type::Caption.apply(div()).text_color(c.muted).child(hint))
+                }),
+        )
         .child(Icon::new(IconName::ChevronDown).size(px(14.)));
         div()
             .flex()
@@ -234,10 +252,30 @@ impl Draft {
                 "편집 권한이 만료되었습니다. 초안을 복사하고 닫은 뒤 설정에서 연결을 해제하고 다시 연결하세요. 다시 만들기 전에 Linear에서 생성 여부를 확인하세요.",
                 "Edit access expired. Copy your draft and close it, then disconnect and reconnect in Settings. Check Linear before creating again.",
             ),
-            Phase::Unconfirmed => tr(
-                "생성 여부를 확인하지 못했습니다. 닫고 새로고침한 뒤 Linear에서 확인해 주세요.",
-                "Creation unconfirmed. Close and refresh, then check Linear before creating again.",
-            ),
+            Phase::Unconfirmed => match &self.lookup {
+                Lookup::Idle => tr(
+                    "생성 여부 미확인 · 같은 팀, 마감일, 제목으로 조회하세요.",
+                    "Creation unconfirmed. Check by team, due date and title.",
+                ),
+                Lookup::Checking => tr("생성 여부 조회 중…", "Checking for a matching issue…"),
+                Lookup::Empty => tr(
+                    "일치하는 이슈가 없습니다. 생성 여부는 아직 알 수 없습니다.",
+                    "No match found. Creation is still unconfirmed.",
+                ),
+                Lookup::Failed => tr(
+                    "조회할 수 없습니다. 생성 여부는 아직 알 수 없습니다.",
+                    "Lookup unavailable. Creation is still unconfirmed.",
+                ),
+                Lookup::Candidate(id) => {
+                    return Some(format!(
+                        "{id} · {}",
+                        tr(
+                            "같은 조건의 이슈입니다. Linear에서 확인하세요.",
+                            "Possible match. Verify in Linear."
+                        )
+                    ));
+                }
+            },
             Phase::Rejected(e) | Phase::LoadFailed(e) => match e {
                 LoadError::Unauthorized | LoadError::Forbidden => tr(
                     "Linear 편집 권한을 확인해 주세요.",
@@ -314,7 +352,7 @@ impl Draft {
 }
 
 impl MonthView {
-    fn choose(&mut self, index: Option<usize>, w: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn choose(&mut self, index: Option<usize>, w: &mut Window, cx: &mut Context<Self>) {
         let Some(d) = self.editable_draft(cx) else {
             return;
         };
@@ -323,6 +361,7 @@ impl MonthView {
         cx.notify();
         let Some(i) = index else { return };
         let value = d.choices(menu.field)[i].0.map(str::to_owned);
+        d.cleared[menu.field as usize] = false;
         match menu.field {
             Field::Team => {
                 if value.as_deref() != d.selected(Field::Team) {
@@ -330,7 +369,10 @@ impl MonthView {
                     self.load_choices(w, cx);
                 }
             }
-            Field::Assignee => d.assignee = value,
+            Field::Assignee => {
+                d.manual_assignee = true;
+                d.assignee = value;
+            }
             Field::State => d.state = value,
             Field::Project => d.project = value,
         }
@@ -344,7 +386,20 @@ impl MonthView {
             return;
         }
         let key = event.keystroke.key.as_str();
-        if let Some(menu) = &d.menu {
+        if d.resume_focus.is_some() {
+            match key {
+                "escape" => self.close_composer(w, cx),
+                "tab" => w.focus(
+                    &d.focus[if d.focus[KEEP].is_focused(w) {
+                        DISCARD
+                    } else {
+                        KEEP
+                    }],
+                    cx,
+                ),
+                _ => return,
+            }
+        } else if let Some(menu) = &d.menu {
             let count = d.choices(menu.field).len();
             let menu = d.menu.as_mut().unwrap();
             match key {
@@ -388,6 +443,9 @@ impl MonthView {
                     order.push(d.focus[SUBMIT].clone());
                 }
             }
+            if d.phase == Phase::Unconfirmed {
+                order.push(d.focus[CHECK].clone());
+            }
             if matches!(d.phase, Phase::Unconfirmed | Phase::Expired) {
                 order.push(d.focus[SUBMIT].clone());
             }
@@ -408,14 +466,7 @@ impl MonthView {
 
 impl MonthView {
     fn compose_form(&self, d: &Draft, compact: bool, c: Palette, cx: &mut Context<Self>) -> Div {
-        let date = d
-            .date
-            .format(if is_english(&locale()) {
-                "%b %e, %Y"
-            } else {
-                "%Y년 %-m월 %-d일"
-            })
-            .to_string();
+        let date = crate::date_label(d.date, &locale());
         let due = || {
             div()
                 .flex()
@@ -448,7 +499,7 @@ impl MonthView {
             .child(
                 control(
                     "compose-close",
-                    if d.phase == Phase::Expired {
+                    if d.locked() {
                         tr("닫기", "Close")
                     } else {
                         tr("취소", "Cancel")
@@ -503,7 +554,7 @@ impl MonthView {
                         Input::new(&d.title)
                             .aria_label(tr("이슈 제목", "Issue title"))
                             .disabled(d.phase == Phase::Sending)
-                            .readonly(d.phase == Phase::Expired)
+                            .readonly(d.locked())
                             .appearance(false)
                             .text_size(px(20.))
                             .font_weight(FontWeight::BOLD),
@@ -513,7 +564,7 @@ impl MonthView {
                             Textarea::new(&d.description)
                                 .aria_label(tr("설명", "Description"))
                                 .disabled(d.phase == Phase::Sending)
-                                .readonly(d.phase == Phase::Expired)
+                                .readonly(d.locked())
                                 .appearance(false)
                                 .h(px(if compact { 46. } else { 92. })),
                         )
@@ -555,55 +606,38 @@ impl MonthView {
             })
             .child(div().flex_1())
             .when(d.phase == Phase::Unconfirmed, |s| {
+                let label = tr("결과 조회", "Check result");
                 s.child(
-                    control(
-                        "compose-refresh",
-                        tr("닫고 새로고침", "Close and refresh"),
-                        &d.focus[SUBMIT],
-                        c,
-                    )
-                    .on_click(cx.listener(|v, _, w, cx| {
-                        v.sync_composer();
-                        if v.compose
-                            .draft
-                            .as_ref()
-                            .is_some_and(|d| d.phase == Phase::Unconfirmed)
-                        {
-                            v.close_composer(w, cx);
-                            v.refresh(w, cx);
-                        } else {
-                            cx.notify();
-                        }
-                    }))
-                    .child(button_face(
-                        tr("닫고 새로고침", "Close and refresh"),
-                        None,
-                        c,
-                    )),
-                )
-            })
-            .when(d.phase == Phase::Expired, |s| {
-                let label = tr("초안 복사", "Copy draft");
-                s.child(
-                    control("compose-copy", label, &d.focus[SUBMIT], c)
-                        .on_click(cx.listener(|v, _, _, cx| {
-                            v.sync_composer();
-                            if let Some(d) = &v.compose.draft
-                                && d.phase == Phase::Expired
-                            {
-                                let mut text = d.title.read(cx).value().to_string();
-                                let description = d.description.read(cx).value();
-                                if !description.is_empty() {
-                                    text.push_str("\n\n");
-                                    text.push_str(&description);
-                                }
-                                cx.write_to_clipboard(ClipboardItem::new_string(text));
-                            }
-                            cx.notify();
-                        }))
+                    control("compose-refresh", label, &d.focus[CHECK], c)
+                        .on_click(cx.listener(|v, _, w, cx| v.check_creation(w, cx)))
                         .child(button_face(label, None, c)),
                 )
             })
+            .when(
+                matches!(d.phase, Phase::Expired | Phase::Unconfirmed),
+                |s| {
+                    let label = tr("초안 복사", "Copy draft");
+                    s.child(
+                        control("compose-copy", label, &d.focus[SUBMIT], c)
+                            .on_click(cx.listener(|v, _, _, cx| {
+                                v.sync_composer();
+                                if let Some(d) = &v.compose.draft
+                                    && matches!(d.phase, Phase::Expired | Phase::Unconfirmed)
+                                {
+                                    let mut text = d.title.read(cx).value().to_string();
+                                    let description = d.description.read(cx).value();
+                                    if !description.is_empty() {
+                                        text.push_str("\n\n");
+                                        text.push_str(&description);
+                                    }
+                                    cx.write_to_clipboard(ClipboardItem::new_string(text));
+                                }
+                                cx.notify();
+                            }))
+                            .child(button_face(label, None, c)),
+                    )
+                },
+            )
             .when(
                 !matches!(d.phase, Phase::Unconfirmed | Phase::Expired),
                 |s| {
@@ -732,6 +766,32 @@ impl MonthView {
         };
         let content = match &d.menu {
             Some(menu) => d.menu_view(menu, c, cx),
+            None if d.resume_focus.is_some() => {
+                let keep = tr("계속 작성", "Keep editing");
+                let discard = tr("폐기", "Discard");
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(16.))
+                    .pt(px(16.))
+                    .child(tr("작성 중인 초안을 폐기할까요?", "Discard this draft?"))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(10.))
+                            .child(
+                                control("compose-keep", keep, &d.focus[KEEP], c)
+                                    .on_click(cx.listener(|v, _, w, cx| v.close_composer(w, cx)))
+                                    .child(button_face(keep, None, c)),
+                            )
+                            .child(
+                                control("compose-discard", discard, &d.focus[DISCARD], c)
+                                    .on_click(cx.listener(|v, _, w, cx| v.discard_composer(w, cx)))
+                                    .child(discard),
+                            ),
+                    )
+            }
             None => self.compose_form(d, size.height < px(540.), c, cx),
         };
         Some(
@@ -741,6 +801,22 @@ impl MonthView {
                 .track_focus(&d.backdrop)
                 .occlude()
                 .on_scroll(|_, _, cx| cx.stop_propagation())
+                // The input's Escape action unmarks text and propagates before
+                // key-down listeners run. Consume that first Escape here.
+                .capture_action(cx.listener(
+                    |view, _: &gpui_kit::component::input::Escape, w, cx| {
+                        let Some(d) = &view.compose.draft else { return };
+                        if d.title.read(cx).is_composing() {
+                            d.title.update(cx, |field, cx| field.unmark_text(w, cx));
+                        } else if d.description.read(cx).is_composing() {
+                            d.description
+                                .update(cx, |field, cx| field.unmark_text(w, cx));
+                        } else {
+                            return;
+                        }
+                        cx.stop_propagation();
+                    },
+                ))
                 .capture_key_down(cx.listener(Self::compose_keys))
                 .child(
                     div()
