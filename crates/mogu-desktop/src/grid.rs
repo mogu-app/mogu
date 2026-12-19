@@ -8,10 +8,12 @@ mod smoke;
 mod source;
 #[cfg(test)]
 mod tests;
+mod wheel;
 
 #[derive(Default)]
 pub(super) struct Grid {
     scroll: ScrollHandle,
+    wheel: wheel::Wheel,
     month: Option<mogu_calendar::Month>,
     epoch: u64,
     panel: Option<Panel>,
@@ -202,6 +204,7 @@ impl MonthView {
             || self.board.identity().is_none()
         {
             self.grid = Grid {
+                wheel: std::mem::take(&mut self.grid.wheel),
                 month: Some(self.calendar.month),
                 epoch: self.board.epoch(),
                 ..Default::default()
@@ -388,7 +391,9 @@ impl MonthView {
             );
 
         let mut rows = rows.into_iter();
+        // Handle the bubble before the scroll container updates its offset.
         let content = div()
+            .on_scroll(cx.listener(Self::scroll_calendar))
             .flex()
             .flex_col()
             .size_full()
