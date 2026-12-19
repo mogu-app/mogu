@@ -233,16 +233,14 @@ fn face(label: SharedString, selected: bool, colors: Palette) -> Div {
         .gap(px(6.))
         .px(px(10.))
         .rounded(px(GAP))
-        .border_1()
-        .border_color(colors.divider)
+        .text_color(colors.muted)
         .when(selected, |s| {
-            s.border_color(colors.accent.stroke)
-                .bg(colors.accent.fill)
+            s.bg(colors.accent.fill)
                 .text_color(colors.accent.foreground)
         })
-        .child(div().flex_none().size(px(14.)).when(selected, |s| {
+        .when(selected, |s| {
             s.child(Icon::new(IconName::Check).size(px(14.)))
-        }))
+        })
         .child(div().min_w_0().truncate().child(label))
 }
 
@@ -282,6 +280,7 @@ impl MonthView {
                     .enumerate()
                     .map(|(i, (id, label, selected))| {
                         control(id, label, &self.filters.scope[i], colors)
+                            .min_w(px(96.))
                             .aria_selected(selected)
                             .aria_toggled(if selected {
                                 Toggled::True
@@ -302,7 +301,11 @@ impl MonthView {
                                 }
                                 view.apply_filters(filters, window, cx);
                             }))
-                            .child(face(label.into(), selected, colors))
+                            .child(
+                                face(label.into(), selected, colors)
+                                    .h(px(30.))
+                                    .justify_center(),
+                            )
                     }),
             );
         let reset = tr("전체 초기화", "Reset all");
@@ -311,7 +314,9 @@ impl MonthView {
             .flex_none()
             .flex_wrap()
             .px(px(20.))
-            .pb(px(GAP))
+            .pb(px(6.))
+            .border_b_1()
+            .border_color(colors.divider)
             .items_center()
             .child(scope);
         for field in [Field::Team, Field::Assignee, Field::Project] {
@@ -326,9 +331,10 @@ impl MonthView {
                     view.apply_filters(Filters::default(), window, cx);
                 }))
                 .child(
-                    Type::Button
+                    Type::Body
                         .apply(div())
-                        .h(px(BUTTON))
+                        .text_color(colors.muted)
+                        .h(px(30.))
                         .flex()
                         .items_center()
                         .px(px(10.))
@@ -406,7 +412,9 @@ impl MonthView {
         }))
         .child(
             face(label, !selected.is_empty(), colors)
-                .justify_between()
+                .h(px(30.))
+                .when(selected.is_empty(), |s| s.bg(colors.subtle))
+                .child(div().flex_1())
                 .child(Icon::new(IconName::ChevronDown).size(px(14.))),
         );
         let wrapper = div().relative().flex_none().w(px(144.)).child(trigger);
@@ -431,7 +439,7 @@ impl MonthView {
             .child(
                 deferred(
                     anchored()
-                        .offset(point(px(4.), px(46.)))
+                        .offset(point(px(4.), px(40.)))
                         .snap_to_window_with_margin(px(GAP))
                         .child(menu),
                 )

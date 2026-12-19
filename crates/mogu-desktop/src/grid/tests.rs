@@ -138,7 +138,9 @@ fn resize_and_follow_refresh(cx: &mut TestAppContext) {
         assert!(
             w.painted_quads()
                 .iter()
-                .any(|q| q.bounds == row && q.background.as_solid() == Some(adjacent.into()))
+                .any(|q| q.bounds.contains(&row.center())
+                    && q.bounds != row
+                    && q.background.as_solid() == Some(adjacent.into()))
         );
         w.click("issue-APP-5", cx);
         assert_eq!(w.find("panel-date").label().unwrap(), "2027-01-01");
@@ -192,6 +194,94 @@ fn source_failure_retry_and_mismatch(cx: &mut TestAppContext) {
         assert!(view.read(cx).grid.panel.is_none());
     })
     .unwrap();
+}
+
+#[gpui_kit::test]
+fn team_status_is_readable_in_grid_list_and_detail(cx: &mut TestAppContext) {
+    use crate::Mode;
+    use gpui_kit::rgb;
+
+    let (handle, view) = open(cx);
+    let custom = "출시 검토 · Ship review";
+    for (mode, scale) in [(Mode::Light, 1.), (Mode::Dark, 2.)] {
+        cx.simulate_window_scale_factor_change(handle, scale);
+        cx.update_window(handle, |_, w, cx| {
+            view.update(cx, |v, cx| {
+                v.mode = mode;
+                let mut issues = demo::issues();
+                for (index, id, color) in [
+                    (0, "app-review", Some(0x8056c7)),
+                    (3, "server-review", Some(0xffffff)),
+                    (1, "app-missing", None),
+                    (2, "app-invalid", Some(0x1000000)),
+                ] {
+                    issues[index].state_id = Some(id.into());
+                    issues[index].state = custom.into();
+                    issues[index].state_color = color;
+                }
+                let request = v.board.request(v.calendar.month.range()).unwrap();
+                v.receive(request, Ok(issues), w, cx);
+                let index = v
+                    .calendar
+                    .month
+                    .visible_dates()
+                    .position(|d| d == day())
+                    .unwrap();
+                w.focus(&v.day_focus[index], cx);
+            });
+            w.render_frame(cx);
+            let colors = mode.resolve(w.appearance(), view.read(cx).accent);
+            let check_dot =
+                |w: &gpui_kit::Window, key: &'static str, fill: gpui_kit::Rgba| {
+                    let row = w.find(key).bounds().scale(scale);
+                    let quads = w.painted_quads();
+                    let dot = quads
+                        .iter()
+                        .find(|q| {
+                            row.contains(&q.bounds.center())
+                                && q.bounds.size == size(px(8.), px(8.)).scale(scale)
+                                && q.background.as_solid() == Some(fill.into())
+                        })
+                        .expect(key);
+                    if super::theme::contrast(fill, colors.surface) < 3. {
+                        assert!(quads.iter().any(
+                            |q| q.bounds == dot.bounds && q.border_color == colors.muted.into()
+                        ));
+                    }
+                };
+            for (key, color) in [
+                ("issue-API-1", rgb(0xffffff)),
+                ("issue-APP-1", rgb(0x8056c7)),
+                ("issue-APP-2", colors.muted),
+                ("issue-APP-3", colors.muted),
+            ] {
+                assert!(w.find(key).label().unwrap().ends_with(custom));
+                check_dot(w, key, color);
+                let bounds = w.find(key).bounds().scale(scale);
+                assert!(
+                    !w.painted_quads().iter().any(|q| q.bounds == bounds
+                        && q.background.as_solid().is_some_and(|bg| bg.a > 0.))
+                );
+            }
+            w.press("tab", cx);
+            assert_eq!(w.find("issue-API-1").focused(), Some(true));
+            assert_eq!(w.find("focused-status").label(), Some(custom));
+            w.press("enter", cx);
+            assert_eq!(w.find("detail-state").label(), Some(custom));
+            assert_eq!(w.find("detail-team").label(), Some("Server"));
+            check_dot(w, "detail-state", rgb(0xffffff));
+            w.press("escape", cx);
+            w.click_at(day().num_days_from_ce(), point(px(16.), px(16.)), cx);
+            assert!(w.find("list-APP-1").label().unwrap().contains(custom));
+            check_dot(w, "list-APP-1", rgb(0x8056c7));
+            w.press("down", cx);
+            w.press("enter", cx);
+            assert_eq!(w.find("detail-team").label(), Some("앱"));
+            check_dot(w, "detail-state", rgb(0x8056c7));
+            w.click("panel-close", cx);
+        })
+        .unwrap();
+    }
 }
 
 #[gpui_kit::test]

@@ -87,10 +87,10 @@ impl Mode {
             text,
             muted: color(0x676966, 0xb6b7ba),
             holiday: color(0xc5343c, 0xff9397),
-            adjacent: color(0xf3f3f1, 0x242528),
+            adjacent: color(0xf6f7f5, 0x232427),
             adjacent_text: color(0x6d6f6c, 0xa4a5a8),
             adjacent_holiday: color(0x995e5e, 0xce9999),
-            divider: color(0xe7e7e3, 0x393a3e),
+            divider: color(0xe9eae7, 0x36373a),
             warning: color(0x805400, 0xffcb70),
             error: color(0xad292f, 0xff979b),
             focus: text,
@@ -143,7 +143,7 @@ impl Type {
             Self::Month => (26., 34., FontWeight::BOLD),
             Self::Body => (14., 20., FontWeight::NORMAL),
             Self::Button => (14., 20., FontWeight::SEMIBOLD),
-            Self::Date => (13., 20., FontWeight::SEMIBOLD),
+            Self::Date => (14., 20., FontWeight::SEMIBOLD),
             Self::Caption => (12., 18., FontWeight::MEDIUM),
         };
         element
@@ -151,4 +151,19 @@ impl Type {
             .line_height(px(line))
             .font_weight(weight)
     }
+}
+
+fn luminance(rgb: Rgba) -> f32 {
+    let linear = |v: f32| {
+        if v <= 0.04045 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * linear(rgb.r) + 0.7152 * linear(rgb.g) + 0.0722 * linear(rgb.b)
+}
+pub(super) fn contrast(a: Rgba, b: Rgba) -> f32 {
+    let (a, b) = (luminance(a), luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }

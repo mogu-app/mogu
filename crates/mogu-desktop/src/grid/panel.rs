@@ -147,12 +147,12 @@ impl MonthView {
             let name = i.assignee.as_ref().map_or(missing(), |a| a.name.as_str());
             control(
                 SharedString::from(key),
-                format!("{} {} · {name}", i.identifier, i.title),
+                format!("{} {} · {} · {name}", i.identifier, i.title, i.state),
                 &handle,
                 colors,
             )
             .flex_none()
-            .rounded(px(8.))
+            .py(px(12.))
             .hover(|s| s.bg(colors.subtle))
             .on_key_down(cx.listener(move |view, e: &KeyDownEvent, window, cx| {
                 if e.keystroke.modifiers.modified() {
@@ -185,38 +185,32 @@ impl MonthView {
                     .apply(div())
                     .font_features(tabular())
                     .text_color(colors.muted)
-                    .child(format!("{} · {name}", i.identifier)),
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(status_dot(i, colors, false))
+                    .child(i.identifier.clone())
+                    .child(div().flex_1().min_w_0().child(i.state.clone()))
+                    .child(div().max_w(px(88.)).truncate().child(name.to_owned())),
             )
-            .child(div().child(i.title.clone()))
+            .child(
+                div()
+                    .mt(px(5.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(i.title.clone()),
+            )
         });
         div()
+            .id("day-list")
+            .test_support()
             .flex()
             .flex_col()
-            .min_h_0()
             .flex_1()
-            .child(
-                div()
-                    .px(px(20.))
-                    .pb(px(8.))
-                    .child(if is_english(&locale()) {
-                        format!("{count} issues")
-                    } else {
-                        format!("{count}건")
-                    }),
-            )
-            .child(
-                div()
-                    .id("day-list")
-                    .test_support()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_h_0()
-                    .px(px(16.))
-                    .overflow_y_scroll()
-                    .track_scroll(&scroll)
-                    .children(rows),
-            )
+            .min_h_0()
+            .px(px(16.))
+            .overflow_y_scroll()
+            .track_scroll(&scroll)
+            .children(rows)
             .into_any_element()
     }
 
@@ -230,10 +224,16 @@ impl MonthView {
         else {
             return div().into_any_element();
         };
-        let date = issue.due_date.to_string();
+        let date = if is_english(&locale()) {
+            issue.due_date.format("%a, %b %-d, %Y").to_string()
+        } else {
+            let weekday = ["일", "월", "화", "수", "목", "금", "토"]
+                [issue.due_date.weekday().num_days_from_sunday() as usize];
+            format!("{} ({weekday})", issue.due_date.format("%Y년 %-m월 %-d일"))
+        };
         let fields = [
             ("state", tr("상태", "Status"), issue.state.as_str()),
-            ("team", tr("팀", "Team"), &issue.team.name),
+            ("due", tr("마감일", "Due date"), date.as_str()),
             (
                 "assignee",
                 tr("담당자", "Assignee"),
@@ -242,6 +242,7 @@ impl MonthView {
                     .as_ref()
                     .map_or(missing(), |v| v.name.as_str()),
             ),
+            ("team", tr("팀", "Team"), issue.team.name.as_str()),
             (
                 "project",
                 tr("프로젝트", "Project"),
@@ -250,7 +251,6 @@ impl MonthView {
                     .as_ref()
                     .map_or(missing(), |v| v.name.as_str()),
             ),
-            ("due", tr("마감일", "Due date"), date.as_str()),
         ];
         let label = if panel.failed {
             tr("다시 시도", "Retry")
@@ -271,9 +271,9 @@ impl MonthView {
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(16.))
-                    .px(px(20.))
-                    .pb(px(20.))
+                    .min_h_full()
+                    .gap(px(18.))
+                    .p(px(20.))
                     .child(
                         Type::Caption
                             .apply(div())
@@ -284,6 +284,8 @@ impl MonthView {
                     .child(
                         div()
                             .id("detail-title")
+                            .mt(px(-10.))
+                            .mb(px(10.))
                             .test_support()
                             .aria_label(issue.title.clone())
                             .text_size(px(20.))
@@ -296,14 +298,22 @@ impl MonthView {
                             .id(SharedString::from(format!("detail-{key}")))
                             .test_support()
                             .aria_label(value.to_owned())
+                            .flex()
+                            .items_start()
+                            .gap(px(GAP))
                             .child(
-                                Type::Caption
-                                    .apply(div())
+                                div()
+                                    .w(px(86.))
+                                    .flex_none()
                                     .text_color(colors.muted)
                                     .child(label),
                             )
-                            .child(div().child(value.to_owned()))
+                            .when(key == "state", |row| {
+                                row.child(status_dot(issue, colors, false).mt(px(6.)))
+                            })
+                            .child(div().flex_1().min_w_0().child(value.to_owned()))
                     }))
+                    .child(div().flex_1())
                     .when(panel.failed, |s| {
                         s.child(div().text_color(colors.error).child(tr(
                             "Linear에서 열 수 없습니다.",
@@ -312,16 +322,23 @@ impl MonthView {
                     })
                     .child(
                         control("panel-source", label, &source, colors)
+                            .p(px(0.))
+                            .rounded(px(10.))
+                            .hover(|s| s.bg(colors.subtle))
                             .on_click(cx.listener(|view, _, _, cx| view.open_source(cx)))
                             .child(
                                 Type::Button
                                     .apply(div())
                                     .rounded(px(8.))
-                                    .bg(colors.accent.fill)
-                                    .text_color(colors.accent.foreground)
-                                    .text_center()
-                                    .py(px(8.))
-                                    .child(label),
+                                    .border_1()
+                                    .border_color(colors.divider)
+                                    .flex()
+                                    .justify_center()
+                                    .items_center()
+                                    .gap(px(GAP))
+                                    .py(px(10.))
+                                    .child(label)
+                                    .child(Icon::new(IconName::ExternalLink).size(px(16.))),
                             ),
                     ),
             )
@@ -339,18 +356,29 @@ impl MonthView {
         let panel = self.grid.panel.as_ref().unwrap();
         let date = panel.date.to_string();
         let detail = panel.detail.is_some();
+        let count = self.board.on_day(panel.date).len();
+        let count_label = if is_english(&locale()) {
+            format!("· {count} {}", if count == 1 { "issue" } else { "issues" })
+        } else {
+            format!("· {count}건")
+        };
         let header = div()
             .flex()
             .items_center()
             .flex_none()
-            .p(px(12.))
+            .px(px(16.))
+            .py(px(10.))
+            .border_b_1()
+            .border_color(colors.divider)
             .gap(px(6.))
             .when(detail && panel.via_list, |s| {
                 s.child(
                     control("panel-back", tr("뒤로", "Back"), &back, colors)
+                        .p(px(6.))
+                        .rounded(px(6.))
                         .hover(|s| s.bg(colors.subtle))
                         .on_click(cx.listener(|view, _, window, cx| view.back(window, cx)))
-                        .child(div().w(px(28.)).text_center().child("←")),
+                        .child(Icon::new(IconName::ChevronLeft).size(px(18.))),
                 )
             })
             .child(
@@ -359,14 +387,25 @@ impl MonthView {
                     .id("panel-date")
                     .test_support()
                     .aria_label(date.clone())
-                    .flex_1()
+                    .flex_none()
                     .child(date),
             )
             .child(
+                Type::Caption
+                    .apply(div())
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(colors.muted)
+                    .child(count_label),
+            )
+            .child(
                 control("panel-close", tr("닫기", "Close"), &close, colors)
+                    .p(px(6.))
+                    .rounded(px(6.))
                     .hover(|s| s.bg(colors.subtle))
                     .on_click(cx.listener(|view, _, window, cx| view.close_panel(window, cx)))
-                    .child(div().w(px(28.)).text_center().child("×")),
+                    .child(Icon::new(IconName::Close).size(px(18.))),
             );
         div()
             .id("day-panel")
@@ -404,7 +443,9 @@ impl MonthView {
             .bg(colors.surface)
             .border_l_1()
             .border_color(colors.divider)
-            .when(self.grid.overlay, |s| s.absolute().right_0().top_0())
+            .when(self.grid.overlay, |s| {
+                s.absolute().right_0().top_0().shadow_lg()
+            })
             .child(header)
             .child(if detail {
                 self.detail(colors, cx)
