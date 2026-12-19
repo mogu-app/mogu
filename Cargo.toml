@@ -5,6 +5,7 @@ members = [
     "crates/mogu-core",
     "crates/mogu-desktop",
     "crates/mogu-linear",
+    "crates/mogu-oauth",
     "crates/mogu-platform",
 ]
 

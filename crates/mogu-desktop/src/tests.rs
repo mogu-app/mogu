@@ -259,9 +259,11 @@ fn today_selection_and_keyboard_ring_survive_theme_changes(cx: &mut TestAppConte
                 let button = window.find("today").bounds().scale(scale);
                 let quads = window.painted_quads();
                 let filled = |q: &Quad| q.background.as_solid() == Some(colors.accent.fill.into());
-                assert!(quads.iter().any(|q| filled(q)
-                    && button.contains(&q.bounds.center())
-                    && q.bounds.size.height == px(BUTTON).scale(scale)));
+                assert!(
+                    !quads
+                        .iter()
+                        .any(|q| filled(q) && button.contains(&q.bounds.center()))
+                );
                 let circle = quads
                     .iter()
                     .find(|q| {
@@ -318,21 +320,8 @@ fn system_follows_os_while_explicit_modes_and_accents_stay_fixed() {
 
 #[test]
 fn contrast_and_non_accent_roles_are_preserved() {
-    use gpui_kit::{Rgba, WindowAppearance};
-    fn luminance(rgb: Rgba) -> f32 {
-        let linear = |v: f32| {
-            if v <= 0.04045 {
-                v / 12.92
-            } else {
-                ((v + 0.055) / 1.055).powf(2.4)
-            }
-        };
-        0.2126 * linear(rgb.r) + 0.7152 * linear(rgb.g) + 0.0722 * linear(rgb.b)
-    }
-    let contrast = |a, b| {
-        let (a, b) = (luminance(a), luminance(b));
-        (a.max(b) + 0.05) / (a.min(b) + 0.05)
-    };
+    use super::theme::contrast;
+    use gpui_kit::WindowAppearance;
     for system in [WindowAppearance::Light, WindowAppearance::Dark] {
         let base = Mode::System.resolve(system, Accent::default());
         for accent in ACCENTS {
@@ -413,6 +402,93 @@ fn long_labels_fit_the_shared_button(cx: &mut TestAppContext) {
                 let size = button.bounds().size;
                 assert_eq!(size.height, px(BUTTON));
                 assert!(size.width > px(200.) && size.width < px(640.));
+            }
+        }
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn holiday_and_issue_contrast_on_painted_day_backgrounds(cx: &mut TestAppContext) {
+    use super::theme::contrast;
+
+    fn background(
+        window: &gpui_kit::Window,
+        date: Date,
+        selected: bool,
+        p: super::Palette,
+    ) -> gpui_kit::Rgba {
+        let cell = window.find(date.num_days_from_ce());
+        assert_eq!(cell.selected(), Some(selected));
+        let scale = window.scale_factor();
+        let bounds = cell.bounds().scale(scale);
+        let quads = window.painted_quads();
+        if selected {
+            assert!(quads.iter().any(|q| {
+                q.bounds == bounds.inset(px(4.).scale(scale))
+                    && q.border_color == p.accent.stroke.into()
+            }));
+        }
+
+        // Composite every painted layer inside the cell, away from the borders.
+        let center = bounds.center();
+        quads
+            .iter()
+            .filter(|q| q.bounds.contains(&center) && q.content_mask.bounds.contains(&center))
+            .filter_map(|q| q.background.as_solid())
+            .fold(p.surface, |bg, layer| bg.blend(layer.into()))
+    }
+
+    let christmas = Date::from_ymd_opt(2026, 12, 25).unwrap();
+    let new_year = Date::from_ymd_opt(2027, 1, 1).unwrap();
+    let (handle, view) = open(cx, christmas);
+    cx.simulate_window_resize(handle, size(px(1100.), px(740.)));
+    cx.update_window(handle, |_, window, cx| {
+        for mode in [Mode::Light, Mode::Dark] {
+            for accent in ACCENTS {
+                let p = mode.resolve(window.appearance(), accent);
+                for (date, inks) in [
+                    (new_year, [p.adjacent_text, p.adjacent_holiday].as_slice()),
+                    (christmas, [p.text, p.muted, p.holiday].as_slice()),
+                ] {
+                    let id = date.num_days_from_ce();
+                    view.update(cx, |view, cx| {
+                        view.mode = mode;
+                        view.accent = accent;
+                        view.calendar.selected = None;
+                        cx.notify();
+                    });
+                    for selected in [false, true] {
+                        if selected {
+                            window.click(id, cx);
+                        }
+                        for hovered in [false, true] {
+                            if hovered {
+                                window.hover(id, cx);
+                            } else {
+                                window.hover("previous", cx);
+                            }
+                            let bg = background(window, date, selected, p);
+                            let expected = match (date == new_year, hovered, selected) {
+                                (true, false, _) => p.adjacent,
+                                (false, true, _) => p.subtle,
+                                (false, false, true) => p.surface.blend(p.accent.fill.alpha(0.06)),
+                                _ => p.surface,
+                            };
+                            let case = format!(
+                                "{date} {mode:?} {accent:?} selected={selected} hovered={hovered}"
+                            );
+                            assert!(
+                                contrast(bg, expected) < 1.001,
+                                "{case}: {bg:?} vs {expected:?}"
+                            );
+                            for &ink in inks {
+                                let ratio = contrast(ink, bg);
+                                assert!(ratio >= 4.5, "{case}: {ink:?} on {bg:?}: {ratio}");
+                            }
+                        }
+                    }
+                }
             }
         }
     })

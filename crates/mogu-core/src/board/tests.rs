@@ -36,6 +36,8 @@ fn issue(id: &str, identifier: &str, assignee: Option<&str>, project: Option<&st
         assignee: assignee.map(named),
         project: project.map(named),
         state: "Active".into(),
+        state_id: Some("active".into()),
+        state_color: None,
         url: "https://example.invalid".into(),
     }
 }

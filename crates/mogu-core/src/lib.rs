@@ -7,7 +7,10 @@ pub mod board;
 pub use board::{Board, UNASSIGNED};
 
 mod model;
-pub use model::{Filters, Identity, Issue, LoadError, Named, RequestKey};
+pub use model::{
+    CreateIssue, Filters, Identity, Issue, LoadError, Named, RequestKey, TeamOptions,
+    WorkflowState, workflow_color,
+};
 
 pub struct Calendar {
     pub month: Month,
@@ -45,6 +48,23 @@ impl Calendar {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn workflow_swatches_are_opaque_rgb_only() {
+        assert_eq!(workflow_color("#Aabb01"), Some(0xaabb01));
+        assert_eq!(workflow_color("#000000"), Some(0));
+        for invalid in [
+            "",
+            "ABCDEF",
+            "#fff",
+            "#+12345",
+            "#ffee00ff",
+            "#ffxxff",
+            "#한글",
+        ] {
+            assert_eq!(workflow_color(invalid), None);
+        }
+    }
 
     #[test]
     fn navigation_clears_selection_and_today_uses_the_current_local_date() {

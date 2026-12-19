@@ -5,11 +5,16 @@ use mogu_core::{Identity, Issue, LoadError, Named};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, HashSet},
-    sync::OnceLock,
+    sync::{
+        OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 use zeroize::Zeroizing;
 
 use crate::transport::{Transport, http};
+mod edit;
+pub use edit::EditError;
 
 const IDENTITY: &str = "query Identity { viewer { id name } organization { id name } }";
 const ISSUES: &str = r#"query Calendar($first: TimelessDateOrDuration!, $last: TimelessDateOrDuration!, $after: String) {
@@ -19,7 +24,7 @@ const ISSUES: &str = r#"query Calendar($first: TimelessDateOrDuration!, $last: T
          filter: { dueDate: { gte: $first, lte: $last } }) {
     nodes {
       id identifier title dueDate url
-      state { name }
+      state { id name color }
       team { id name }
       assignee { id name }
       project { id name }
@@ -28,9 +33,18 @@ const ISSUES: &str = r#"query Calendar($first: TimelessDateOrDuration!, $last: T
   }
 }"#;
 
-/// One immutable personal key per connection. Reuse the same client across reads.
+/// Use the actual grant returned by Linear, never the requested scope.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum OAuthAccess {
+    ReadOnly,
+    Issues,
+}
+
+/// The credential and its grant are fixed for the lifetime of a connection.
 pub struct LinearClient {
     key: Zeroizing<String>,
+    grant: Option<OAuthAccess>,
+    disconnected: AtomicBool,
     account: OnceLock<Identity>,
     send: Transport,
 }
@@ -44,6 +58,8 @@ impl LinearClient {
     ) -> Self {
         Self {
             key: Zeroizing::new("fixture".into()),
+            grant: None,
+            disconnected: AtomicBool::new(false),
             account: OnceLock::new(),
             send: Box::new(move |request| {
                 let payload =
@@ -59,14 +75,44 @@ impl LinearClient {
     pub fn new(key: Zeroizing<String>) -> Self {
         Self {
             key,
+            grant: None,
+            disconnected: AtomicBool::new(false),
             account: OnceLock::new(),
             send: http(),
         }
     }
 
+    pub fn oauth(token: Zeroizing<String>, access: OAuthAccess) -> Self {
+        Self {
+            grant: Some(access),
+            ..Self::new(token)
+        }
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn offline_oauth(
+        access: OAuthAccess,
+        respond: impl Fn(Value) -> Result<Value, LoadError> + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            grant: Some(access),
+            ..Self::offline(respond)
+        }
+    }
+
+    pub fn can_edit(&self) -> bool {
+        self.grant == Some(OAuthAccess::Issues) && !self.disconnected.load(Ordering::Acquire)
+    }
+
+    /// Invalidate every Arc to this session, including in-flight edit prechecks.
+    /// Requests already submitted to the server cannot be recalled.
+    pub fn disconnect(&self) {
+        self.disconnected.store(true, Ordering::Release);
+    }
+
     /// Verify the current account and pin its IDs for the life of this client.
     pub fn identity(&self) -> Result<Identity, LoadError> {
-        let data = self.read(IDENTITY, json!({}))?;
+        let data = self.execute(IDENTITY, json!({}))?;
         let identity = Identity {
             viewer: named(&data["viewer"])?,
             workspace: named(&data["organization"])?,
@@ -107,7 +153,7 @@ impl LinearClient {
             if !current() {
                 return Ok(None);
             }
-            let data = self.read(
+            let data = self.execute(
                 ISSUES,
                 json!({"first": first, "last": last, "after": after}),
             )?;
@@ -128,7 +174,7 @@ impl LinearClient {
                 return Err(InvalidResponse);
             }
             for node in nodes {
-                if let Some(issue) = issue(node, range)? {
+                if let Some(issue) = issue(node, Some(range))? {
                     issues.insert(issue.id.clone(), issue);
                 } else {
                     issues.remove(required(node, "id")?);
@@ -140,10 +186,17 @@ impl LinearClient {
         }
     }
 
-    fn read(&self, query: &'static str, variables: Value) -> Result<Value, LoadError> {
-        crate::transport::read(
+    fn execute(&self, query: &'static str, variables: Value) -> Result<Value, LoadError> {
+        if self.disconnected.load(Ordering::Acquire) {
+            return Err(Unauthorized);
+        }
+        if !query.trim_start().starts_with("query ") && !self.can_edit() {
+            return Err(LoadError::Forbidden);
+        }
+        crate::transport::execute(
             &self.send,
             &self.key,
+            self.grant.is_some(),
             json!({"query":query,"variables":variables}),
         )
     }
@@ -180,7 +233,7 @@ fn optional(node: &Value, key: &str) -> Result<Option<Named>, LoadError> {
     }
 }
 
-fn issue(node: &Value, range: DateRange) -> Result<Option<Issue>, LoadError> {
+fn issue(node: &Value, range: Option<DateRange>) -> Result<Option<Issue>, LoadError> {
     let id = required(node, "id")?;
     let identifier = required(node, "identifier")?;
     let title = required(node, "title")?;
@@ -197,7 +250,7 @@ fn issue(node: &Value, range: DateRange) -> Result<Option<Issue>, LoadError> {
     }
     let due_date = parse_due_date(Some(required(node, "dueDate")?))
         .map_err(|_| InvalidResponse)?
-        .filter(|date| range.contains(*date))
+        .filter(|date| range.is_none_or(|r| r.contains(*date)))
         .ok_or(InvalidResponse)?;
     Ok(Some(Issue {
         id: id.into(),
@@ -205,6 +258,10 @@ fn issue(node: &Value, range: DateRange) -> Result<Option<Issue>, LoadError> {
         title: title.into(),
         due_date,
         state: state.into(),
+        state_id: required(&node["state"], "id").ok().map(String::from),
+        state_color: node["state"]["color"]
+            .as_str()
+            .and_then(mogu_core::workflow_color),
         team,
         assignee,
         project,

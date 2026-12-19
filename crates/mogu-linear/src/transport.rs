@@ -5,6 +5,7 @@ use ureq::{
     Agent, Body,
     http::{HeaderMap, HeaderValue, Request, Response, header},
 };
+use zeroize::Zeroizing;
 
 const MAX_BYTES: u64 = 4 * 1024 * 1024;
 pub(super) type Transport =
@@ -21,11 +22,23 @@ pub(super) fn http() -> Transport {
     Box::new(move |request| agent.run(request).map_err(|_| Network))
 }
 
-pub(super) fn read(send: &Transport, key: &str, payload: Value) -> Result<Value, LoadError> {
+pub(super) fn execute(
+    send: &Transport,
+    key: &str,
+    bearer: bool,
+    payload: Value,
+) -> Result<Value, LoadError> {
     if key.is_empty() || !key.bytes().all(|byte| byte.is_ascii_graphic()) {
         return Err(Unauthorized);
     }
-    let mut auth = HeaderValue::from_str(key).map_err(|_| Unauthorized)?;
+    let authorization;
+    let value = if bearer {
+        authorization = Zeroizing::new(format!("Bearer {key}"));
+        authorization.as_str()
+    } else {
+        key
+    };
+    let mut auth = HeaderValue::from_str(value).map_err(|_| Unauthorized)?;
     auth.set_sensitive(true);
     let request = Request::post("https://api.linear.app/graphql")
         .header(header::AUTHORIZATION, auth)
@@ -56,8 +69,21 @@ pub(super) fn read(send: &Transport, key: &str, payload: Value) -> Result<Value,
         })?;
     let mut envelope: Value = serde_json::from_slice(&bytes).map_err(|_| InvalidResponse)?;
     if let Some(errors) = envelope.get("errors") {
+        let errors = errors.as_array().ok_or(InvalidResponse)?;
+        // A resolver for a nested response field can fail *after* a write.
+        // Treat partial results as uncertain even for a field-level denial.
+        if payload["query"]
+            .as_str()
+            .is_some_and(|q| q.trim_start().starts_with("mutation "))
+            && (!envelope["data"].is_null()
+                || errors
+                    .iter()
+                    .any(|e| e["path"].as_array().is_some_and(|path| path.len() > 1)))
+        {
+            return Err(InvalidResponse);
+        }
         let mut failure = InvalidResponse;
-        for error in errors.as_array().ok_or(InvalidResponse)? {
+        for error in errors {
             let ext = &error["extensions"];
             for label in [&ext["code"], &ext["type"]] {
                 match label.as_str() {

@@ -43,6 +43,30 @@ struct Panel {
     failed: bool,
 }
 
+fn status_dot(issue: &Issue, colors: Palette, adjacent: bool) -> Div {
+    let background = if adjacent {
+        colors.adjacent
+    } else {
+        colors.surface
+    };
+    let mut fill = issue
+        .state_color
+        .filter(|rgb| *rgb <= 0xffffff)
+        .map(rgb)
+        .unwrap_or(colors.muted);
+    if adjacent {
+        fill = background.blend(Rgba { a: 0.65, ..fill });
+    }
+    div()
+        .size(px(8.))
+        .flex_none()
+        .rounded_full()
+        .bg(fill)
+        .when(theme::contrast(fill, background) < 3., |dot| {
+            dot.border_1().border_color(colors.muted)
+        })
+}
+
 impl Grid {
     fn issue_row(
         &self,
@@ -52,14 +76,14 @@ impl Grid {
         key: String,
         colors: Palette,
         cx: &mut Context<MonthView>,
-    ) -> impl IntoElement + use<> {
+    ) -> impl IntoElement + ParentElement + use<> {
         let handle = self.focus[&key].clone().tab_stop(!self.overlay);
         let current = self.month.is_some_and(|m| m.contains(date));
         let selected = issue
             .is_some_and(|i| self.panel.as_ref().and_then(|p| p.detail.as_ref()) == Some(&i.id));
         let label = issue.map_or_else(
             || more(hidden, is_english(&locale())),
-            |i| format!("{} {}", i.identifier, i.title),
+            |i| format!("{} {} · {}", i.identifier, i.title, i.state),
         );
         let id = issue.map(|i| i.id.clone());
 
@@ -81,23 +105,19 @@ impl Grid {
             .border_2()
             .border_color(transparent_black())
             .rounded(px(6.))
-            .bg(if current {
-                colors.subtle
-            } else {
-                colors.adjacent
-            })
             .text_color(if current {
                 colors.text
             } else {
                 colors.adjacent_text
             })
-            .hover(|s| s.bg(colors.divider))
+            .hover(|s| s.bg(colors.subtle))
             .focus_visible(|s| s.border_color(colors.focus))
             .when(selected, |s| {
                 s.font_weight(FontWeight::BOLD).child(
                     div()
                         .absolute()
                         .left(px(-2.))
+                        .rounded_full()
                         .h(px(20.))
                         .w(px(3.))
                         .bg(colors.accent.stroke),
@@ -108,21 +128,27 @@ impl Grid {
                 view.enter_day(date, key.clone(), id.clone(), window, cx);
             }));
         row = if let Some(i) = issue {
-            row.child(
-                div()
-                    .flex_none()
-                    .font_features(tabular())
-                    .when(current, |s| s.text_color(colors.muted))
-                    .child(i.identifier.clone()),
-            )
-            .child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .child(i.title.replace(['\r', '\n'], " ")),
-            )
+            let state = i.state.clone();
+            row.tooltip(move |window, cx| Tooltip::new(state.clone()).build(window, cx))
+                .child(status_dot(i, colors, !current))
+                .child(
+                    div()
+                        .flex_none()
+                        .font_features(tabular())
+                        .when(current, |s| s.text_color(colors.muted))
+                        .child(i.identifier.clone()),
+                )
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(px(13.))
+                        .child(i.title.replace(['\r', '\n'], " ")),
+                )
         } else {
-            row.child(label)
+            row.pl(px(18.))
+                .when(current, |s| s.text_color(colors.muted))
+                .child(label)
         };
 
         row
@@ -148,7 +174,7 @@ fn tabular() -> FontFeatures {
 }
 
 fn min_width(days: &[Vec<&Issue>], window: &Window) -> u32 {
-    let measure = |text: &str| {
+    let measure = |text: &str, size| {
         let mut run = window.text_style().to_run(text.len());
         run.font = theme::system_font();
         run.font.features = tabular();
@@ -156,19 +182,19 @@ fn min_width(days: &[Vec<&Issue>], window: &Window) -> u32 {
         f32::from(
             window
                 .text_system()
-                .shape_line(text.to_owned().into(), px(12.), &[run], None)
+                .shape_line(text.to_owned().into(), px(size), &[run], None)
                 .width,
         )
     };
-    let title = measure("한글…").max(measure("Win…"));
+    let title = measure("한글…", 13.).max(measure("Win…", 13.));
     let longest = days
         .iter()
         .flatten()
-        .map(|issue| measure(&issue.identifier.replace(['\r', '\n'], " ")))
+        .map(|issue| measure(&issue.identifier.replace(['\r', '\n'], " "), 12.))
         .fold(0., f32::max);
     let count = days.iter().map(Vec::len).max().unwrap_or_default();
-    let overflow = measure(&more(count, true)).max(measure(&more(count, false)));
-    MIN_CELL_WIDTH.max((longest + title + 31.).max(overflow + 25.).ceil() as u32)
+    let overflow = measure(&more(count, true), 12.).max(measure(&more(count, false), 12.));
+    MIN_CELL_WIDTH.max((longest + title + 45.).max(overflow + 39.).ceil() as u32)
 }
 
 impl MonthView {
@@ -264,7 +290,28 @@ impl MonthView {
                 }
                 keys.insert(key.clone());
                 let row = self.grid.issue_row(date, issue, hidden, key, colors, cx);
-                items.push(row);
+                let hint = issue.filter(|_| handle.is_focused(window) && !self.grid.overlay);
+                items.push(row.when_some(hint, |row, i| {
+                    row.child(deferred(
+                        anchored()
+                            .offset(point(px(0.), px(26.)))
+                            .snap_to_window_with_margin(px(GAP))
+                            .child(
+                                Type::Caption
+                                    .apply(div())
+                                    .id("focused-status")
+                                    .test_support()
+                                    .aria_label(i.state.clone())
+                                    .max_w(px(280.))
+                                    .px(px(10.))
+                                    .py(px(5.))
+                                    .rounded(px(6.))
+                                    .bg(colors.text)
+                                    .text_color(colors.surface)
+                                    .child(i.state.clone()),
+                            ),
+                    ))
+                }));
             }
             if self.day_focus[index].is_focused(window) {
                 focused = Some(index)
@@ -324,7 +371,7 @@ impl MonthView {
             .apply(div())
             .flex()
             .py(px(GAP))
-            .bg(colors.subtle)
+            .bg(colors.surface)
             .text_color(colors.muted)
             .children(
                 (if is_english(&language) {
@@ -337,7 +384,7 @@ impl MonthView {
                 .map(|(i, name)| {
                     div()
                         .flex_1()
-                        .text_center()
+                        .pl(px(14.))
                         .when(i == 0, |s| s.text_color(colors.holiday))
                         .child(name)
                 }),
@@ -435,7 +482,6 @@ impl MonthView {
         colors: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let occupied = !self.board.on_day(date).is_empty();
         let current = self.calendar.month.contains(date);
         let selected = self.calendar.selected == Some(date);
         let is_today = date == local_date;
@@ -468,6 +514,7 @@ impl MonthView {
             .justify_center()
             .size(px(DAY))
             .flex_none()
+            .when(!is_today, |s| s.justify_start().pl(px(4.)))
             .when(!current && !is_today, |s| s.font_weight(FontWeight::NORMAL))
             .when(is_today, |s| {
                 s.rounded_full()
@@ -516,7 +563,10 @@ impl MonthView {
             colors,
         )
         .aria_selected(selected)
-        .when(occupied, |s| s.p(px(0.)))
+        // Hover replaces the tint so the two backgrounds never stack behind text.
+        .when(current && selected, |s| {
+            s.bg(colors.accent.fill.alpha(0.06))
+        })
         .when(!current, |s| s.bg(colors.adjacent))
         .hover(|s| {
             s.bg(if current {
