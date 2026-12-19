@@ -221,7 +221,7 @@ impl Render for MonthView {
         }
         let language = locale();
         let (title, label) = month_heading(self.calendar.month.first(), &language);
-        let compact = window.viewport_size().width < px(880.);
+        let compact = window.viewport_size().width < px(980.);
         let toolbar = div()
             .flex()
             .items_center()
@@ -257,7 +257,7 @@ impl Render for MonthView {
             .when(self.board.identity().is_some(), |row| {
                 row.child(self.sync_bar(compact, colors, cx))
             })
-            .child(self.account_control(compact, colors, cx));
+            .child(self.account_control(colors, cx));
 
         Type::Body
             .apply(div().font(theme::system_font()))
@@ -268,8 +268,19 @@ impl Render for MonthView {
             .text_color(colors.text)
             .child(toolbar)
             .when(self.board.identity().is_some(), |s| {
-                s.child(self.filter_bar(window, colors, cx))
-                    .child(self.status(colors, cx))
+                s.when(compact, |s| {
+                    s.child(
+                        div()
+                            .flex()
+                            .px(px(20.))
+                            .pb(px(6.))
+                            .flex_none()
+                            .child(self.scope_bar(colors, cx)),
+                    )
+                })
+                .child(self.filter_bar(window, colors, cx))
+                .child(div().flex_none().h(px(1.)).bg(colors.divider))
+                .child(self.status(colors, cx))
             })
             .child(self.render_grid(window, colors, cx))
             .children(self.compose_layer(window, colors, cx))

@@ -6,7 +6,7 @@ use gpui_kit::{
 };
 use mogu_core::UNASSIGNED;
 
-fn open(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<MonthView>) {
+fn collapsed(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<MonthView>) {
     cx.update(|cx| {
         gpui_kit::init(cx);
         gpui_kit::component::set_locale("ko");
@@ -29,6 +29,56 @@ fn open(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<MonthView>) {
     })
 }
 
+fn open(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<MonthView>) {
+    let (handle, view) = collapsed(cx);
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        w.click("filter-toggle", cx);
+    })
+    .unwrap();
+    (handle, view)
+}
+
+#[gpui_kit::test]
+fn toolbar_keeps_conditions_and_restores_keyboard_focus(cx: &mut TestAppContext) {
+    let (handle, view) = collapsed(cx);
+    let label = "필터";
+    for width in [640., 980.] {
+        cx.simulate_window_resize(handle, size(px(width), px(600.)));
+        cx.update_window(handle, |_, w, cx| {
+            w.render_frame(cx);
+            let toggle = w.find("filter-toggle");
+            assert!(w.try_find("filter-team").is_none());
+            assert_eq!(toggle.label(), Some(label));
+            let next = w.find("next").bounds();
+            assert_eq!(toggle.bounds().top() >= next.bottom(), width < 980.);
+            assert!(toggle.bounds().right() <= px(width));
+            if width >= 980. {
+                assert!(w.find("updated").bounds().right() <= w.find("mine").bounds().left());
+                assert!(toggle.bounds().right() <= w.find("refresh").bounds().left());
+            }
+            w.click("filter-toggle", cx);
+            assert_eq!(w.find("filter-team").focused(), Some(true));
+            w.press("enter", cx);
+            w.click(option(0), cx);
+            w.press("escape", cx);
+            assert!(w.try_find("filter-menu").is_none());
+            assert_eq!(w.find("filter-team").focused(), Some(true));
+            w.press("escape", cx);
+            assert!(w.try_find("filter-team").is_none());
+            let toggle = w.find("filter-toggle");
+            assert_eq!(toggle.focused(), Some(true));
+            assert_eq!(toggle.label(), Some(format!("{label} · 1").as_str()));
+            assert_eq!(view.read(cx).board.filters().teams.len(), 1);
+            w.press("space", cx);
+            w.click("filter-reset", cx);
+            w.click("filter-toggle", cx);
+            assert!(view.read(cx).board.filters().teams.is_empty());
+        })
+        .unwrap();
+    }
+}
+
 fn option(index: usize) -> (&'static str, usize) {
     ("filter-option", index)
 }
@@ -44,7 +94,10 @@ fn combines_projects_and_team_without_refreshing(cx: &mut TestAppContext) {
         let button = w.find("filter-project").bounds();
         let menu = w.find("filter-menu").bounds();
         assert!(button.top() > w.find("mine").bounds().top());
-        assert!(menu.top() > button.bottom(), "{menu:?} {button:?}");
+        assert!(
+            menu.top() > button.bottom() && menu.top() <= button.bottom() + px(8.),
+            "{menu:?} {button:?}"
+        );
         assert!(menu.left() >= px(8.) && menu.right() <= px(632.) && menu.bottom() <= px(432.));
         assert_eq!(w.find(option(0)).focused(), Some(true));
         w.press("space", cx);
@@ -80,6 +133,7 @@ fn combines_projects_and_team_without_refreshing(cx: &mut TestAppContext) {
         });
         w.render_frame(cx);
         assert_eq!(view.read(cx).board.count(month), 3);
+        w.click("filter-toggle", cx);
         w.click("filter-project", cx);
         assert_eq!(w.find(option(1)).selected(), Some(true));
         w.click(option(0), cx);
@@ -148,6 +202,8 @@ fn unavailable_selection_can_be_removed_and_session_change_closes_menu(cx: &mut 
         });
         w.render_frame(cx);
         assert!(w.try_find("filter-menu").is_none());
+        assert!(w.try_find("filter-assignee").is_none());
+        w.click("filter-toggle", cx);
         w.click("filter-assignee", cx);
         assert!(w.find(option(0)).label().unwrap().contains("Other"));
         assert!(w.try_find(option(2)).is_none());
@@ -177,7 +233,13 @@ fn duplicate_names_and_keyboard_scrolling_at_minimum_size(cx: &mut TestAppContex
         w.render_frame(cx);
         w.click("filter-project", cx);
         let list = w.find("filter-list").bounds();
-        assert!(w.find("filter-menu").bounds().bottom() <= px(432.));
+        assert!(
+            w.find("filter-menu").bounds().bottom() <= px(432.),
+            "{:?} {:?} {:?}",
+            w.find("filter-project").bounds(),
+            w.find("filter-menu").bounds(),
+            list
+        );
         for _ in 0..15 {
             w.press("down", cx);
         }
@@ -274,7 +336,7 @@ fn selected_row_keeps_focus_and_accent_across_themes(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn first_response_keeps_unassigned_focused_and_visible(cx: &mut TestAppContext) {
-    let (handle, view) = open(cx);
+    let (handle, view) = collapsed(cx);
     cx.update_window(handle, |_, w, cx| {
         let key = view.update(cx, |v, _| {
             let epoch = v.board.begin_session();
@@ -282,6 +344,7 @@ fn first_response_keeps_unassigned_focused_and_visible(cx: &mut TestAppContext) 
             v.board.request(v.calendar.month.range()).unwrap()
         });
         w.render_frame(cx);
+        w.click("filter-toggle", cx);
         w.click("filter-project", cx);
         assert_eq!(w.find(option(0)).focused(), Some(true));
         assert_eq!(w.find(option(0)).label().unwrap(), "미지정");

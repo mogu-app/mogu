@@ -8,6 +8,7 @@ mod smoke;
 mod source;
 #[cfg(test)]
 mod tests;
+mod transition;
 mod wheel;
 
 #[derive(Default)]
@@ -16,6 +17,8 @@ pub(super) struct Grid {
     wheel: wheel::Wheel,
     month: Option<mogu_calendar::Month>,
     epoch: u64,
+    // Writes belong to this session, independent of the visible month and panel.
+    pending_states: HashMap<String, std::sync::Arc<mogu_core::WorkflowState>>,
     panel: Option<Panel>,
     focus: HashMap<String, FocusHandle>,
     overlay: bool,
@@ -33,6 +36,7 @@ struct CellFocus {
 }
 
 struct Panel {
+    transition: transition::Transition,
     date: Date,
     entry: String,
     via_list: bool,
@@ -207,6 +211,11 @@ impl MonthView {
                 wheel: std::mem::take(&mut self.grid.wheel),
                 month: Some(self.calendar.month),
                 epoch: self.board.epoch(),
+                pending_states: if self.grid.epoch == self.board.epoch() {
+                    std::mem::take(&mut self.grid.pending_states)
+                } else {
+                    HashMap::new()
+                },
                 ..Default::default()
             };
             return;
@@ -477,7 +486,9 @@ impl MonthView {
                     .track_scroll(&self.grid.scroll)
                     .child(content),
             )
-            .when(open, |s| s.child(self.panel(area, colors, cx)))
+            .when(open, |s| {
+                s.child(self.panel(area, window.viewport_size(), colors, cx))
+            })
     }
 
     fn cell(

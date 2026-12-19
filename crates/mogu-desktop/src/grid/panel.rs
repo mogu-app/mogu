@@ -18,6 +18,7 @@ impl MonthView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.sync_picker_focus(window, cx);
         let Some(panel) = &self.grid.panel else {
             self.grid.panel_focus = None;
             return;
@@ -36,6 +37,9 @@ impl MonthView {
             return;
         }
         if let Some(PanelFocus { key, .. }) = &active {
+            if key == "panel-state" || key == "panel-action" {
+                panel.detail_scroll.scroll_to_item(2);
+            }
             if key == "panel-source" {
                 panel.detail_scroll.scroll_to_bottom();
             }
@@ -65,6 +69,7 @@ impl MonthView {
     ) {
         self.calendar.selected = Some(date);
         self.grid.panel = (!self.board.on_day(date).is_empty()).then(|| Panel {
+            transition: Default::default(),
             date,
             entry,
             via_list: detail.is_none(),
@@ -118,6 +123,7 @@ impl MonthView {
             && panel.via_list
             && let Some(id) = panel.detail.take()
         {
+            panel.transition = Default::default();
             panel.opening = None;
             panel.failed = false;
             if let Some(index) = self
@@ -214,7 +220,14 @@ impl MonthView {
             .into_any_element()
     }
 
-    fn detail(&mut self, colors: Palette, cx: &mut Context<Self>) -> AnyElement {
+    fn detail(
+        &mut self,
+        area: Size<Pixels>,
+        colors: Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let state = self.grid.handle("panel-state", cx);
+        let action = self.grid.handle("panel-action", cx);
         let source = self.grid.handle("panel-source", cx);
         let panel = self.grid.panel.as_ref().unwrap();
         let Some(issue) = panel
@@ -232,7 +245,6 @@ impl MonthView {
             format!("{} ({weekday})", issue.due_date.format("%Y년 %-m월 %-d일"))
         };
         let fields = [
-            ("state", tr("상태", "Status"), issue.state.as_str()),
             ("due", tr("마감일", "Due date"), date.as_str()),
             (
                 "assignee",
@@ -267,79 +279,80 @@ impl MonthView {
             .min_h_0()
             .overflow_y_scroll()
             .track_scroll(&panel.detail_scroll)
+            .flex()
+            .flex_col()
+            .gap(px(18.))
+            .p(px(20.))
+            .child(
+                Type::Caption
+                    .apply(div())
+                    .font_features(tabular())
+                    .text_color(colors.muted)
+                    .child(issue.identifier.clone()),
+            )
             .child(
                 div()
+                    .id("detail-title")
+                    .flex_none()
+                    .mt(px(-10.))
+                    .mb(px(10.))
+                    .test_support()
+                    .aria_label(issue.title.clone())
+                    .text_size(px(20.))
+                    .line_height(px(28.))
+                    .font_weight(FontWeight::BOLD)
+                    .child(issue.title.clone()),
+            )
+            .child(
+                panel
+                    .transition
+                    .render(issue, (&state, &action), area, colors, self, cx),
+            )
+            .children(fields.into_iter().map(|(key, label, value)| {
+                div()
+                    .id(SharedString::from(format!("detail-{key}")))
+                    .flex_none()
+                    .test_support()
+                    .aria_label(value.to_owned())
                     .flex()
-                    .flex_col()
-                    .min_h_full()
-                    .gap(px(18.))
-                    .p(px(20.))
+                    .items_start()
+                    .gap(px(GAP))
                     .child(
-                        Type::Caption
-                            .apply(div())
-                            .font_features(tabular())
+                        div()
+                            .w(px(86.))
+                            .flex_none()
                             .text_color(colors.muted)
-                            .child(issue.identifier.clone()),
+                            .child(label),
                     )
+                    .child(div().flex_1().min_w_0().child(value.to_owned()))
+            }))
+            .child(div().flex_1())
+            .when(panel.failed, |s| {
+                s.child(div().text_color(colors.error).child(tr(
+                    "Linear에서 열 수 없습니다.",
+                    "Could not open in Linear.",
+                )))
+            })
+            .child(
+                control("panel-source", label, &source, colors)
+                    .flex_none()
+                    .p(px(0.))
+                    .rounded(px(10.))
+                    .hover(|s| s.bg(colors.subtle))
+                    .on_click(cx.listener(|view, _, _, cx| view.open_source(cx)))
                     .child(
-                        div()
-                            .id("detail-title")
-                            .mt(px(-10.))
-                            .mb(px(10.))
-                            .test_support()
-                            .aria_label(issue.title.clone())
-                            .text_size(px(20.))
-                            .line_height(px(28.))
-                            .font_weight(FontWeight::BOLD)
-                            .child(issue.title.clone()),
-                    )
-                    .children(fields.into_iter().map(|(key, label, value)| {
-                        div()
-                            .id(SharedString::from(format!("detail-{key}")))
-                            .test_support()
-                            .aria_label(value.to_owned())
+                        Type::Button
+                            .apply(div())
+                            .rounded(px(8.))
+                            .border_1()
+                            .border_color(colors.divider)
                             .flex()
-                            .items_start()
+                            .justify_center()
+                            .items_center()
                             .gap(px(GAP))
-                            .child(
-                                div()
-                                    .w(px(86.))
-                                    .flex_none()
-                                    .text_color(colors.muted)
-                                    .child(label),
-                            )
-                            .when(key == "state", |row| {
-                                row.child(status_dot(issue, colors, false).mt(px(6.)))
-                            })
-                            .child(div().flex_1().min_w_0().child(value.to_owned()))
-                    }))
-                    .child(div().flex_1())
-                    .when(panel.failed, |s| {
-                        s.child(div().text_color(colors.error).child(tr(
-                            "Linear에서 열 수 없습니다.",
-                            "Could not open in Linear.",
-                        )))
-                    })
-                    .child(
-                        control("panel-source", label, &source, colors)
-                            .p(px(0.))
-                            .rounded(px(10.))
-                            .hover(|s| s.bg(colors.subtle))
-                            .on_click(cx.listener(|view, _, _, cx| view.open_source(cx)))
-                            .child(
-                                Type::Button
-                                    .apply(div())
-                                    .rounded(px(8.))
-                                    .border_1()
-                                    .border_color(colors.divider)
-                                    .flex()
-                                    .justify_center()
-                                    .items_center()
-                                    .gap(px(GAP))
-                                    .py(px(10.))
-                                    .child(label)
-                                    .child(Icon::new(IconName::ExternalLink).size(px(16.))),
-                            ),
+                            .py(px(10.))
+                            .child(label)
+                            .child(Icon::new(IconName::ExternalLink).size(px(16.))),
                     ),
             )
             .into_any_element()
@@ -348,6 +361,7 @@ impl MonthView {
     pub(super) fn panel(
         &mut self,
         area: Size<Pixels>,
+        viewport: Size<Pixels>,
         colors: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
@@ -409,6 +423,7 @@ impl MonthView {
             );
         div()
             .id("day-panel")
+            .on_key_down(cx.listener(|view, event, window, cx| view.state_key(event, window, cx)))
             .test_support()
             .occlude()
             .on_key_down(cx.listener(|view, e: &KeyDownEvent, _, cx| {
@@ -448,7 +463,7 @@ impl MonthView {
             })
             .child(header)
             .child(if detail {
-                self.detail(colors, cx)
+                self.detail(viewport, colors, cx)
             } else {
                 self.list(colors, cx)
             })

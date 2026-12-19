@@ -500,49 +500,38 @@ impl MonthView {
         cx.notify();
     }
 
-    pub(super) fn account_control(
-        &self,
-        compact: bool,
-        colors: Palette,
-        cx: &mut Context<Self>,
-    ) -> Div {
+    pub(super) fn account_control(&self, colors: Palette, cx: &mut Context<Self>) -> Div {
         let label = tr("환경설정", "Settings");
         let name = self
             .board
             .identity()
             .map(|i| format!("{} · {}", i.workspace.name, i.viewer.name))
             .unwrap_or_default();
-        div()
-            .flex()
-            .items_center()
-            .min_w_0()
-            .ml(px(GAP))
-            .gap(px(GAP))
-            .when(!compact, |row| {
-                row.child(
-                    Type::Caption
-                        .apply(div())
-                        .min_w_0()
-                        .truncate()
-                        .text_color(colors.muted)
-                        .child(name.clone()),
-                )
-            })
-            .child(
-                control("account", label, &self.access.secondary, colors)
-                    .when(!name.is_empty(), |s| {
-                        s.tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx))
-                    })
-                    .flex_none()
-                    .rounded(px(GAP))
-                    .hover(|s| s.bg(colors.subtle))
-                    .on_click(cx.listener(|view, _, window, cx| {
-                        view.access.step = Step::Settings;
-                        window.focus(&view.access.settings.close, cx);
-                        cx.notify();
-                    }))
-                    .child(Type::Button.apply(div()).p(px(GAP)).child(label)),
-            )
+        let hint = if name.is_empty() {
+            label.to_owned()
+        } else {
+            format!("{label} · {name}")
+        };
+        div().flex_none().child(
+            control("account", hint.clone(), &self.access.secondary, colors)
+                .tooltip(move |window, cx| Tooltip::new(hint.clone()).build(window, cx))
+                .flex_none()
+                .rounded(px(GAP))
+                .hover(|s| s.bg(colors.subtle))
+                .on_click(cx.listener(|view, _, window, cx| {
+                    view.access.step = Step::Settings;
+                    window.focus(&view.access.settings.close, cx);
+                    cx.notify();
+                }))
+                .child(
+                    div()
+                        .size(px(BUTTON))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(Icon::new(assets::IconName::Settings).size(px(18.))),
+                ),
+        )
     }
 
     fn cancel_disconnect(&mut self, window: &mut Window, cx: &mut Context<Self>) {

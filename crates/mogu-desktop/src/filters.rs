@@ -161,6 +161,8 @@ impl Menu {
 
 pub(super) struct FilterBar {
     scope: [FocusHandle; 2],
+    toggle: FocusHandle,
+    expanded: Option<u64>,
     triggers: [FocusHandle; 3],
     reset: FocusHandle,
     done: FocusHandle,
@@ -170,6 +172,8 @@ pub(super) struct FilterBar {
 impl FilterBar {
     pub fn new(cx: &mut Context<MonthView>) -> Self {
         Self {
+            expanded: None,
+            toggle: cx.focus_handle().tab_stop(true),
             scope: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
             triggers: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
             reset: cx.focus_handle().tab_stop(true),
@@ -245,23 +249,17 @@ fn face(label: SharedString, selected: bool, colors: Palette) -> Div {
 }
 
 impl MonthView {
-    pub(super) fn filter_bar(
-        &mut self,
-        window: &mut Window,
-        colors: Palette,
-        cx: &mut Context<Self>,
-    ) -> Div {
+    fn fold_filters(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.filters.menu = None;
+        self.filters.expanded = None;
+        window.focus(&self.filters.toggle, cx);
+        cx.notify();
+    }
+
+    pub(super) fn scope_bar(&self, colors: Palette, cx: &mut Context<Self>) -> Div {
         let Some(account) = self.board.identity() else {
             return div();
         };
-        if self.filters.menu.as_ref().is_some_and(|m| {
-            m.epoch != self.board.epoch()
-                || !(self.filters.done.is_focused(window)
-                    || self.filters.triggers[m.field as usize].is_focused(window)
-                    || m.rows.iter().any(|row| row.handle.is_focused(window)))
-        }) {
-            self.filters.menu = None;
-        }
         let filters = self.board.filters();
         let options = [
             (
@@ -271,7 +269,21 @@ impl MonthView {
             ),
             ("all", tr("전체 이슈", "All issues"), filters.is_all()),
         ];
-        let scope = div()
+        let expanded = self.filters.expanded == Some(self.board.epoch());
+        let count = filters.teams.len()
+            + filters.projects.len()
+            + if filters.is_mine(&account.viewer.id) {
+                0
+            } else {
+                filters.assignees.len()
+            };
+        let title = tr("필터", "Filters");
+        let label = if count > 0 {
+            format!("{title} · {count}")
+        } else {
+            title.to_owned()
+        };
+        div()
             .flex()
             .flex_none()
             .children(
@@ -280,7 +292,7 @@ impl MonthView {
                     .enumerate()
                     .map(|(i, (id, label, selected))| {
                         control(id, label, &self.filters.scope[i], colors)
-                            .min_w(px(96.))
+                            .flex_none()
                             .aria_selected(selected)
                             .aria_toggled(if selected {
                                 Toggled::True
@@ -302,12 +314,77 @@ impl MonthView {
                                 view.apply_filters(filters, window, cx);
                             }))
                             .child(
-                                face(label.into(), selected, colors)
-                                    .h(px(30.))
-                                    .justify_center(),
+                                Type::Button
+                                    .apply(div())
+                                    .flex()
+                                    .items_center()
+                                    .px(px(6.))
+                                    .h(px(BUTTON))
+                                    .border_b_2()
+                                    .border_color(if selected {
+                                        Hsla::from(colors.text)
+                                    } else {
+                                        transparent_black()
+                                    })
+                                    .text_color(if selected { colors.text } else { colors.muted })
+                                    .child(label),
                             )
                     }),
-            );
+            )
+            .items_center()
+            .child(div().mx(px(GAP)).w(px(1.)).h(px(16.)).bg(colors.divider))
+            .child(
+                control("filter-toggle", label.clone(), &self.filters.toggle, colors)
+                    .rounded(px(GAP))
+                    .aria_expanded(expanded)
+                    .when(expanded, |s| s.bg(colors.subtle))
+                    .hover(|s| s.bg(colors.subtle))
+                    .on_click(cx.listener(move |view, _, window, cx| {
+                        if expanded {
+                            view.fold_filters(window, cx);
+                        } else {
+                            view.filters.expanded = Some(view.board.epoch());
+                            window.focus(&view.filters.triggers[0], cx);
+                            cx.notify();
+                        }
+                    }))
+                    .child(
+                        Type::Button
+                            .apply(div())
+                            .flex()
+                            .items_center()
+                            .h(px(BUTTON))
+                            .px(px(6.))
+                            .gap(px(6.))
+                            .text_color(if count > 0 || expanded {
+                                colors.text
+                            } else {
+                                colors.muted
+                            })
+                            .child(Icon::new(assets::IconName::Settings2).size(px(16.)))
+                            .child(label),
+                    ),
+            )
+    }
+
+    pub(super) fn filter_bar(
+        &mut self,
+        window: &mut Window,
+        colors: Palette,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        if self.filters.expanded != Some(self.board.epoch()) {
+            self.filters.menu = None;
+            return div();
+        }
+        if self.filters.menu.as_ref().is_some_and(|m| {
+            m.epoch != self.board.epoch()
+                || !(self.filters.done.is_focused(window)
+                    || self.filters.triggers[m.field as usize].is_focused(window)
+                    || m.rows.iter().any(|row| row.handle.is_focused(window)))
+        }) {
+            self.filters.menu = None;
+        }
         let reset = tr("전체 초기화", "Reset all");
         let mut bar = div()
             .flex()
@@ -315,10 +392,17 @@ impl MonthView {
             .flex_wrap()
             .px(px(20.))
             .pb(px(6.))
-            .border_b_1()
-            .border_color(colors.divider)
             .items_center()
-            .child(scope);
+            .on_key_down(cx.listener(|view, e: &KeyDownEvent, window, cx| {
+                if e.keystroke.key == "escape"
+                    && !e.prefer_character_input
+                    && !e.keystroke.modifiers.modified()
+                    && view.filters.menu.is_none()
+                {
+                    view.fold_filters(window, cx);
+                    cx.stop_propagation();
+                }
+            }));
         for field in [Field::Team, Field::Assignee, Field::Project] {
             bar = bar.child(self.dropdown(field, window, colors, cx));
         }
@@ -411,9 +495,9 @@ impl MonthView {
             cx.notify();
         }))
         .child(
-            face(label, !selected.is_empty(), colors)
+            face(label, !selected.is_empty() && !mine, colors)
                 .h(px(30.))
-                .when(selected.is_empty(), |s| s.bg(colors.subtle))
+                .when(selected.is_empty() || mine, |s| s.bg(colors.subtle))
                 .child(div().flex_1())
                 .child(Icon::new(IconName::ChevronDown).size(px(14.))),
         );
@@ -439,7 +523,7 @@ impl MonthView {
             .child(
                 deferred(
                     anchored()
-                        .offset(point(px(4.), px(40.)))
+                        .offset(point(px(4.), px(4.)))
                         .snap_to_window_with_margin(px(GAP))
                         .child(menu),
                 )

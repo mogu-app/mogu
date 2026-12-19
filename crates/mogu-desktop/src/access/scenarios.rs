@@ -475,6 +475,7 @@ fn grid_filters_and_original_share_the_same_snapshot(cx: &mut TestAppContext) {
         w.click("list-APP-3", cx);
         assert_eq!(w.find("detail-state").label(), Some("Done"));
         w.click("panel-close", cx);
+        w.click("filter-toggle", cx);
         w.click("filter-team", cx);
         w.click(("filter-option", 1usize), cx);
         w.click("filter-assignee", cx);
