@@ -2,6 +2,8 @@ use super::*;
 use mogu_core::{CreateIssue, TeamOptions, WorkflowState};
 use std::sync::Arc;
 
+mod scheduling;
+
 type Requests = Arc<Mutex<Vec<Value>>>;
 
 fn editor(replies: Vec<Reply>) -> (LinearClient, Requests) {
@@ -97,7 +99,7 @@ fn current(state: &str) -> Reply {
 #[test]
 fn personal_keys_and_read_grants_never_submit_even_with_valid_input() {
     let (draft, options) = draft();
-    let item = issue(&task("start"), None).unwrap().unwrap();
+    let item = dated(&task("start")).unwrap().unwrap();
     for mut client in [
         LinearClient::new(Zeroizing::new("fixture".into())),
         LinearClient::oauth(Zeroizing::new("fixture".into()), OAuthAccess::ReadOnly),
@@ -111,6 +113,17 @@ fn personal_keys_and_read_grants_never_submit_even_with_valid_input() {
         );
         assert_eq!(
             client.change_state(&item, "review").err(),
+            Some(EditError::Rejected(Forbidden))
+        );
+        let mut unscheduled = task("start");
+        unscheduled["dueDate"] = Value::Null;
+        let unscheduled = undated(&unscheduled).unwrap().unwrap();
+        assert_eq!(
+            client.assign_due_date(&unscheduled, item.due_date).err(),
+            Some(EditError::Rejected(Forbidden))
+        );
+        assert_eq!(
+            client.clear_due_date(&item).err(),
             Some(EditError::Rejected(Forbidden))
         );
         assert_eq!(
@@ -228,7 +241,7 @@ fn state_change_and_undo_compare_the_latest_server_value() {
         current("elsewhere"),
         states(),
     ]);
-    let item = issue(&task("start"), None).unwrap().unwrap();
+    let item = dated(&task("start")).unwrap().unwrap();
     client.change_state(&item, "start").unwrap();
     let changed = client.change_state(&item, "review").unwrap();
     assert_eq!(changed.state_id.as_deref(), Some("review"));
@@ -275,7 +288,7 @@ fn disconnect_during_preflight_prevents_the_mutation() {
         });
         client
     });
-    let item = issue(&task("start"), None).unwrap().unwrap();
+    let item = dated(&task("start")).unwrap().unwrap();
     assert_eq!(
         client.change_state(&item, "review").err(),
         Some(EditError::Rejected(Forbidden))

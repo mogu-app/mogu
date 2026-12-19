@@ -242,6 +242,14 @@ fn categorizes_failures_without_returning_payloads() {
 
 #[test]
 fn invalid_nodes_fail_the_complete_page() {
+    let assert_invalid = |item| {
+        assert_eq!(
+            mock(vec![login(), response(200, page(vec![item], false, None))])
+                .issues(range())
+                .err(),
+            Some(InvalidResponse)
+        );
+    };
     for (key, bad) in [
         ("state", json!({"name":" "})),
         ("team", json!({"name":"team"})),
@@ -254,13 +262,13 @@ fn invalid_nodes_fail_the_complete_page() {
     ] {
         let mut item = node("1", "2026-12-01");
         item[key] = bad;
-        assert_eq!(issue(&item, Some(range())).err(), Some(InvalidResponse));
+        assert_invalid(item);
     }
     let valid = node("1", "2026-12-01");
     for key in valid.as_object().unwrap().keys() {
         let mut item = valid.clone();
         item.as_object_mut().unwrap().remove(key);
-        assert_eq!(issue(&item, Some(range())).err(), Some(InvalidResponse));
+        assert_invalid(item);
     }
 }
 
