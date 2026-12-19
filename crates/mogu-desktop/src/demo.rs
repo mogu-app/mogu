@@ -189,7 +189,7 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn no_deadlines_for_me_offers_the_wider_scope(cx: &mut TestAppContext) {
+    fn no_deadlines_for_me_keeps_the_scope_switch_without_an_extra_row(cx: &mut TestAppContext) {
         let (handle, view) = open(cx);
         cx.update_window(handle, |_, window, cx| {
             view.update(cx, |view, cx| {
@@ -202,11 +202,33 @@ mod tests {
                 view.receive(key, Ok(team_only), window, cx);
             });
             window.render_frame(cx);
-            assert!(window.find("notice").label().unwrap().contains("내 마감"));
-            window.click("recover", cx);
+            assert!(window.try_find("notice").is_none());
+            window.click("all", cx);
             let state = view.read(cx);
             assert!(state.board.filters().is_all());
             assert_eq!(state.board.count(state.calendar.month), 1);
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn filter_recovery_only_when_reset_would_show_issues(cx: &mut TestAppContext) {
+        let (handle, view) = open(cx);
+        cx.update_window(handle, |_, window, cx| {
+            view.update(cx, |app, cx| {
+                let mut filters = app.board.filters().clone();
+                filters.teams.insert("outside".into());
+                app.apply_filters(filters, window, cx);
+            });
+            window.render_frame(cx);
+            assert_eq!(window.find("recover").label(), Some("전체 초기화"));
+            window.click("previous", cx);
+            assert!(window.try_find("notice").is_none());
+            window.click("next", cx);
+            window.click("recover", cx);
+            let state = view.read(cx);
+            assert_eq!(state.board.count(state.calendar.month), 5);
+            assert!(window.try_find("notice").is_none());
         })
         .unwrap();
     }

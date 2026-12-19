@@ -256,6 +256,17 @@ impl MonthView {
         cx.notify();
     }
 
+    pub(super) fn extra_filter_count(&self) -> usize {
+        let filters = self.board.filters();
+        let mine = self
+            .board
+            .identity()
+            .is_some_and(|i| filters.is_mine(&i.viewer.id));
+        filters.teams.len()
+            + filters.projects.len()
+            + if mine { 0 } else { filters.assignees.len() }
+    }
+
     pub(super) fn scope_bar(&self, colors: Palette, cx: &mut Context<Self>) -> Div {
         let Some(account) = self.board.identity() else {
             return div();
@@ -270,13 +281,7 @@ impl MonthView {
             ("all", tr("전체 이슈", "All issues"), filters.is_all()),
         ];
         let expanded = self.filters.expanded == Some(self.board.epoch());
-        let count = filters.teams.len()
-            + filters.projects.len()
-            + if filters.is_mine(&account.viewer.id) {
-                0
-            } else {
-                filters.assignees.len()
-            };
+        let count = self.extra_filter_count();
         let title = tr("필터", "Filters");
         let label = if count > 0 {
             format!("{title} · {count}")

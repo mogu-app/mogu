@@ -81,13 +81,15 @@ fn dense_and_empty_months(cx: &mut TestAppContext) {
         let dense = load.elapsed();
         let app = view.read(cx);
         assert_eq!(app.board.count(app.calendar.month), 31 * 40);
+        let grid_top = window.find("calendar-scroll").bounds().top();
         let switch = Instant::now();
         window.click("previous", cx);
         let empty = switch.elapsed();
         let app = view.read(cx);
         assert_eq!(app.calendar.month.first().month(), 11);
         assert_eq!(app.board.count(app.calendar.month), 0);
-        assert!(window.try_find("notice").is_some());
+        assert!(window.try_find("notice").is_none());
+        assert_eq!(window.find("calendar-scroll").bounds().top(), grid_top);
         let back = Instant::now();
         window.click("next", cx);
         let restored = back.elapsed();
@@ -161,7 +163,7 @@ fn dense_and_empty_months(cx: &mut TestAppContext) {
                 x = bounds.right();
             }
             window.click("previous", cx);
-            assert!(window.try_find("notice").is_some());
+            assert!(window.try_find("notice").is_none());
             window.click("next", cx);
             assert!(window.try_find("notice").is_none());
             let app = view.read(cx);

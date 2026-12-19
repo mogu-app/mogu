@@ -260,52 +260,6 @@ impl MonthView {
     }
 
     pub(super) fn status(&self, colors: Palette, cx: &mut Context<Self>) -> Div {
-        let failed = self.board.error();
-        let empty = !self.board.loading()
-            && self.board.last_success().is_some()
-            && self.board.count(self.calendar.month) == 0;
-        let filters = self.board.filters();
-        let mine = self
-            .board
-            .identity()
-            .is_some_and(|i| filters.is_mine(&i.viewer.id))
-            && filters.teams.is_empty()
-            && filters.projects.is_empty();
-        let (message, action) = if let Some(error) = failed {
-            (
-                explanation(Failure::Linear(error)),
-                Some(tr("다시 시도", "Retry")),
-            )
-        } else if empty && mine {
-            (
-                tr(
-                    "이번 달 내 마감이 없습니다.",
-                    "You have no deadlines this month.",
-                )
-                .into(),
-                Some(tr("전체 이슈 보기", "Show all issues")),
-            )
-        } else if empty && filters != &Filters::default() {
-            (
-                tr(
-                    "조건에 맞는 이슈가 없습니다.",
-                    "No issues match these filters.",
-                )
-                .into(),
-                Some(tr("전체 초기화", "Reset filters")),
-            )
-        } else if empty {
-            (
-                tr(
-                    "이번 달에 마감되는 이슈가 없습니다.",
-                    "No issues are due this month.",
-                )
-                .into(),
-                None,
-            )
-        } else {
-            (String::new(), None)
-        };
         let row =
             Type::Caption
                 .apply(div())
@@ -316,9 +270,36 @@ impl MonthView {
                         "Couldn’t read or save settings.",
                     )))
                 });
-        if message.is_empty() {
-            return row;
-        }
+        let failed = self.board.error();
+        let (message, label) = if let Some(error) = failed {
+            (
+                explanation(Failure::Linear(error)),
+                tr("다시 시도", "Retry"),
+            )
+        } else {
+            // The summary and the Mine/All switch already cover the two
+            // ordinary scopes. Offer reset only if it reveals a current-month issue.
+            let month = self.calendar.month;
+            if self.extra_filter_count() == 0
+                || self.board.loading()
+                || self.board.count(month) != 0
+                || !self
+                    .board
+                    .issues()
+                    .iter()
+                    .any(|i| month.contains(i.due_date))
+            {
+                return row;
+            }
+            (
+                tr(
+                    "조건에 맞는 이슈가 없습니다.",
+                    "No issues match these filters.",
+                )
+                .into(),
+                tr("전체 초기화", "Reset filters"),
+            )
+        };
         row.child(
             div()
                 .id("notice")
@@ -336,23 +317,21 @@ impl MonthView {
                         .when(failed.is_some(), |s| s.text_color(colors.warning))
                         .child(message),
                 )
-                .when_some(action, |s, label| {
-                    s.child(
-                        control("recover", label, &self.recover_focus, colors)
-                            .flex_none()
-                            .rounded(px(GAP))
-                            .text_color(colors.text)
-                            .on_click(cx.listener(move |view, _, window, cx| {
-                                window.focus(&view.refresh_focus, cx);
-                                if failed.is_some() {
-                                    view.refresh(window, cx);
-                                } else {
-                                    view.apply_filters(Filters::default(), window, cx);
-                                }
-                            }))
-                            .child(Type::Button.apply(div()).py(px(4.)).child(label)),
-                    )
-                }),
+                .child(
+                    control("recover", label, &self.recover_focus, colors)
+                        .flex_none()
+                        .rounded(px(GAP))
+                        .text_color(colors.text)
+                        .on_click(cx.listener(move |view, _, window, cx| {
+                            window.focus(&view.refresh_focus, cx);
+                            if failed.is_some() {
+                                view.refresh(window, cx);
+                            } else {
+                                view.apply_filters(Filters::default(), window, cx);
+                            }
+                        }))
+                        .child(Type::Button.apply(div()).py(px(4.)).child(label)),
+                ),
         )
     }
 }
