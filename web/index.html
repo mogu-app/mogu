@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Mogu — Linear 마감일을 한눈에</title>
+  <meta name="description" content="macOS와 Windows에서 여러 프로젝트의 Linear 마감일을 모아 보는 읽기 전용 데스크톱 달력입니다.">
+  <link rel="icon" href="mogu-symbol-black.svg">
+  <link rel="stylesheet" href="style.css">
+  <script src="demo.js" defer></script>
+</head>
+<body>
+  <header>
+    <img src="mogu-logo-horizontal-black.svg" width="106" alt="Mogu">
+    <nav>
+      <a href="https://github.com/mogu-app/mogu">GitHub ↗</a>
+      <button id="language">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><ellipse cx="12" cy="12" rx="4" ry="10"/><path d="M2 12h20"/></svg>
+        <span lang="en">English</span>
+      </button>
+    </nav>
+  </header>
+  <main>
+    <div class="hero">
+      <h1 data-en="Linear deadlines at a glance">Linear 마감일을 한눈에</h1>
+      <p data-en="See your deadlines and your team’s across projects in one desktop calendar.">여러 프로젝트에 흩어진 나와 팀의 마감일을 데스크톱 달력 한 곳에 모아 보세요.</p>
+      <a class="primary" href="#download">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>
+        <span data-en="Download Mogu">Mogu 다운로드</span>
+      </a>
+      <small>macOS · Windows</small>
+    </div>
+    <section id="demo" aria-labelledby="month" aria-describedby="hint">
+      <div class="toolbar">
+        <div class="month">
+          <img src="mogu-symbol-black.svg" width="24" alt="">
+          <h2 id="month"></h2>
+          <button id="prev">‹</button>
+          <button id="today" data-en="Today">오늘</button>
+          <button id="next">›</button>
+        </div>
+        <span id="count" role="status"></span>
+        <div class="filters">
+          <button id="mine" aria-pressed="true" data-en="My issues">내 이슈</button>
+          <button id="all" aria-pressed="false" data-en="All issues">전체 이슈</button>
+          <select id="team"></select>
+        </div>
+      </div>
+      <div class="workspace">
+        <div id="calendar"></div>
+        <aside hidden aria-labelledby="heading">
+          <button id="close">×</button>
+          <div id="content"></div>
+        </aside>
+      </div>
+    </section>
+    <p id="hint" data-en="Sample data · Try a team filter or select a date to explore its issues.">가상 데이터 · 팀을 바꾸거나 날짜를 눌러 이슈를 살펴보세요.</p>
+    <section id="download" tabindex="-1">
+      <h2 data-en="Download Mogu">Mogu 다운로드</h2>
+      <a id="release"></a>
+      <p data-en="This read-only alpha is for testing. Gatekeeper or SmartScreen may warn you or block the app. Keep system protections enabled.">테스트용 읽기 전용 알파입니다. Gatekeeper 또는 SmartScreen이 경고를 표시하거나 실행을 차단할 수 있습니다. 시스템 보호 설정을 유지하세요.</p>
+      <div class="platform">
+        <div>
+          <h3>macOS · Apple Silicon</h3>
+          <p data-en="Ad hoc signed. No Developer ID signature or notarization.">임시 서명(ad hoc)만 적용했습니다. Developer ID 서명과 공증은 없습니다.</p>
+          <p data-en="Open the disk image and copy Mogu to Applications.">디스크 이미지를 열고 Mogu를 응용 프로그램 폴더에 복사하세요.</p>
+        </div>
+        <div class="links"><a class="installer" data-en="Download DMG ↓">DMG 받기 ↓</a><a class="checksum">SHA-256</a></div>
+      </div>
+      <div class="platform">
+        <div>
+          <h3>Windows · x64</h3>
+          <p data-en="The app and installer are unsigned. Installation may require administrator privileges.">앱과 설치 파일은 미서명입니다. 설치에 관리자 권한이 필요할 수 있습니다.</p>
+          <p data-en="Run the installer, then open Mogu from the Start menu.">설치 파일을 실행한 후 시작 메뉴에서 Mogu를 여세요.</p>
+        </div>
+        <div class="links"><a class="installer" data-en="Download MSI ↓">MSI 받기 ↓</a><a class="checksum">SHA-256</a></div>
+      </div>
+      <p data-en="Before installing, compare the file’s SHA-256 hash with the checksum for your platform.">설치 전에 파일의 SHA-256 해시가 해당 플랫폼의 체크섬과 일치하는지 확인하세요.</p>
+      <h3 data-en="Connect Linear in the desktop app">데스크톱 앱에서 Linear 연결하기</h3>
+      <p data-en="Enter a personal Linear API key in Mogu. Grant read access only to the workspace you need. The key stays in macOS Keychain or Windows Credential Manager. This demo uses fictional data and never connects to Linear.">Mogu 앱에 Linear 개인 API 키를 입력하세요. 필요한 워크스페이스에만 읽기 권한을 부여하는 것을 권장합니다. 키는 macOS 키체인 또는 Windows 자격 증명 관리자에 저장됩니다. 이 웹 데모는 가상 데이터만 사용하며 Linear에 연결하지 않습니다.</p>
+    </section>
+  </main>
+  <footer>
+    <img src="mogu-logo-horizontal-black.svg" width="76" alt="Mogu">
+    <span data-en="Mogu is an independent app and is not affiliated with Linear.">Mogu는 Linear와 제휴 관계가 없는 독립 앱입니다.</span>
+  </footer>
+</body>
+</html>
