@@ -171,6 +171,19 @@ impl Board {
         true
     }
 
+    /// Reflect a confirmed due-date change while the replacement read is in flight.
+    /// Keep the timestamp of the last full snapshot and reject prior reads.
+    pub fn reconcile_due_date(&mut self, id: &str, updated: Option<Issue>) {
+        let Some(key) = self.latest else {
+            return;
+        };
+        self.loading = false;
+        let mut issues = std::mem::take(&mut self.snapshot.issues);
+        issues.retain(|i| i.id != id);
+        issues.extend(updated);
+        self.snapshot = Snapshot::new(key.range, issues, &self.filters);
+    }
+
     pub fn set_filters(&mut self, filters: Filters) {
         if self.filters != filters {
             self.snapshot.filter(&filters);
