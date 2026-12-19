@@ -1,16 +1,6 @@
 "use strict";
 
-const version = "0.0.1";
-const releases = "https://github.com/mogu-app/mogu/releases";
 const $ = selector => document.querySelector(selector);
-$("#release").href = `${releases}/tag/v${version}`;
-["macos-arm64.dmg", "windows-x64.msi"].forEach((suffix, index) => {
-  const row = document.querySelectorAll(".platform")[index];
-  const file = `${releases}/download/v${version}/Mogu-${version}-${suffix}`;
-  row.querySelector(".installer").href = file;
-  row.querySelector(".checksum").href = file + ".sha256";
-  row.querySelector(".checksum").ariaLabel = row.querySelector("h3").textContent + " SHA-256";
-});
 
 const teams = {
   APP: ["앱", "App"],
@@ -256,7 +246,6 @@ function localize() {
   document.title = "Mogu — " + $("h1").textContent;
   $("#language span").textContent = t("English", "한국어");
   $("#language span").lang = t("en", "ko");
-  $("#release").textContent = `v${version} Alpha · ` + t("릴리스 노트 ↗", "Release notes ↗");
   $("#prev").ariaLabel = t("이전 달", "Previous month");
   $("#next").ariaLabel = t("다음 달", "Next month");
   $("#close").ariaLabel = t("닫기", "Close");
