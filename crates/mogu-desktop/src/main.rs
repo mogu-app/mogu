@@ -114,13 +114,11 @@ fn button_face(label: &'static str, icon: Option<IconName>, colors: Palette) -> 
         .justify_center()
         .h(px(BUTTON))
         .min_w(px(BUTTON))
-        .rounded(px(GAP))
-        .border_1();
+        .rounded(px(GAP));
     match icon {
-        Some(icon) => face
-            .border_color(colors.divider)
-            .child(Icon::new(icon).size(px(16.))),
+        Some(icon) => face.child(Icon::new(icon).size(px(18.))),
         None => face
+            .border_1()
             .bg(colors.accent.fill)
             .border_color(colors.accent.stroke)
             .text_color(colors.accent.foreground)
@@ -192,7 +190,16 @@ impl MonthView {
             .on_click(cx.listener(move |view, _, window, cx| {
                 view.navigate(action, window, cx);
             }))
-            .child(button_face(label, icon, colors))
+            .child(match icon {
+                Some(icon) => button_face(label, Some(icon), colors),
+                None => Type::Button
+                    .apply(div())
+                    .px(px(8.))
+                    .h(px(BUTTON))
+                    .flex()
+                    .items_center()
+                    .child(label),
+            })
     }
 }
 
@@ -215,12 +222,14 @@ impl Render for MonthView {
             .flex()
             .items_center()
             .px(px(24.))
-            .py(px(12.))
+            .py(px(8.))
+            .flex_none()
             .child(
                 svg()
                     .data(include_bytes!("../../../logo/svg/mogu-symbol-black.svg"))
                     .text_color(colors.logo)
-                    .size(px(28.)),
+                    .size(px(24.))
+                    .flex_none(),
             )
             .child(
                 Type::Month
@@ -231,8 +240,8 @@ impl Render for MonthView {
                     .aria_label(label)
                     .flex_none()
                     .whitespace_nowrap()
-                    .min_w(px(116.))
-                    .ml(px(16.))
+                    .w(px(116.))
+                    .ml(px(14.))
                     .mr(px(GAP))
                     .child(title),
             )
@@ -240,7 +249,7 @@ impl Render for MonthView {
                 [Navigation::Previous, Navigation::Today, Navigation::Next]
                     .map(|action| self.navigation(action, colors, cx)),
             )
-            .child(div().flex_1().min_w(px(GAP)))
+            .when(self.board.identity().is_none(), |s| s.child(div().flex_1()))
             .when(self.board.identity().is_some(), |row| {
                 row.child(self.sync_bar(compact, colors, cx))
             })

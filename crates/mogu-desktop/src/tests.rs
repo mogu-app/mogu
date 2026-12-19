@@ -259,9 +259,11 @@ fn today_selection_and_keyboard_ring_survive_theme_changes(cx: &mut TestAppConte
                 let button = window.find("today").bounds().scale(scale);
                 let quads = window.painted_quads();
                 let filled = |q: &Quad| q.background.as_solid() == Some(colors.accent.fill.into());
-                assert!(quads.iter().any(|q| filled(q)
-                    && button.contains(&q.bounds.center())
-                    && q.bounds.size.height == px(BUTTON).scale(scale)));
+                assert!(
+                    !quads
+                        .iter()
+                        .any(|q| filled(q) && button.contains(&q.bounds.center()))
+                );
                 let circle = quads
                     .iter()
                     .find(|q| {
@@ -318,21 +320,8 @@ fn system_follows_os_while_explicit_modes_and_accents_stay_fixed() {
 
 #[test]
 fn contrast_and_non_accent_roles_are_preserved() {
-    use gpui_kit::{Rgba, WindowAppearance};
-    fn luminance(rgb: Rgba) -> f32 {
-        let linear = |v: f32| {
-            if v <= 0.04045 {
-                v / 12.92
-            } else {
-                ((v + 0.055) / 1.055).powf(2.4)
-            }
-        };
-        0.2126 * linear(rgb.r) + 0.7152 * linear(rgb.g) + 0.0722 * linear(rgb.b)
-    }
-    let contrast = |a, b| {
-        let (a, b) = (luminance(a), luminance(b));
-        (a.max(b) + 0.05) / (a.min(b) + 0.05)
-    };
+    use super::theme::contrast;
+    use gpui_kit::WindowAppearance;
     for system in [WindowAppearance::Light, WindowAppearance::Dark] {
         let base = Mode::System.resolve(system, Accent::default());
         for accent in ACCENTS {
