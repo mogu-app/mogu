@@ -24,6 +24,7 @@ fn choice<'a>(value: Option<&'a str>, options: &'a [&str]) -> &'a str {
 
 #[derive(Clone)]
 pub struct Preferences {
+    oauth_client_id: Option<String>,
     pub language: String,
     pub mode: String,
     pub accent: String,
@@ -35,6 +36,7 @@ pub struct Preferences {
 impl Default for Preferences {
     fn default() -> Self {
         Self {
+            oauth_client_id: None,
             language: LANGUAGES[0].into(),
             mode: MODES[0].into(),
             accent: ACCENTS[0].into(),
@@ -109,6 +111,26 @@ fn valid_filters(filters: &Filters) -> bool {
 }
 
 impl Preferences {
+    // Accept short public app identifiers only. Exclude Linear credential
+    // prefixes, long opaque secrets, URLs and pasted configuration text.
+    pub fn public_client_id(id: &str) -> bool {
+        (1..=24).contains(&id.len())
+            && id.bytes().all(|b| b.is_ascii_alphanumeric())
+            && !id.to_ascii_lowercase().contains("secret")
+    }
+
+    pub fn oauth_client_id(&self) -> Option<&str> {
+        self.oauth_client_id.as_deref()
+    }
+
+    pub fn set_oauth_client_id(&mut self, id: &str) -> bool {
+        if !Self::public_client_id(id) {
+            return false;
+        }
+        self.oauth_client_id = Some(id.to_owned());
+        true
+    }
+
     /// Call off the UI thread. Only an absent file means first launch.
     pub fn load() -> io::Result<Self> {
         Self::load_from(&path()?)
@@ -125,6 +147,10 @@ impl Preferences {
             return Err(ErrorKind::InvalidData.into());
         }
         let mut prefs = Self {
+            oauth_client_id: doc["oauth_client_id"]
+                .as_str()
+                .filter(|id| Self::public_client_id(id))
+                .map(str::to_owned),
             language: choice(doc["language"].as_str(), LANGUAGES).into(),
             mode: choice(doc["mode"].as_str(), MODES).into(),
             accent: choice(doc["accent"].as_str(), ACCENTS).into(),
@@ -173,6 +199,7 @@ impl Preferences {
     fn save_to(&self, path: &Path) -> io::Result<()> {
         let doc = json!({
             "version": VERSION,
+            "oauth_client_id": self.oauth_client_id,
             "language": choice(Some(&self.language), LANGUAGES),
             "mode": choice(Some(&self.mode), MODES),
             "accent": choice(Some(&self.accent), ACCENTS),

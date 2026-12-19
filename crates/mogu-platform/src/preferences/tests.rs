@@ -150,3 +150,33 @@ fn failed_write_preserves_previous_contents_and_cleans_up() {
     assert_eq!(fs::read(&path).unwrap(), old);
     assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
 }
+
+#[test]
+fn public_client_id_roundtrip_excludes_credentials() {
+    let (_dir, path) = fixture();
+    let mut prefs = Preferences::default();
+    assert!(prefs.set_oauth_client_id("Example123"));
+    for invalid in [
+        "lin_api_example",
+        "lin_oauth_example",
+        "clientSecret",
+        "https://example.org",
+        "12345678901234567890123456789012",
+    ] {
+        assert!(!prefs.set_oauth_client_id(invalid));
+    }
+    prefs.save_to(&path).unwrap();
+    assert_eq!(
+        Preferences::load_from(&path).unwrap().oauth_client_id(),
+        Some("Example123")
+    );
+    fs::write(
+        &path,
+        br#"{"version":1,"oauth_client_id":"lin_api_example"}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        Preferences::load_from(&path).unwrap().oauth_client_id(),
+        None
+    );
+}
