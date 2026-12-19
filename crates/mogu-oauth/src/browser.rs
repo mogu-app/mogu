@@ -127,7 +127,8 @@ impl Authorization {
     }
 
     /// One attempt only. Drop on browser launch failure. Cancellation during
-    /// bounded HTTPS requests discards the result before saving.
+    /// bounded HTTPS requests prevents saving. An unadopted, distinct grant
+    /// gets one best-effort revocation attempt before returning the original error.
     pub fn finish(self) -> Result<Access> {
         let code = loop {
             self.active(&*self.session.state()?)?;
@@ -164,12 +165,36 @@ impl Authorization {
             self.scope,
             self.expected.as_ref(),
         );
+        self.adopt(result)
+    }
+
+    pub(super) fn adopt(self, result: Result<Credentials>) -> Result<Access> {
         let mut state = self.session.state()?;
-        self.active(&state)?;
-        if !self.cancellation.cancel() {
-            return Err(Error::Cancelled);
+        // Never aim cleanup at a credential shared with the current session.
+        // Only verified authorization-code grants enter this path, never rotations.
+        let unused = result
+            .as_ref()
+            .ok()
+            .filter(|new| {
+                state
+                    .credentials
+                    .as_ref()
+                    .is_none_or(|old| old.refresh != new.refresh && old.access != new.access)
+            })
+            .map(|new| new.refresh.clone());
+        let adopted = self.active(&state).and_then(|()| {
+            if !self.cancellation.cancel() {
+                return Err(Error::Cancelled);
+            }
+            self.session.install(&mut state, result?)
+        });
+        drop(state);
+        if adopted.is_err()
+            && let Some(refresh) = unused
+        {
+            let _ = protocol::revoke(&self.session.http, &refresh);
         }
-        self.session.install(&mut state, result?)
+        adopted
     }
 }
 

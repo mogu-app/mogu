@@ -396,9 +396,16 @@ fn wrong_user_workspace_or_storage_failure_preserves_read_session() {
         ("me", "team", Error::Storage),
     ] {
         let store = Store::default();
+        let revoked = Arc::new(AtomicBool::default());
+        let called = revoked.clone();
         let session = mock(&store, move |req| match req.uri().path() {
             "/oauth/token" => response(200, tokens("read issues:create")),
             "/graphql" => identity(user, team),
+            "/oauth/revoke" => {
+                assert!(field(req.body(), "token") == "rotated");
+                assert!(!called.swap(true, Ordering::SeqCst));
+                Err(Error::Network)
+            }
             _ => panic!(),
         });
         let old = seed(&session);
@@ -408,6 +415,7 @@ fn wrong_user_workspace_or_storage_failure_preserves_read_session() {
         let job = thread::spawn(move || auth.finish());
         visit(&path, "HTTP/1.1 200");
         assert_eq!(job.join().unwrap().err(), Some(error));
+        assert_eq!(revoked.load(Ordering::SeqCst), error == Error::Storage);
         assert!(session.is_current(&old));
         assert!(
             Session::open("public", store)
@@ -500,6 +508,8 @@ fn cancellation_during_exchange_discards_late_approval() {
     let store = Store::default();
     let gate = Arc::new(Barrier::new(2));
     let pause = gate.clone();
+    let revoked = Arc::new(AtomicBool::default());
+    let called = revoked.clone();
     let session = mock(&store, move |req| match req.uri().path() {
         "/oauth/token" => {
             pause.wait();
@@ -507,6 +517,12 @@ fn cancellation_during_exchange_discards_late_approval() {
             response(200, tokens("read issues:create"))
         }
         "/graphql" => identity("me", "team"),
+        "/oauth/revoke" => {
+            assert!(field(req.body(), "token") == "rotated");
+            assert!(field(req.body(), "token_type_hint") == "refresh_token");
+            assert!(!called.swap(true, Ordering::SeqCst));
+            response(200, json!({}))
+        }
         _ => panic!(),
     });
     let old = seed(&session);
@@ -519,5 +535,48 @@ fn cancellation_during_exchange_discards_late_approval() {
     assert!(stop.cancel());
     gate.wait();
     assert!(matches!(job.join().unwrap(), Err(Error::Cancelled)));
+    assert!(revoked.load(Ordering::SeqCst));
     assert!(session.is_current(&old));
+}
+
+#[test]
+fn expired_approval_revokes_only_a_distinct_new_grant() {
+    let _port = PORT.lock().unwrap();
+    for (access, refresh, should_revoke) in [
+        ("new", "rotated", true),
+        ("new", "first", false),
+        ("old", "rotated", false),
+    ] {
+        let store = Store::default();
+        let revoked = Arc::new(AtomicBool::default());
+        let called = revoked.clone();
+        let session = mock(&store, move |req| match req.uri().path() {
+            "/oauth/token" => {
+                let mut data = tokens("read issues:create");
+                data["access_token"] = json!(access);
+                data["refresh_token"] = json!(refresh);
+                response(200, data)
+            }
+            "/graphql" => identity("me", "team"),
+            "/oauth/revoke" => {
+                assert!(field(req.body(), "token") == "rotated");
+                assert!(!called.swap(true, Ordering::SeqCst));
+                response(200, json!({}))
+            }
+            _ => panic!(),
+        });
+        let old = seed(&session);
+        let mut auth = session.begin_edit_after_consent().unwrap();
+        let issued = session.exchange(
+            &[("grant_type", "authorization_code")],
+            Scope::Edit,
+            Some(old.account()),
+        );
+        // Expire precisely after exchange without relying on thread timing.
+        auth.deadline = std::time::Instant::now();
+        assert!(matches!(auth.adopt(issued), Err(Error::Timeout)));
+        assert_eq!(revoked.load(Ordering::SeqCst), should_revoke);
+        assert!(session.is_current(&old));
+        assert!(session.access().unwrap().token() == "old");
+    }
 }
