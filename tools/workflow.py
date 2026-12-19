@@ -1,19 +1,27 @@
 """Local worktrees, develop pushes and release-only pull requests."""
 
+from io import BytesIO
 import json
 from pathlib import Path
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
+from zipfile import ZipFile
 
 
 BASE = "origin/main"
 DEVELOP = "origin/develop"
 VERSION = r"v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)"
-JOBS = {"Rust (macos-latest)", "Rust (windows-latest)"}
+HOTFIX = "hotfix/" + VERSION
+REQUIRED_CHECKS = {
+    ("Rust CI", "Rust (macos-latest)"),
+    ("Rust CI", "Rust (windows-latest)"),
+    ("Release policy", "Release candidate"),
+}
 PR_FIELDS = (
-    "number,url,state,isDraft,headRefName,headRefOid,baseRefName,isCrossRepository,"
+    "number,title,url,state,isDraft,headRefName,headRefOid,baseRefName,isCrossRepository,"
     "mergeStateStatus,reviewDecision,reviewRequests,latestReviews,statusCheckRollup,"
     "mergeCommit"
 )
@@ -63,13 +71,24 @@ def require_ancestor(earlier, later):
         raise SystemExit(f"Expected {earlier} to be included in {later}.")
 
 
-def start(name, path, primary):
-    branch = task_branch(name)
+def require_version(version):
+    if not re.fullmatch(VERSION, version):
+        raise SystemExit("Expected a release version such as v0.1.0.")
+
+
+def start(name, path, primary, hotfix=False):
+    if hotfix:
+        require_version(name)
+        branch = "hotfix/" + name
+        fetch("main")
+        base = "refs/remotes/" + BASE
+    else:
+        branch = task_branch(name)
+        base = "refs/heads/develop"
+        if subprocess.run(["git", "show-ref", "--verify", "--quiet", base]).returncode:
+            fetch("develop")
+            base = "refs/remotes/" + DEVELOP
     dest = path or primary.with_name(f"{primary.name}-{branch.replace('/', '-')}")
-    base = "refs/heads/develop"
-    if subprocess.run(["git", "show-ref", "--verify", "--quiet", base]).returncode:
-        fetch("develop")
-        base = "refs/remotes/" + DEVELOP
     subprocess.run(["git", "worktree", "add", "--no-track", "-b", branch,
                     str(dest.resolve()), base], check=True)
     print(branch, dest.resolve())
@@ -108,34 +127,34 @@ def clean_head():
     return git("rev-parse", "HEAD")
 
 
-def develop_head():
-    if git("branch", "--show-current") != "develop":
-        raise SystemExit("Run from develop. Keep task branches local.")
-    return clean_head()
-
-
-def validated_push(commit, branch, check):
+def validate_checkout(branch, commit, check):
     check()
-    if develop_head() != commit:
+    if git("branch", "--show-current") != branch or clean_head() != commit:
         raise SystemExit("Checkout changed during validation.")
+
+
+def push(commit, branch):
     subprocess.run(["git", "push", "--no-follow-tags", "origin",
                     f"{commit}:refs/heads/{branch}"], check=True)
 
 
 def publish(check):
-    commit = develop_head()
+    if git("branch", "--show-current") != "develop":
+        raise SystemExit("Run from develop. Keep task branches local.")
+    commit = clean_head()
     repository()
+    validate_checkout("develop", commit, check)
     fetch("main")
     require_ancestor(BASE, commit)
-    validated_push(commit, "develop", check)
+    push(commit, "develop")
 
 
-def desktop_version():
+def desktop_version(root=Path(".")):
     # Resolve the same inherited package version as packaging/package.py.
-    if not Path("Cargo.toml").is_file():
+    if not (root / "Cargo.toml").is_file():
         raise SystemExit("Missing workspace Cargo.toml.")
     cargo = shutil.which("cargo") or output("rustup", "which", "cargo")
-    metadata = output(cargo, "metadata", "--locked", "--no-deps", "--format-version=1")
+    metadata = output(cargo, "metadata", "--locked", "--no-deps", "--format-version=1", cwd=root)
     try:
         packages = json.loads(metadata)["packages"]
         version, = (p["version"] for p in packages if p["name"] == "mogu-desktop")
@@ -144,34 +163,72 @@ def desktop_version():
     return version
 
 
-def release(args, check):
-    commit = develop_head()
-    if not re.fullmatch(VERSION, args.version):
-        raise SystemExit("Expected a release version such as v0.1.0.")
-    version = desktop_version()
-    if args.version != f"v{version}":
-        raise SystemExit(f"Release {args.version} does not match mogu-desktop v{version}.")
-    branch = "release/" + args.version
-    repo = repository()
-    fetch("main", "develop")
-    if commit != git("rev-parse", DEVELOP):
-        raise SystemExit("Publish the reviewed develop commit first.")
+def desktop_version_at(commit):
+    # The operator's current worktree may contain a different version.
+    if not re.fullmatch("[0-9a-f]{40}", commit):
+        raise SystemExit("Expected a full commit SHA.")
+    archive = subprocess.check_output(["git", "archive", "--format=zip", commit])
+    with tempfile.TemporaryDirectory() as directory, ZipFile(BytesIO(archive)) as snapshot:
+        snapshot.extractall(directory)
+        return desktop_version(Path(directory))
+
+
+def require_desktop_version(version, actual):
+    if version != f"v{actual}":
+        raise SystemExit(f"Release {version} does not match mogu-desktop v{actual}.")
+
+
+def check_release_source(branch, commit, version, *, publishing_hotfix=False):
+    if publishing_hotfix:
+        fetch("main")
+    else:
+        fetch("main", branch)
+        if commit != git("rev-parse", "refs/remotes/origin/" + branch):
+            raise SystemExit(f"Expected the current published head of {branch}.")
     require_ancestor(BASE, commit)
     if not git("diff", "--name-only", BASE, commit):
         raise SystemExit("No changes relative to origin/main.")
-    if git("ls-remote", "--tags", "origin", "refs/tags/" + args.version):
+    if git("ls-remote", "--tags", "origin", "refs/tags/" + version):
         raise SystemExit("This version already has a tag.")
-    results = json.loads(gh(repo, "pr", "list", "--state", "open", "--limit", "100",
-                            "--json", "number,isCrossRepository,headRefName,baseRefName,url"))
-    releases = [pr for pr in results if not pr["isCrossRepository"]
-                and pr["headRefName"].startswith("release/")]
-    if releases and (len(releases) != 1 or releases[0]["headRefName"] != branch
-                     or releases[0]["baseRefName"] != "main"):
-        raise SystemExit("Resolve the existing release pull request first.")
-    description = None if releases else body(args.body_file)
-    validated_push(commit, branch, check)
-    if releases:
-        print(releases[0]["url"])
+
+
+def open_release(repo, branch, version):
+    results = json.loads(gh(repo, "pr", "list", "--state", "open", "--base", "main",
+                            "--limit", "100", "--json", "number,title,isCrossRepository,headRefName,url"))
+    if len(results) >= 100:
+        raise SystemExit("Cannot verify all open pull requests targeting main.")
+    existing = None
+    for pr in results:
+        head = pr["headRefName"]
+        if pr["isCrossRepository"] or (head != "develop" and not head.startswith(("hotfix/", "release/"))):
+            continue
+        # A pending regular release can wait while a different version ships urgently.
+        if branch != "develop" and head == "develop" and pr["title"] != "Mogu " + version:
+            continue
+        if existing or head != branch or pr["title"] != "Mogu " + version:
+            raise SystemExit("Resolve the existing release pull request first.")
+        existing = pr
+    return existing
+
+
+def release(args, check):
+    branch = git("branch", "--show-current")
+    if branch != "develop" and not re.fullmatch(HOTFIX, branch):
+        raise SystemExit("Run from develop or a hotfix/vX.Y.Z branch.")
+    require_version(args.version)
+    if branch != "develop" and branch != "hotfix/" + args.version:
+        raise SystemExit("Hotfix branch must match the release version.")
+    commit = clean_head()
+    require_desktop_version(args.version, desktop_version())
+    repo = repository()
+    validate_checkout(branch, commit, check)
+    check_release_source(branch, commit, args.version, publishing_hotfix=branch != "develop")
+    existing = open_release(repo, branch, args.version)
+    description = None if existing else body(args.body_file)
+    if branch != "develop":
+        push(commit, branch)
+    if existing:
+        print(existing["url"])
         return
     print(gh(repo, "pr", "create", "--base", "main", "--head", branch, "--title",
              "Mogu " + args.version, "--body-file", "-", input=description))
@@ -182,8 +239,10 @@ def pull_request(repo, number):
 
 
 def check_merge(pr, reviewed):
+    version = pr["title"].removeprefix("Mogu ")
     if (pr["isCrossRepository"] or pr["baseRefName"] != "main"
-            or not re.fullmatch(r"release/" + VERSION, pr["headRefName"])
+            or pr["title"] != "Mogu " + version or not re.fullmatch(VERSION, version)
+            or pr["headRefName"] not in ("develop", "hotfix/" + version)
             or not re.fullmatch("[0-9a-f]{40}", reviewed)):
         raise SystemExit("Review an in-repository release targeting main at its full SHA.")
 
@@ -199,19 +258,32 @@ def check_merge(pr, reviewed):
         if run.get("__typename") == "CheckRun":
             if run["status"] != "COMPLETED" or run["conclusion"] != "SUCCESS":
                 raise SystemExit("All checks must pass.")
-            if run["workflowName"] == "Rust CI":
-                passed.add(run["name"])
+            passed.add((run.get("workflowName"), run["name"]))
         elif run.get("state") != "SUCCESS":
             raise SystemExit("All commit statuses must pass.")
-    if not JOBS.issubset(passed):
-        raise SystemExit("Both macOS and Windows CI must pass.")
+    if not REQUIRED_CHECKS.issubset(passed):
+        raise SystemExit("Both macOS and Windows CI and the release policy check must pass.")
+    return version
+
+
+def require_develop_retention(repo):
+    auto_delete = output("gh", "api", "--hostname", "github.com", "repos/" + repo,
+                         "--jq", ".delete_branch_on_merge")
+    if auto_delete != "false":
+        raise SystemExit("Disable 'Automatically delete head branches' in GitHub repository "
+                         "settings before merging to preserve develop.")
 
 
 def merge(repo, pr, reviewed):
-    check_merge(pr, reviewed)
-    fetch("main", "develop")
-    require_ancestor(BASE, reviewed)
-    require_ancestor(reviewed, DEVELOP)
+    version = check_merge(pr, reviewed)
+    branch = pr["headRefName"]
+    check_release_source(branch, reviewed, version)
+    require_desktop_version(version, desktop_version_at(reviewed))
+    existing = open_release(repo, branch, version)
+    if not existing or existing["number"] != pr["number"]:
+        raise SystemExit("Expected the same open release pull request.")
+    if branch == "develop":
+        require_develop_retention(repo)
     print(gh(repo, "pr", "merge", str(pr["number"]), "--squash",
              "--match-head-commit", reviewed))
 
@@ -293,6 +365,7 @@ def commands(actions):
     creation.add_argument("--body-file", type=Path, required=True)
     work = actions.add_parser("start")
     work.add_argument("name")
+    work.add_argument("--hotfix", action="store_true", help="Start hotfix/vX.Y.Z from origin/main")
     work.add_argument("--path", type=Path)
     actions.add_parser("publish")
     prs = actions.add_parser("pr").add_subparsers(dest="operation", required=True)
@@ -308,7 +381,7 @@ def commands(actions):
 
 def run(args, primary, check):
     if args.action == "start":
-        start(args.name, args.path, primary)
+        start(args.name, args.path, primary, args.hotfix)
     elif args.action == "issue":
         issue_command(args)
     elif args.action == "finish":

@@ -1,5 +1,6 @@
 """Run against disposable repositories. No live credentials or hosted writes."""
 
+import argparse
 from contextlib import redirect_stdout
 from io import StringIO
 import json
@@ -20,10 +21,12 @@ HOOK = Path(__file__).resolve().parents[1] / ".githooks" / "pre-push"
 def ready():
     return dict(number=123, url="https://github.com/example/project/pull/123",
                 state="OPEN", isDraft=False, isCrossRepository=False,
-                headRefName="release/v0.0.3", headRefOid="a" * 40, baseRefName="main",
+                title="Mogu v0.0.3", headRefName="develop", headRefOid="a" * 40, baseRefName="main",
                 reviewDecision="", reviewRequests=[], latestReviews=[], mergeStateStatus="CLEAN",
-                statusCheckRollup=[dict(__typename="CheckRun", workflowName="Rust CI", name=name,
-                                        conclusion="SUCCESS", status="COMPLETED") for name in wf.JOBS])
+                statusCheckRollup=[dict(__typename="CheckRun", workflowName=workflow, name=name,
+                                        conclusion="SUCCESS", status="COMPLETED") for workflow, name in (
+                    ("Rust CI", "Rust (macos-latest)"), ("Rust CI", "Rust (windows-latest)"),
+                    ("Release policy", "Release candidate"))])
 
 
 class GuardTests(unittest.TestCase):
@@ -55,7 +58,7 @@ class GuardTests(unittest.TestCase):
                 wf.repository()
 
 
-    def test_merge_checks_both_jobs_reviews_target_and_exact_head(self):
+    def test_merge_checks_both_jobs_policy_reviews_target_and_exact_head(self):
         pr = ready()
         head = pr["headRefOid"]
         wf.check_merge(pr, head)
@@ -65,19 +68,40 @@ class GuardTests(unittest.TestCase):
             dict(baseRefName="other"), dict(headRefOid="b" * 40), dict(mergeStateStatus="DIRTY"),
             dict(reviewDecision="REVIEW_REQUIRED"), dict(reviewRequests=[{"login": "tester"}]),
             dict(latestReviews=[{"state": "CHANGES_REQUESTED"}]), dict(headRefName="issue/17"),
-            dict(headRefName="develop"), dict(headRefName="release/v1.0"),
-            dict(statusCheckRollup=checks[:1]), dict(statusCheckRollup=[]),
+            dict(headRefName="release/v0.0.3"), dict(headRefName="hotfix/v0.0.2"),
+            dict(title="v0.0.3"), dict(title="Mogu v00.0.3"), dict(title="Mogu v0.0.3 extra"),
+            dict(statusCheckRollup=checks[1:]), dict(statusCheckRollup=checks[:2]),
+            dict(statusCheckRollup=[checks[0], checks[2]]), dict(statusCheckRollup=[]),
             dict(statusCheckRollup=[dict(c, workflowName="Other") for c in checks]),
             dict(statusCheckRollup=checks + [dict(state="PENDING")]),
             dict(statusCheckRollup=checks + [dict(checks[0], conclusion="FAILURE")]),
         ):
             with self.subTest(change=change), self.assertRaises(SystemExit):
                 wf.check_merge(dict(pr, **change), head)
-        with patch.object(wf, "fetch"), patch.object(wf, "require_ancestor") as ancestor, patch.object(wf, "gh") as gh, redirect_stdout(StringIO()):
-            wf.merge("example/project", pr, head)
-            ancestor.assert_called_with(head, wf.DEVELOP)
-            gh.assert_called_once_with("example/project", "pr", "merge", "123", "--squash",
-                                       "--match-head-commit", head)
+        with self.assertRaises(SystemExit):
+            wf.check_merge(pr, head[:8])
+
+    def test_auto_delete_must_be_explicitly_disabled(self):
+        with patch.object(wf, "output", return_value="false") as api:
+            wf.require_develop_retention("example/project")
+            api.assert_called_once_with("gh", "api", "--hostname", "github.com",
+                                        "repos/example/project", "--jq", ".delete_branch_on_merge")
+            for answer in ("true", "", "null"):
+                api.return_value = answer
+                with self.assertRaisesRegex(SystemExit, "Automatically delete"):
+                    wf.require_develop_retention("example/project")
+
+    def test_conflicting_release_prs_and_hotfix_priority(self):
+        normal = ready()
+        fix = dict(normal, headRefName="hotfix/v0.0.2", title="Mogu v0.0.2", number=124)
+        with patch.object(wf, "gh", return_value=json.dumps([normal, fix])) as gh:
+            self.assertEqual(wf.open_release("repo", "hotfix/v0.0.2", "v0.0.2"), fix)
+            with self.assertRaises(SystemExit):
+                wf.open_release("repo", "develop", "v0.0.3")
+            for other in (normal, fix, dict(normal, headRefName="release/v0.0.3")):
+                gh.return_value = json.dumps([other])
+                with self.assertRaises(SystemExit):
+                    wf.open_release("repo", "hotfix/v0.0.3", "v0.0.3")
 
     @unittest.skipUnless(shutil.which("sh"), "Requires a POSIX shell")
     def test_hook_checks_each_destination_including_deletion(self):
@@ -87,7 +111,10 @@ class GuardTests(unittest.TestCase):
         branch = "HEAD a refs/heads/develop b\n"
         self.assertNotEqual(push("HEAD a refs/heads/issue/17 b\n"), 0)
         self.assertNotEqual(push("HEAD a refs/heads/task/panel b\n"), 0)
-        self.assertEqual(push("HEAD a refs/heads/release/v1.0.0 b\n"), 0)
+        self.assertNotEqual(push("HEAD a refs/heads/release/v1.0.0 b\n"), 0)
+        self.assertNotEqual(push("HEAD a refs/heads/hotfix/v01.0.0 b\n"), 0)
+        self.assertEqual(push("HEAD a refs/heads/hotfix/v1.0.0 b\n"), 0)
+        self.assertNotEqual(push("(delete) 0 refs/heads/develop c\n"), 0)
         self.assertEqual(push(branch), 0)
         self.assertNotEqual(push(branch + "HEAD a refs/heads/main c\n"), 0)
         self.assertNotEqual(push("(delete) 0 refs/heads/main c\n"), 0)
@@ -145,7 +172,8 @@ class LocalWorkflowTests(unittest.TestCase):
         with patch.object(wf.shutil, "which", return_value="cargo"), patch.object(wf, "output") as run:
             run.return_value = json.dumps({"packages": [other, desktop]})
             self.assertEqual(wf.desktop_version(), "0.0.3")
-            run.assert_called_once_with("cargo", "metadata", "--locked", "--no-deps", "--format-version=1")
+            run.assert_called_once_with("cargo", "metadata", "--locked", "--no-deps",
+                                        "--format-version=1", cwd=Path("."))
             for packages in ([], [other], [desktop, desktop], [{"name": "mogu-desktop"}]):
                 run.return_value = json.dumps({"packages": packages})
                 with self.subTest(packages=packages), self.assertRaises(SystemExit):
@@ -157,7 +185,7 @@ class LocalWorkflowTests(unittest.TestCase):
         args = SimpleNamespace(version="v0.0.4", body_file=Path("-"))
         with patch.object(wf, "desktop_version", return_value="0.0.3"), \
                 patch.object(wf, "fetch") as fetch, patch.object(wf, "gh") as gh, \
-                patch.object(wf, "validated_push") as push:
+                patch.object(wf, "push") as push:
             with self.assertRaisesRegex(SystemExit, "does not match mogu-desktop v0.0.3"):
                 wf.release(args, lambda: None)
             fetch.assert_not_called()
@@ -184,12 +212,15 @@ class LocalWorkflowTests(unittest.TestCase):
         self.assertEqual(wf.git("rev-parse", "origin/main"), self.original)
         self.assertEqual(wf.git("rev-parse", "origin/develop"), head)
         self.assertEqual(wf.git("ls-remote", "--heads", "origin", "issue/*", "release/*"), "")
-        with patch.object(wf, "gh", side_effect=["[]", "url"]) as gh, patch("sys.stdin", StringIO("details")), redirect_stdout(StringIO()):
+        with patch.object(wf, "gh", side_effect=["[]", "url"]) as gh, \
+                patch("sys.stdin", StringIO("details")), patch.object(wf, "push") as push, \
+                redirect_stdout(StringIO()):
             wf.release(args, lambda: None)
-            self.assertEqual(gh.call_args.kwargs["input"], "details")
-            self.assertIn("release/v0.0.3", gh.call_args.args)
-            self.assertIn("main", gh.call_args.args)
-        self.assertEqual(wf.git("rev-parse", "origin/release/v0.0.3"), head)
+            gh.assert_called_with("example/project", "pr", "create", "--base", "main",
+                                  "--head", "develop", "--title", "Mogu v0.0.3",
+                                  "--body-file", "-", input="details")
+            push.assert_not_called()
+        self.assertEqual(wf.git("ls-remote", "--heads", "origin", "release/*"), "")
         with patch.object(wf, "gh", return_value=json.dumps([ready()])) as gh, redirect_stdout(StringIO()):
             wf.release(args, lambda: None)
             self.assertEqual([c.args[2] for c in gh.call_args_list], ["list"])
@@ -212,6 +243,88 @@ class LocalWorkflowTests(unittest.TestCase):
                     wf.release(SimpleNamespace(version=version), lambda: None)
             gh.assert_not_called()
 
+    def test_hotfix_starts_and_ships_from_main_without_remote_develop(self):
+        parser = argparse.ArgumentParser()
+        wf.commands(parser.add_subparsers(dest="action"))
+        args = parser.parse_args(["start", "--hotfix", "v0.0.3"])
+        with self.assertRaises(SystemExit):
+            wf.start("v00.0.3", None, self.primary, hotfix=True)
+        with redirect_stdout(StringIO()):
+            wf.run(args, self.primary, None)
+        os.chdir(self.primary.with_name("clone-hotfix-v0.0.3"))
+        self.assertEqual(wf.git("rev-parse", "HEAD"), self.original)
+        self.assertEqual(wf.git("branch", "--show-current"), "hotfix/v0.0.3")
+        with self.assertRaises(SystemExit):
+            wf.publish(None)
+        Path("fix").write_text("fix", encoding="utf-8")
+        wf.git("add", "fix")
+        wf.git("commit", "-qm", "urgent fix")
+        head = wf.git("rev-parse", "HEAD")
+        args = parser.parse_args(["pr", "create", "v0.0.3", "--body-file", "-"])
+        with patch.object(wf, "desktop_version", return_value="0.0.3"), \
+                patch.object(wf, "gh", side_effect=["[]", "url"]) as gh, \
+                patch("sys.stdin", StringIO("fix details")), redirect_stdout(StringIO()):
+            with self.assertRaisesRegex(SystemExit, "Hotfix branch"):
+                wf.release(SimpleNamespace(version="v0.0.4"), None)
+            with self.assertRaisesRegex(SystemExit, "pending"):
+                wf.run(args, self.primary, lambda: Path("untracked").touch())
+            Path("untracked").unlink()
+            gh.assert_not_called()
+            wf.run(args, self.primary, lambda: None)
+            gh.assert_called_with("example/project", "pr", "create", "--base", "main",
+                                  "--head", "hotfix/v0.0.3", "--title", "Mogu v0.0.3",
+                                  "--body-file", "-", input="fix details")
+        self.assertEqual(wf.git("rev-parse", "origin/hotfix/v0.0.3"), head)
+        self.assertEqual(wf.git("ls-remote", "--heads", "origin", "develop", "release/*"), "")
+        pr = dict(ready(), headRefName="hotfix/v0.0.3", headRefOid=head)
+        with patch.object(wf, "desktop_version", return_value="0.0.3"), \
+                patch.object(wf, "gh", side_effect=[json.dumps([pr]), "merged"]) as gh, \
+                patch.object(wf, "require_develop_retention") as retention, redirect_stdout(StringIO()):
+            wf.merge("example/project", pr, head)
+            retention.assert_not_called()
+            gh.assert_called_with("example/project", "pr", "merge", "123", "--squash",
+                                  "--match-head-commit", head)
+        self.assertEqual(wf.git("rev-parse", "origin/main"), self.original)
+
+    def test_merge_uses_reviewed_snapshot_and_requires_retention(self):
+        head = self.integrate()
+        pr = dict(ready(), headRefOid=head)
+        # A different local checkout must not determine the release version.
+        wf.git("switch", "-q", "main")
+        self.assertFalse(Path("feature").exists())
+
+        def version(root):
+            self.assertEqual((root / "feature").read_text(encoding="utf-8"), "feature")
+            return "0.0.3"
+
+        with patch.object(wf, "desktop_version", side_effect=version), \
+                patch.object(wf, "gh", return_value=json.dumps([pr])) as gh, \
+                patch.object(wf, "require_develop_retention") as retention, redirect_stdout(StringIO()):
+            retention.side_effect = SystemExit("auto delete")
+            with self.assertRaisesRegex(SystemExit, "auto delete"):
+                wf.merge("example/project", pr, head)
+            self.assertEqual([c.args[2] for c in gh.call_args_list], ["list"])
+            retention.side_effect = None
+            wf.merge("example/project", pr, head)
+            retention.assert_called_with("example/project")
+            gh.assert_called_with("example/project", "pr", "merge", "123", "--squash",
+                                  "--match-head-commit", head)
+
+    def test_merge_rejects_bad_version_existing_tag_and_remote_advance(self):
+        head = self.integrate()
+        pr = dict(ready(), headRefOid=head)
+        with patch.object(wf, "gh") as gh, patch.object(wf, "desktop_version", return_value="0.0.4"):
+            with self.assertRaisesRegex(SystemExit, "does not match"):
+                wf.merge("example/project", pr, head)
+            wf.git("push", "-q", "origin", head + ":refs/tags/v0.0.3")
+            with self.assertRaisesRegex(SystemExit, "already has a tag"):
+                wf.merge("example/project", pr, head)
+            wf.git("commit", "--allow-empty", "-qm", "advance")
+            wf.git("push", "-q", "origin", "develop")
+            with self.assertRaisesRegex(SystemExit, "published head"):
+                wf.merge("example/project", pr, head)
+            gh.assert_not_called()
+
     def test_next_release_requires_sync_after_squash(self):
         head = self.integrate()
         Path("pending").unlink()
@@ -220,6 +333,8 @@ class LocalWorkflowTests(unittest.TestCase):
         wf.git("commit", "-qm", "squash")
         wf.git("push", "-q", "origin", "main")
         wf.git("switch", "-q", "develop")
+        with self.assertRaisesRegex(SystemExit, "origin/main"):
+            wf.merge("example/project", dict(ready(), headRefOid=head), head)
         with self.assertRaises(SystemExit):
             wf.publish(lambda: None)
         wf.git("merge", "--no-edit", "origin/main")

@@ -2,9 +2,23 @@
 while read -r local_ref local_sha remote_ref remote_sha
 do
     case "$remote_ref" in
-    refs/heads/main|refs/heads/issue/*|refs/heads/task/*)
-        echo "Publish develop and use a release pull request for main." >&2
+    refs/heads/main|refs/heads/issue/*|refs/heads/task/*|refs/heads/release/*)
+        echo "Use a release pull request from develop or hotfix/vX.Y.Z for main." >&2
         exit 1
+        ;;
+    refs/heads/develop)
+        if test "$local_ref" = "(delete)"
+        then
+            echo "Preserve the develop branch." >&2
+            exit 1
+        fi
+        ;;
+    refs/heads/hotfix/*)
+        if ! printf '%s\n' "$remote_ref" | grep -Eq '^refs/heads/hotfix/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+        then
+            echo "Use hotfix/vX.Y.Z." >&2
+            exit 1
+        fi
         ;;
     esac
 done
