@@ -31,14 +31,7 @@ def check():
     commands = [["git", "diff", "--check"], ["git", "diff", "--cached", "--check"]]
     for ref in ["refs/remotes/origin/main", "refs/heads/main"]:
         if subprocess.run(["git", "show-ref", "--verify", "--quiet", ref]).returncode == 0:
-            # A local root rewrite can temporarily precede its publication.
-            # Compare the complete trees when no shared base exists.
-            shared = subprocess.run(["git", "merge-base", ref, "HEAD"],
-                                    stdout=subprocess.DEVNULL, check=False)
-            if shared.returncode not in (0, 1):
-                raise SystemExit("Could not verify the history baseline.")
-            commands.append(["git", "diff", "--check",
-                             ref + ("...HEAD" if shared.returncode == 0 else "..HEAD")])
+            commands.append(["git", "diff", "--check", ref + "...HEAD"])
             if git("rev-list", "-1", ref + "..HEAD", "--", *protected):
                 raise SystemExit("Private paths found in branch history.")
             break

@@ -36,7 +36,7 @@ python3 tools/agent.py publish
 
 ## 출시 PR
 
-출시 승인을 받고 게시한 `develop`에서 실행한다. 릴리즈 설명에는 변경 사항과 검증 결과, 남은 위험을 적는다. 관련 공개 이슈가 있으면 본문에서 연결한다.
+출시 승인을 받고 게시한 `develop`에서 실행한다. `mogu-desktop`의 버전과 일치하고 기존 태그와 겹치지 않는 버전을 지정한다. 릴리즈 설명에는 변경 사항과 검증 결과, 남은 위험을 적는다. 관련 공개 이슈가 있으면 본문에서 연결한다.
 
 ```sh
 python3 tools/agent.py pr create v0.1.0 --body-file .scratch/release.md
