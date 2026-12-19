@@ -1,4 +1,4 @@
-//! Shared values for the read-only calendar. Credentials stay in the adapter.
+//! Calendar values and explicit edit inputs. Credentials stay in the adapter.
 
 use mogu_calendar::{Date, DateRange};
 use serde::{Deserialize, Serialize};
@@ -24,10 +24,50 @@ pub struct Issue {
     pub title: String,
     pub due_date: Date,
     pub state: String,
+    /// Name alone is enough for display, never for addressing a transition.
+    pub state_id: Option<String>,
+    pub state_color: Option<u32>,
     pub team: Named,
     pub assignee: Option<Named>,
     pub project: Option<Named>,
     pub url: String,
+}
+
+/// A workflow belongs to a team. Names are user-defined and may repeat.
+#[derive(Clone, PartialEq, Eq)]
+pub struct WorkflowState {
+    pub id: String,
+    pub name: String,
+    pub color: Option<u32>,
+}
+
+/// Normalize an opaque RGB swatch. Invalid colors should not hide the issue.
+pub fn workflow_color(text: &str) -> Option<u32> {
+    let digits = text.strip_prefix('#')?;
+    if digits.len() != 6 || !digits.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+    u32::from_str_radix(digits, 16).ok()
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct TeamOptions {
+    pub team: Named,
+    pub states: Vec<WorkflowState>,
+    pub members: Vec<Named>,
+    pub projects: Vec<Named>,
+}
+
+/// A submitted draft. A missing state lets the team's default apply.
+#[derive(Clone, PartialEq, Eq)]
+pub struct CreateIssue {
+    pub title: String,
+    pub team_id: String,
+    pub due_date: Date,
+    pub assignee_id: Option<String>,
+    pub state_id: Option<String>,
+    pub project_id: Option<String>,
+    pub description: Option<String>,
 }
 
 /// Empty sets mean unrestricted. A missing saved record is distinct from

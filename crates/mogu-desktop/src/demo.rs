@@ -60,6 +60,14 @@ pub fn issues() -> Vec<Issue> {
             identifier: id.into(),
             title: title.into(),
             state: state.into(),
+            state_id: Some(format!("{}-{state}", &id[..3])),
+            state_color: Some(match state {
+                "In Progress" => 0xe6ac2c,
+                "Todo" => 0x8791a2,
+                "Done" => 0x4c9e78,
+                "Canceled" => 0xb36a72,
+                _ => 0xa8a8ab,
+            }),
             due_date: first.iter_days().nth(day - 1).unwrap(),
             team: if id.starts_with("API") {
                 named("server", "Server")
