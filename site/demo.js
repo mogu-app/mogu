@@ -171,7 +171,7 @@ function renderPanel() {
   if (issue) {
     const back = element("button", issue.id, "back");
     back.prepend(icon("left"));
-    back.ariaLabel = t("날짜 목록", "Back to date");
+    back.ariaLabel = issue.id + " · " + t("날짜 목록", "Back to date");
     back.onclick = backToList;
     const details = element("dl");
     const status = element("select");
@@ -287,15 +287,16 @@ function renderNotice() {
 function dismiss() {
   lastAssignment = null;
   renderNotice();
-  $("#today").focus({preventScroll:true});
+  $("#today").focus();
 }
 $("#undo").onclick = () => {
   const row = lastAssignment;
   row.day = null;
   if (selection?.issue === row) selection.issue = null;
-  dismiss();
+  lastAssignment = null;
   render();
-  $(".results [data-issue='" + row.id + "']")?.focus({preventScroll:true});
+  const restored = $(".results [data-issue='" + row.id + "']");
+  (restored || $("#search") || $("#today")).focus();
 };
 $("#dismiss").onclick = dismiss;
 
