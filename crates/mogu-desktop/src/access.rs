@@ -129,6 +129,16 @@ impl Access {
         let scope_read = scope_focus();
         let scope_edit = scope_focus();
         let scope_info = scope_focus();
+        let submit = cx.focus_handle().tab_stop(true);
+        for focus in [submit.clone(), id.focus_handle(cx)] {
+            cx.on_focus(&focus, window, |view, _, cx| {
+                if view.access.step == Step::Form && view.access.browser.scope_details {
+                    view.access.scroll.scroll_to_bottom();
+                    cx.notify();
+                }
+            })
+            .detach();
+        }
         Self {
             scroll,
             scope_read,
@@ -148,7 +158,7 @@ impl Access {
             retry_saved: false,
             saved_key: false,
             from_form: false,
-            submit: cx.focus_handle().tab_stop(true),
+            submit,
             secondary,
             change_language,
             client: None,

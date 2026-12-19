@@ -116,6 +116,7 @@ fn preview(c: Palette) -> Div {
         .child(
             div()
                 .id("preview")
+                .role(Role::Image)
                 .test_support()
                 .aria_label(tr("12월 월간 달력 예시", "Sample December calendar"))
                 .w(relative(0.88))
@@ -180,6 +181,10 @@ impl MonthView {
         let privacy = tr(
             "표시 기간의 이슈는 기기에서 필터링하고, 인증 정보는 OS 보안 저장소에 보관해요.",
             "Mogu filters issues for the visible dates on this device and keeps credentials in the OS secure store.",
+        );
+        let independent = tr(
+            "Mogu는 Linear와 연동하는 독립 캘린더입니다.",
+            "Mogu is an independent calendar for Linear.",
         );
         let option = |id: &'static str, label: &'static str, focus: &FocusHandle, editing: bool| {
             let selected = a.browser.initial_edit == editing;
@@ -262,6 +267,7 @@ impl MonthView {
                     .child(
                         div()
                             .id("scope-description")
+                            .role(Role::Label)
                             .test_support()
                             .aria_label(description)
                             .min_w_0()
@@ -295,8 +301,9 @@ impl MonthView {
                     Type::Caption
                         .apply(div())
                         .id("scope-details")
+                        .role(Role::Label)
                         .test_support()
-                        .aria_label(details)
+                        .aria_label(format!("{details} {privacy} {independent}"))
                         .flex()
                         .flex_col()
                         .gap(px(6.))
@@ -306,10 +313,7 @@ impl MonthView {
                         .text_color(colors.muted)
                         .child(div().text_color(colors.text).child(details))
                         .child(div().child(privacy))
-                        .child(div().child(tr(
-                            "Mogu는 Linear와 연동하는 독립 캘린더입니다.",
-                            "Mogu is an independent calendar for Linear.",
-                        ))),
+                        .child(div().child(independent)),
                 )
             })
     }
@@ -480,11 +484,18 @@ impl MonthView {
                     )
                 },
             );
-        let compact = window.viewport_size().height < px(560.);
+        let height = window.viewport_size().height;
+        let compact = height < px(560.);
+        // Anchor the form to its collapsed height so opening the disclosure
+        // leaves the same button under the pointer. Allow scrolling on short windows.
+        let centered = (height - px(if compact { 280. } else { 354. })) / 2.;
+        let expanded_room = height - px(if compact { 434. } else { 526. });
+        let form_top = centered.min(expanded_room).max(px(0.));
         let body = div()
             .flex()
             .flex_none()
-            .my_auto()
+            .when(choose_scope && !advanced, |s| s.pt(form_top))
+            .when(!choose_scope || advanced, |s| s.my_auto())
             .flex_col()
             .w_full()
             .max_w(px(if compact { 432. } else { 352. }))
@@ -503,6 +514,7 @@ impl MonthView {
                 Type::Month
                     .apply(div())
                     .id("access-heading")
+                    .role(Role::Heading)
                     .test_support()
                     .aria_label(heading)
                     .when(choose_scope && !compact, |s| {
@@ -537,7 +549,12 @@ impl MonthView {
             .when(advanced, |s| {
                 s.child(Type::Caption.apply(div()).child(instructions))
                     .child(Type::Caption.apply(div()).child(mogu_oauth::REDIRECT_URI))
-                    .child(Input::new(&a.id).h(px(40.)))
+                    .child(
+                        div()
+                            .id("client-id-field")
+                            .test_support()
+                            .child(Input::new(&a.id).h(px(40.))),
+                    )
             })
             .when(personal, |s| {
                 s.child(

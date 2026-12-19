@@ -3,6 +3,7 @@
 use super::{Arc, Failure, LinearClient, LoadError, Step, StorageError};
 use crate::credentials::{Key, Vault};
 use crate::{Calendar, Date, MonthView, demo};
+use gpui_kit::Focusable;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{
     AnyWindowHandle, App, AppContext, Entity, Task, TestAppContext, Window, WindowOptions, px, size,
@@ -938,6 +939,7 @@ fn oauth_layout_and_scope_across_languages_and_modes(cx: &mut TestAppContext) {
         return;
     }
     let (device, app) = start(cx);
+    app.run(cx, |_, w, _| w.activate_window());
     for language in ["ko", "en"] {
         for mode in ["light", "dark"] {
             for (width, height, scale) in [(640., 440., 2.), (1050., 730., 1.5)] {
@@ -991,8 +993,20 @@ fn oauth_layout_and_scope_across_languages_and_modes(cx: &mut TestAppContext) {
                     let button = w.find("continue").bounds();
                     assert!(button.origin.y >= px(0.) && button.bottom() <= px(height));
                     w.press("tab", cx);
+                    let info = w.find("scope-info").bounds();
                     w.press("space", cx);
                     assert_edit_disclosure(w.find("scope-details").label().unwrap(), language);
+                    assert_eq!(info, w.find("scope-info").bounds());
+                    w.press("tab", cx);
+                    w.render_frame(cx);
+                    assert_eq!(w.find("continue").focused(), Some(true));
+                    let submit = w.find("continue").bounds();
+                    assert!(
+                        submit.origin.y >= px(0.) && submit.bottom() <= px(height),
+                        "{language} {width} {mode}: {submit:?}, offset {:?} max {:?}",
+                        view.read(cx).access.scroll.offset(),
+                        view.read(cx).access.scroll.max_offset()
+                    );
                     w.press("escape", cx);
                     assert_eq!(collapsed_scope_summary(w), edit_summary);
                     assert!(view.read(cx).access.browser.initial_edit);
@@ -1020,6 +1034,25 @@ fn oauth_layout_and_scope_across_languages_and_modes(cx: &mut TestAppContext) {
     app.run(cx, |_, w, cx| {
         let button = w.find("continue").bounds();
         assert!(button.origin.y >= px(0.) && button.bottom() <= px(440.));
+        w.click("scope-info", cx);
+    });
+    app.run(cx, |_, w, cx| {
+        assert_eq!(w.find("scope-info").focused(), Some(true));
+        w.press("tab", cx);
+    });
+    app.run(cx, |view, w, cx| {
+        assert!(view.read(cx).access.id.focus_handle(cx).is_focused(w));
+        w.render_frame(cx);
+        let input = w.find("client-id-field").bounds();
+        assert!(
+            input.origin.y >= px(0.) && input.bottom() <= px(440.),
+            "input {input:?} offset {:?} max {:?}",
+            view.read(cx).access.scroll.offset(),
+            view.read(cx).access.scroll.max_offset()
+        );
+        w.press("escape", cx);
+    });
+    app.run(cx, |_, w, cx| {
         w.click("scope-read", cx);
     });
     app.input_id(cx, "Example123");
