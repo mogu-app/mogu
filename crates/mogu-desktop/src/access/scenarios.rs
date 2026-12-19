@@ -1,8 +1,10 @@
 //! Drive the real connection, GraphQL, refresh, filter and panel code together.
 //! Only the OS, external opener and HTTP boundary are replaced.
+use super::oauth::GrantRequest::{self, InitialEdit, Upgrade};
 use super::{Arc, Failure, LinearClient, LoadError, Step, StorageError};
 use crate::credentials::{Key, Vault};
 use crate::{Calendar, Date, MonthView, demo};
+use gpui_kit::Focusable;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{
     AnyWindowHandle, App, AppContext, Entity, Task, TestAppContext, Window, WindowOptions, px, size,
@@ -17,10 +19,13 @@ use std::sync::{
 
 #[derive(Default)]
 struct State {
+    slots: std::collections::HashMap<u64, Fixture>,
+    workspace: Option<Named>,
     key: Option<Key>,
     reads: usize,
     grant: Option<mogu_linear::OAuthAccess>,
-    authorizations: Vec<bool>,
+    oauth_opens: usize,
+    authorizations: Vec<GrantRequest>,
     approval: Option<futures::channel::oneshot::Sender<mogu_oauth::Result<()>>>,
     oauth_delete_failed: bool,
     revoke_failed: bool,
@@ -29,6 +34,9 @@ struct State {
     identity_failed: bool,
     blocked: Option<futures::channel::oneshot::Receiver<()>>,
     prefs: Preferences,
+    prefs_unreadable: bool,
+    prefs_reads: usize,
+    prefs_writes: usize,
     fail_delete: bool,
     fail_page_two: bool,
     failure: Option<LoadError>,
@@ -36,7 +44,7 @@ struct State {
 }
 
 #[derive(Clone, Default)]
-pub(super) struct Fixture(
+pub(crate) struct Fixture(
     Arc<Mutex<State>>,
     Arc<std::sync::OnceLock<tempfile::TempDir>>,
 );
@@ -59,9 +67,42 @@ fn named(row: &Named) -> Value {
 }
 
 impl Fixture {
+    pub(crate) fn load_preferences(&self) -> std::io::Result<Preferences> {
+        let mut state = self.0.lock().unwrap();
+        state.prefs_reads += 1;
+        if state.prefs_unreadable {
+            return Err(std::io::ErrorKind::InvalidData.into());
+        }
+        Ok(state.prefs.clone())
+    }
+
+    pub(crate) fn save_preferences(&self, prefs: &Preferences) -> bool {
+        let mut state = self.0.lock().unwrap();
+        state.prefs_writes += 1;
+        state.prefs = prefs.clone();
+        true
+    }
+
+    pub(super) fn slot(&self, slot: u64) -> Self {
+        if slot == 0 {
+            return self.clone();
+        }
+        self.0
+            .lock()
+            .unwrap()
+            .slots
+            .entry(slot)
+            .or_default()
+            .clone()
+    }
+
     pub(super) fn marker(&self) -> mogu_platform::DisconnectMarker {
+        self.marker_for(0)
+    }
+
+    pub(super) fn marker_for(&self, slot: u64) -> mogu_platform::DisconnectMarker {
         let dir = self.1.get_or_init(|| tempfile::tempdir().unwrap());
-        mogu_platform::DisconnectMarker::in_directory(dir.path())
+        mogu_platform::DisconnectMarker::in_directory_for_slot(dir.path(), slot)
     }
 
     pub(super) fn remove(&self, cx: &App) -> Task<Result<(), StorageError>> {
@@ -88,6 +129,9 @@ impl Fixture {
             let query = body["query"].as_str().unwrap();
             assert!(query.starts_with("query ") && !query.contains("mutation"));
             let mut identity = demo::identity();
+            if let Some(workspace) = self.0.lock().unwrap().workspace.clone() {
+                identity.workspace = workspace;
+            }
             match key.as_str() {
                 "fixture" => (),
                 "other" => identity.viewer.id = "alex".into(),
@@ -137,6 +181,9 @@ impl Fixture {
                 data["issues"] = json!({"nodes":rows, "pageInfo":{
                     "hasNextPage": more, "endCursor":more.then_some("page-two")
                 }});
+            } else if query.starts_with("query Undated(") {
+                data["issues"] =
+                    json!({"nodes":[],"pageInfo":{"hasNextPage":false,"endCursor":null}});
             } else if query.starts_with("query Teams(") {
                 data["teams"] = json!({"nodes":[],"pageInfo":{"hasNextPage":false}});
             } else {
@@ -155,7 +202,8 @@ impl Fixture {
     }
 
     pub(super) fn open(&self, id: &str) -> mogu_oauth::Result<(Self, bool)> {
-        let state = self.0.lock().unwrap();
+        let mut state = self.0.lock().unwrap();
+        state.oauth_opens += 1;
         if state.oauth_open_failed || (state.grant.is_some() && id != "Example123") {
             return Err(mogu_oauth::Error::Storage);
         }
@@ -184,7 +232,7 @@ impl Fixture {
         &self,
         _: Self,
         expected: Option<mogu_oauth::Account>,
-        edit: bool,
+        request: super::oauth::GrantRequest,
     ) -> mogu_oauth::Result<super::oauth::Pending> {
         if let Some(expected) = expected {
             assert!(
@@ -194,8 +242,9 @@ impl Fixture {
         }
         let (sender, wait) = futures::channel::oneshot::channel();
         let mut state = self.0.lock().unwrap();
+        assert_eq!(request == GrantRequest::Upgrade, state.grant.is_some());
         state.approval = Some(sender);
-        state.authorizations.push(edit);
+        state.authorizations.push(request);
         let device = self.clone();
         let pending = self.clone();
         Ok(super::oauth::Pending {
@@ -204,11 +253,7 @@ impl Fixture {
             }),
             finish: Box::pin(async move {
                 wait.await.map_err(|_| mogu_oauth::Error::Cancelled)??;
-                pending.0.lock().unwrap().grant = Some(if edit {
-                    mogu_linear::OAuthAccess::Issues
-                } else {
-                    mogu_linear::OAuthAccess::ReadOnly
-                });
+                pending.0.lock().unwrap().grant = Some(mogu_linear::OAuthAccess::Issues);
                 Ok(())
             }),
         })
@@ -231,12 +276,7 @@ impl Session {
             gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
                 cx.new(|cx| {
                     let mut view = MonthView::new(day(24), window, cx);
-                    view.access.fixture = store.clone();
-                    view.local.prefs = store.0.lock().unwrap().prefs.clone();
-                    view.local.use_test_writer(cx, move |prefs| {
-                        store.0.lock().unwrap().prefs = prefs.clone();
-                        true
-                    });
+                    view.access.fixture = store;
                     view
                 })
             })
@@ -245,10 +285,7 @@ impl Session {
         cx.simulate_window_resize(handle, size(px(1400.), px(960.)));
         let app = Self { handle, view };
         app.run(cx, |view, w, cx| {
-            view.update(cx, |v, cx| {
-                v.apply_preferences(w, cx);
-                v.restore_connection(w, cx);
-            });
+            view.update(cx, |v, cx| v.restore(w, cx));
         });
         app
     }
@@ -270,7 +307,8 @@ impl Session {
 
     fn enter(&self, cx: &mut TestAppContext, text: &'static str) {
         self.run(cx, |view, w, cx| {
-            if w.try_find("personal").is_some() {
+            if w.try_find("advanced").is_some() {
+                w.click("advanced", cx);
                 w.click("personal", cx);
             }
             view.update(cx, |v, cx| {
@@ -303,11 +341,29 @@ impl Session {
 }
 
 fn start(cx: &mut TestAppContext) -> (Fixture, Session) {
+    with_device(cx, Fixture::default())
+}
+
+fn legacy_read(cx: &mut TestAppContext) -> (Fixture, Session) {
+    let device = Fixture::default();
+    {
+        let mut state = device.0.lock().unwrap();
+        state.prefs.set_oauth_client_id("Example123");
+        state.grant = Some(mogu_linear::OAuthAccess::ReadOnly);
+    }
+    let (device, app) = with_device(cx, device);
+    app.run(cx, |view, _, cx| {
+        assert!(!view.read(cx).access.client.as_ref().unwrap().can_edit());
+        assert!(device.0.lock().unwrap().authorizations.is_empty());
+    });
+    (device, app)
+}
+
+fn with_device(cx: &mut TestAppContext, device: Fixture) -> (Fixture, Session) {
     cx.update(|cx| {
         gpui_kit::init(cx);
         crate::set_locale("ko");
     });
-    let device = Fixture::default();
     let app = Session::open(cx, &device);
     (device, app)
 }
@@ -474,6 +530,10 @@ fn grid_filters_and_original_share_the_same_snapshot(cx: &mut TestAppContext) {
         for id in ["list-API-1", "list-APP-1", "list-APP-2", "list-APP-3"] {
             assert!(w.try_find(id).is_some());
         }
+        for _ in 0..3 {
+            w.press("down", cx);
+        }
+        assert_eq!(w.find("list-APP-3").focused(), Some(true));
         w.click("list-APP-3", cx);
         assert_eq!(w.find("detail-state").label(), Some("Done"));
         w.click("panel-close", cx);
@@ -589,6 +649,22 @@ impl Session {
             w.click("continue", cx);
         });
     }
+
+    fn replace_id(&self, cx: &mut TestAppContext, value: &str, chunk: usize) {
+        use gpui_kit::EntityInputHandler;
+        self.run(cx, |view, w, cx| {
+            let input = view.read(cx).access.id.clone();
+            input.update(cx, |field, cx| {
+                field.set_value("Previous", w, cx);
+                field.select_all(w, cx);
+                for start in (0..value.len()).step_by(chunk) {
+                    field.replace_text_in_range(None, &value[start..start + chunk], w, cx);
+                }
+                assert_eq!(field.value().as_ref(), value);
+            });
+        });
+        self.click(cx, "continue");
+    }
 }
 
 impl Fixture {
@@ -606,7 +682,52 @@ impl Fixture {
 }
 
 #[gpui_kit::test]
-fn browser_retry_and_approval_only_replace_the_session(cx: &mut TestAppContext) {
+fn full_length_client_id_reaches_edit_consent_by_typing_or_paste(cx: &mut TestAppContext) {
+    let id = "0123456789abcdef0123456789ABCDEF";
+    for chunk in [1, id.len()] {
+        let (device, app) = start(cx);
+        app.click(cx, "continue");
+        app.replace_id(cx, id, chunk);
+        app.run(cx, |view, _, cx| {
+            assert!(view.read(cx).access.step == Step::Waiting);
+            let state = device.0.lock().unwrap();
+            assert_eq!(state.prefs.oauth_client_id(), Some(id));
+            assert_eq!(state.authorizations, [InitialEdit]);
+        });
+        app.click(cx, "cancel");
+        app.run(cx, |_, w, _| w.remove_window());
+    }
+}
+
+#[gpui_kit::test]
+fn invalid_client_id_never_submits_an_earlier_value_or_prefix(cx: &mut TestAppContext) {
+    let (device, app) = start(cx);
+    app.click(cx, "continue");
+    for invalid in [
+        "z123456789abcdef0123456789ABCDEF",
+        "0123456789abcdef0123456789ABCDEF0",
+        "0123456789abcdef012345678",
+        "lin_api_fake",
+    ] {
+        for chunk in [1, invalid.len()] {
+            app.replace_id(cx, invalid, chunk);
+            app.run(cx, |view, _, cx| {
+                let access = &view.read(cx).access;
+                assert_eq!(
+                    access.error,
+                    Some(Failure::OAuth(mogu_oauth::Error::ClientId))
+                );
+                assert!(access.id.read(cx).value().is_empty());
+                let state = device.0.lock().unwrap();
+                assert!(state.prefs.oauth_client_id().is_none());
+                assert!(state.authorizations.is_empty());
+            });
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn browser_retry_requests_editing_after_cancel_and_timeout(cx: &mut TestAppContext) {
     use mogu_oauth::Error;
     let (device, app) = start(cx);
     app.click(cx, "continue");
@@ -626,7 +747,7 @@ fn browser_retry_and_approval_only_replace_the_session(cx: &mut TestAppContext) 
         assert!(w.try_find("continue").is_none());
         view.update(cx, |v, cx| v.start_browser(w, cx));
     });
-    assert_eq!(device.0.lock().unwrap().authorizations, [false]);
+    assert_eq!(device.0.lock().unwrap().authorizations, [InitialEdit]);
     app.click(cx, "cancel");
     app.run(cx, |view, _, cx| {
         assert_eq!(
@@ -638,6 +759,16 @@ fn browser_retry_and_approval_only_replace_the_session(cx: &mut TestAppContext) 
     device.answer(cx, Err(Error::Timeout));
     app.click(cx, "continue");
     device.answer(cx, Ok(()));
+    assert_eq!(device.0.lock().unwrap().authorizations, [InitialEdit; 3]);
+    app.run(cx, |view, _, cx| {
+        assert!(view.read(cx).access.client.as_ref().unwrap().can_edit())
+    });
+}
+
+#[gpui_kit::test]
+fn legacy_upgrade_only_replaces_the_session_after_approval(cx: &mut TestAppContext) {
+    use mogu_oauth::Error;
+    let (device, app) = legacy_read(cx);
     app.december(cx);
     app.click(cx, "all");
     app.click(cx, "account");
@@ -685,7 +816,101 @@ fn browser_retry_and_approval_only_replace_the_session(cx: &mut TestAppContext) 
 }
 
 #[gpui_kit::test]
-fn personal_upgrade_requires_two_approvals_and_disconnect_removes_both(cx: &mut TestAppContext) {
+fn initial_connection_never_adopts_another_instances_grant(cx: &mut TestAppContext) {
+    let (device, app) = start(cx);
+    app.click(cx, "advanced");
+    device.0.lock().unwrap().grant = Some(mogu_linear::OAuthAccess::Issues);
+    app.input_id(cx, "Example123");
+    app.run(cx, |view, _, cx| {
+        let v = view.read(cx);
+        assert!(v.access.client.is_none());
+        assert_eq!(
+            v.access.error,
+            Some(Failure::OAuth(mogu_oauth::Error::AlreadyConnected))
+        );
+        assert!(v.local.prefs.oauth_client_id().is_none());
+    });
+    let state = device.0.lock().unwrap();
+    assert!(state.authorizations.is_empty());
+    assert!(matches!(
+        state.grant,
+        Some(mogu_linear::OAuthAccess::Issues)
+    ));
+}
+
+#[gpui_kit::test]
+fn configured_login_has_one_edit_action_and_no_scope_choice(cx: &mut TestAppContext) {
+    let device = Fixture::default();
+    device
+        .0
+        .lock()
+        .unwrap()
+        .prefs
+        .set_oauth_client_id("Example123");
+    let (device, app) = with_device(cx, device);
+    app.run(cx, |_, w, cx| {
+        assert!(w.try_find("scope-read").is_none() && w.try_find("scope-edit").is_none());
+        assert!(w.try_find("personal").is_none());
+        assert!(collapsed_scope_summary(w).contains("편집"));
+        assert!(device.0.lock().unwrap().authorizations.is_empty());
+        w.click("continue", cx);
+    });
+    assert_eq!(device.0.lock().unwrap().authorizations, [InitialEdit]);
+    device.answer(cx, Ok(()));
+    app.run(cx, |view, _, cx| {
+        let v = view.read(cx);
+        assert!(v.access.connected() && v.access.client.as_ref().unwrap().can_edit());
+    });
+    app.click(cx, "account");
+    app.run(cx, |_, w, _| assert!(w.try_find("enable-edit").is_none()));
+    app.click(cx, "disconnect");
+    app.click(cx, "continue");
+    app.run(cx, |_, w, _| assert!(w.try_find("scope-read").is_none()));
+}
+
+#[gpui_kit::test]
+fn scope_info_never_starts_authorization_or_survives_a_screen_change(cx: &mut TestAppContext) {
+    let (device, app) = start(cx);
+    app.run(cx, |_, w, cx| {
+        w.click("scope-info", cx);
+        assert_edit_disclosure(w.find("scope-details").label().unwrap(), "ko");
+        w.click("scope-info", cx);
+        assert!(w.try_find("scope-details").is_none());
+        w.click("scope-info", cx);
+        w.click("advanced", cx);
+        assert!(w.try_find("scope-details").is_none());
+        w.click("personal", cx);
+        assert!(w.try_find("scope-info").is_none());
+        w.click("cancel", cx);
+        assert!(w.try_find("personal").is_none());
+        assert!(w.try_find("scope-details").is_none());
+    });
+    assert!(device.0.lock().unwrap().authorizations.is_empty());
+}
+
+#[gpui_kit::test]
+fn initial_denial_never_falls_back_to_read_or_retries_automatically(cx: &mut TestAppContext) {
+    let (device, app) = start(cx);
+    app.click(cx, "continue");
+    app.input_id(cx, "Example123");
+    device.answer(cx, Err(mogu_oauth::Error::Denied));
+    app.run(cx, |view, w, cx| {
+        let v = view.read(cx);
+        assert!(v.access.step == Step::Form && v.access.client.is_none());
+        assert!(w.try_find("scope-read").is_none());
+        assert_eq!(device.0.lock().unwrap().authorizations, [InitialEdit]);
+    });
+    app.click(cx, "continue");
+    device.answer(cx, Ok(()));
+    app.run(cx, |view, _, cx| {
+        let v = view.read(cx);
+        assert!(v.access.connected() && v.access.client.as_ref().unwrap().can_edit());
+        assert_eq!(device.0.lock().unwrap().authorizations, [InitialEdit; 2]);
+    });
+}
+
+#[gpui_kit::test]
+fn personal_upgrade_requires_one_approval_and_disconnect_removes_both(cx: &mut TestAppContext) {
     let (device, app) = start(cx);
     app.enter(cx, "fixture");
     app.click(cx, "account");
@@ -693,13 +918,8 @@ fn personal_upgrade_requires_two_approvals_and_disconnect_removes_both(cx: &mut 
     app.click(cx, "continue");
     app.input_id(cx, "Example123");
     device.answer(cx, Ok(()));
-    assert_eq!(device.0.lock().unwrap().authorizations, [false]);
-    app.run(cx, |view, w, cx| {
-        assert!(view.read(cx).access.step == Step::Consent);
-        w.click("continue", cx);
-    });
-    device.answer(cx, Ok(()));
-    assert_eq!(device.0.lock().unwrap().authorizations, [false, true]);
+    assert_eq!(device.0.lock().unwrap().authorizations, [InitialEdit]);
+    app.run(cx, |view, _, cx| assert!(view.read(cx).access.connected()));
     app.run(cx, |_, w, _| w.remove_window());
     let reads = device.0.lock().unwrap().reads;
     let app = Session::open(cx, &device);
@@ -725,6 +945,36 @@ fn personal_upgrade_requires_two_approvals_and_disconnect_removes_both(cx: &mut 
     assert!(state.key.is_none() && state.grant.is_none());
 }
 
+fn assert_edit_disclosure(message: &str, language: &str) {
+    let required = if language == "ko" {
+        ["첨부", "업로드", "구독·해제", "수정", "read,issues:create"]
+    } else {
+        [
+            "attachments",
+            "uploads",
+            "unsubscribing",
+            "updating issues",
+            "read,issues:create",
+        ]
+    };
+    for word in required {
+        assert!(message.contains(word), "missing {word} in {message}");
+    }
+}
+
+fn collapsed_scope_summary(w: &Window) -> String {
+    assert!(w.try_find("scope-details").is_none());
+    let summary = w.find("scope-description").label().unwrap().to_lowercase();
+    assert!(!summary.trim().is_empty());
+    assert!(!summary.contains("issues:create"));
+    assert!(
+        !summary
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .any(|word| word == "read")
+    );
+    summary
+}
+
 #[gpui_kit::test]
 fn oauth_layout_and_scope_across_languages_and_modes(cx: &mut TestAppContext) {
     if std::env::var_os("MOGU_OAUTH_LAYOUT_TEST").is_none() {
@@ -739,6 +989,7 @@ fn oauth_layout_and_scope_across_languages_and_modes(cx: &mut TestAppContext) {
         return;
     }
     let (device, app) = start(cx);
+    app.run(cx, |_, w, _| w.activate_window());
     for language in ["ko", "en"] {
         for mode in ["light", "dark"] {
             for (width, height, scale) in [(640., 440., 2.), (1050., 730., 1.5)] {
@@ -753,8 +1004,35 @@ fn oauth_layout_and_scope_across_languages_and_modes(cx: &mut TestAppContext) {
                     });
                     w.render_frame(cx);
                     assert_eq!(w.try_find("preview").is_some(), width > 900.);
+                    assert!(
+                        w.try_find("scope-read").is_none() && w.try_find("scope-edit").is_none()
+                    );
+                    assert!(w.try_find("personal").is_none());
+                    let edit_summary = collapsed_scope_summary(w);
+                    assert!(edit_summary.contains(if language == "ko" {
+                        "편집"
+                    } else {
+                        "edit"
+                    }));
+                    w.focus(&view.read(cx).access.scope_info.clone(), cx);
                     let button = w.find("continue").bounds();
                     assert!(button.origin.y >= px(0.) && button.bottom() <= px(height));
+                    let info = w.find("scope-info").bounds();
+                    w.press("space", cx);
+                    assert_edit_disclosure(w.find("scope-details").label().unwrap(), language);
+                    assert_eq!(info, w.find("scope-info").bounds());
+                    w.press("tab", cx);
+                    w.render_frame(cx);
+                    assert_eq!(w.find("continue").focused(), Some(true));
+                    let submit = w.find("continue").bounds();
+                    assert!(
+                        submit.origin.y >= px(0.) && submit.bottom() <= px(height),
+                        "{language} {width} {mode}: {submit:?}, offset {:?} max {:?}",
+                        view.read(cx).access.scroll.offset(),
+                        view.read(cx).access.scroll.max_offset()
+                    );
+                    w.press("escape", cx);
+                    assert_eq!(collapsed_scope_summary(w), edit_summary);
                     assert_eq!(
                         w.find("access-heading").label(),
                         Some(if language == "ko" {
@@ -767,9 +1045,36 @@ fn oauth_layout_and_scope_across_languages_and_modes(cx: &mut TestAppContext) {
             }
         }
     }
+    assert!(device.0.lock().unwrap().authorizations.is_empty());
+    cx.simulate_window_resize(app.handle, size(px(640.), px(440.)));
+    cx.simulate_window_scale_factor_change(app.handle, 2.);
     app.click(cx, "advanced");
+    app.run(cx, |_, w, cx| {
+        let button = w.find("continue").bounds();
+        assert!(button.origin.y >= px(0.) && button.bottom() <= px(440.));
+        w.click("scope-info", cx);
+    });
+    app.run(cx, |_, w, cx| {
+        assert_eq!(w.find("scope-info").focused(), Some(true));
+        w.press("tab", cx);
+    });
+    app.run(cx, |view, w, cx| {
+        assert!(view.read(cx).access.id.focus_handle(cx).is_focused(w));
+        w.render_frame(cx);
+        let input = w.find("client-id-field").bounds();
+        assert!(
+            input.origin.y >= px(0.) && input.bottom() <= px(440.),
+            "input {input:?} offset {:?} max {:?}",
+            view.read(cx).access.scroll.offset(),
+            view.read(cx).access.scroll.max_offset()
+        );
+        w.press("escape", cx);
+    });
     app.input_id(cx, "Example123");
     device.answer(cx, Ok(()));
+    assert_eq!(device.0.lock().unwrap().authorizations, [InitialEdit]);
+    app.run(cx, |_, w, _| w.remove_window());
+    let (device, app) = legacy_read(cx);
     for language in ["en", "ko"] {
         for mode in ["light", "dark"] {
             app.run(cx, |view, w, cx| {
@@ -780,28 +1085,14 @@ fn oauth_layout_and_scope_across_languages_and_modes(cx: &mut TestAppContext) {
                     v.request_edit_access(w, cx);
                 });
                 w.render_frame(cx);
-                let copy = w.find("access-copy");
-                let message = copy.label().unwrap();
-                for word in if language == "ko" {
-                    ["첨부", "업로드", "구독·해제", "수정", "read,issues:create"]
-                } else {
-                    [
-                        "attachments",
-                        "uploads",
-                        "unsubscribing",
-                        "updating issues",
-                        "read,issues:create",
-                    ]
-                } {
-                    assert!(message.contains(word));
-                }
+                assert_edit_disclosure(w.find("access-copy").label().unwrap(), language);
                 assert_eq!(w.find("cancel").focused(), Some(true));
                 w.press("escape", cx);
                 assert!(view.read(cx).access.connected());
             });
         }
     }
-    assert_eq!(device.0.lock().unwrap().authorizations, [false]);
+    assert!(device.0.lock().unwrap().authorizations.is_empty());
 }
 
 #[gpui_kit::test]
@@ -833,6 +1124,39 @@ fn storage_failure_does_not_open_browser_or_restore_a_different_account(cx: &mut
         assert!(w.try_find("personal").is_none());
         assert_eq!(device.0.lock().unwrap().reads, reads);
     });
+}
+
+#[gpui_kit::test]
+fn retry_empty_oauth_store_restores_a_key_or_waits_for_connect(cx: &mut TestAppContext) {
+    for has_key in [false, true] {
+        let device = Fixture::default();
+        {
+            let mut state = device.0.lock().unwrap();
+            state.prefs.set_oauth_client_id("Example123");
+            state.oauth_open_failed = true;
+            if has_key {
+                state.key = crate::credentials::parse_key("fixture");
+            }
+        }
+        let (device, app) = with_device(cx, device);
+        device.0.lock().unwrap().oauth_open_failed = false;
+        app.click(cx, "continue");
+        assert!(device.0.lock().unwrap().authorizations.is_empty());
+        app.run(cx, |view, w, cx| {
+            let access = &view.read(cx).access;
+            if has_key {
+                assert!(access.connected() && !access.client.as_ref().unwrap().can_edit());
+            } else {
+                assert!(access.step == Step::Form && w.try_find("scope-info").is_some());
+                w.click("continue", cx);
+            }
+        });
+        if !has_key {
+            assert_eq!(device.0.lock().unwrap().authorizations, [InitialEdit]);
+            app.click(cx, "cancel");
+        }
+        app.run(cx, |_, w, _| w.remove_window());
+    }
 }
 
 #[gpui_kit::test]
@@ -910,10 +1234,7 @@ fn personal_disconnect_checks_oauth_even_without_a_known_session(cx: &mut TestAp
 
 #[gpui_kit::test]
 fn saved_edit_grant_retries_verification_without_reusing_read_client(cx: &mut TestAppContext) {
-    let (device, app) = start(cx);
-    app.click(cx, "advanced");
-    app.input_id(cx, "Example123");
-    device.answer(cx, Ok(()));
+    let (device, app) = legacy_read(cx);
     app.december(cx);
     app.click(cx, "all");
     let late = app.run(cx, |view, w, cx| {
@@ -959,7 +1280,7 @@ fn saved_edit_grant_retries_verification_without_reusing_read_client(cx: &mut Te
         let v = view.read(cx);
         assert!(v.access.connected() && v.access.client.as_ref().unwrap().can_edit());
         assert_eq!(v.calendar.month.first(), day(31).succ_opt().unwrap());
-        assert_eq!(device.0.lock().unwrap().authorizations, [false, true]);
+        assert_eq!(device.0.lock().unwrap().authorizations, [Upgrade]);
     });
 }
 
@@ -967,10 +1288,7 @@ fn saved_edit_grant_retries_verification_without_reusing_read_client(cx: &mut Te
 fn edit_cancel_keeps_read_but_committed_grant_can_be_removed_after_identity_failure(
     cx: &mut TestAppContext,
 ) {
-    let (device, app) = start(cx);
-    app.click(cx, "advanced");
-    app.input_id(cx, "Example123");
-    device.answer(cx, Ok(()));
+    let (device, app) = legacy_read(cx);
     let read = app.run(cx, |view, _, cx| {
         view.read(cx).access.client.clone().unwrap()
     });
@@ -1002,10 +1320,7 @@ fn edit_cancel_keeps_read_but_committed_grant_can_be_removed_after_identity_fail
 fn calendar_edit_entry_points_require_consent_and_a_fresh_action(cx: &mut TestAppContext) {
     use gpui_kit::{ScrollDelta, point};
     use mogu_calendar::Datelike;
-    let (device, app) = start(cx);
-    app.click(cx, "advanced");
-    app.input_id(cx, "Example123");
-    device.answer(cx, Ok(()));
+    let (device, app) = legacy_read(cx);
     app.december(cx);
     let add = |w: &mut Window, cx: &mut App| {
         w.hover(day(8).num_days_from_ce(), cx);
@@ -1013,6 +1328,11 @@ fn calendar_edit_entry_points_require_consent_and_a_fresh_action(cx: &mut TestAp
     };
     app.run(cx, |view, w, cx| {
         add(w, cx);
+        assert!(view.read(cx).access.step == Step::Consent);
+        assert!(w.try_find("composer").is_none());
+        w.click("cancel", cx);
+        w.click(day(8).num_days_from_ce(), cx);
+        w.click("panel-new", cx);
         assert!(view.read(cx).access.step == Step::Consent);
         assert!(w.try_find("composer").is_none());
         w.click("cancel", cx);
@@ -1032,7 +1352,7 @@ fn calendar_edit_entry_points_require_consent_and_a_fresh_action(cx: &mut TestAp
         w.click("continue", cx);
     });
     device.answer(cx, Ok(()));
-    assert_eq!(device.0.lock().unwrap().authorizations, [false, true, true]);
+    assert_eq!(device.0.lock().unwrap().authorizations, [Upgrade; 2]);
     app.run(cx, |view, w, cx| {
         assert!(view.read(cx).access.client.as_ref().unwrap().can_edit());
         assert!(w.try_find("composer").is_none());
@@ -1052,5 +1372,13 @@ fn calendar_edit_entry_points_require_consent_and_a_fresh_action(cx: &mut TestAp
         assert!(view.read(cx).calendar.month.contains(day(8)));
         w.click("compose-close", cx);
         assert!(w.try_find("composer").is_none());
+        w.click(day(8).num_days_from_ce(), cx);
+        w.click("panel-new", cx);
+        assert!(w.try_find("composer").is_some());
+        w.click("compose-close", cx);
+        assert_eq!(w.find("panel-new").focused(), Some(true));
+        assert_eq!(view.read(cx).calendar.selected, Some(day(8)));
     });
 }
+
+mod workspaces;

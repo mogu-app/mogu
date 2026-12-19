@@ -20,12 +20,7 @@ def main_root():
     return Path(first[len("worktree "):]).resolve()
 
 
-def check(offline=False):
-    branch = git("branch", "--show-current")
-    if branch and branch != "main":
-        number = workflow.branch_issue(branch)
-        if not offline:
-            workflow.open_issue(workflow.repository(), number)
+def check():
     protected = [":(icase)docs/local", ":(icase).scratch", ":(icase,glob)**/.env",
                  ":(icase,glob)**/.env.*", ":(exclude,icase,glob)**/.env.example"]
     private = git("ls-files", "--", *protected)
@@ -65,7 +60,7 @@ def run():
     actions.add_parser("context")
     actions.add_parser("read").add_argument("document", choices=["PRD", "ROADMAP"])
     actions.add_parser("check").add_argument("--offline", action="store_true",
-                                            help="Skip the GitHub issue lookup")
+                                            help=argparse.SUPPRESS)
     workflow.commands(actions)
     args = parser.parse_args()
     if getattr(args, "body_file", None) and str(args.body_file) != "-":
@@ -76,7 +71,7 @@ def run():
     root = Path(git("rev-parse", "--show-toplevel")).resolve()
     os.chdir(root)
     if args.action == "check":
-        check(args.offline)
+        check()
         return
     primary = main_root()
     if args.action not in ("context", "read"):

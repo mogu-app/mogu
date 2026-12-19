@@ -1,5 +1,17 @@
 use super::*;
 
+mod header;
+mod split;
+#[cfg(test)]
+mod tests;
+
+#[derive(Default)]
+pub(crate) struct Split {
+    pub(crate) collapsed: bool,
+    preferred: Option<Pixels>,
+    drag_origin: Pixels,
+}
+
 fn missing() -> &'static str {
     tr("미지정", "Unassigned")
 }
@@ -30,7 +42,14 @@ impl MonthView {
             .find(|(_, h)| h.is_focused(window))
             .map(|(key, _)| PanelFocus {
                 key: key.clone(),
-                size: size(area.width.min(px(PANEL_WIDTH as f32)), area.height),
+                size: if panel.detail.is_some() {
+                    area
+                } else {
+                    size(
+                        area.width,
+                        area.height - self.grid.split.layout(area.height).height,
+                    )
+                },
                 failed: panel.failed,
             });
         if active == self.grid.panel_focus {
@@ -68,7 +87,9 @@ impl MonthView {
         cx: &mut Context<Self>,
     ) {
         self.calendar.selected = Some(date);
-        self.grid.panel = (!self.board.on_day(date).is_empty()).then(|| Panel {
+        self.grid.panel_focus = None;
+        self.grid.panel = Some(Panel {
+            drag_origin: px(0.),
             transition: Default::default(),
             date,
             entry,
@@ -79,9 +100,7 @@ impl MonthView {
             opening: None,
             failed: false,
         });
-        if self.grid.panel.is_some() {
-            self.focus_panel(window, cx);
-        }
+        self.focus_panel(window, cx);
         cx.notify();
     }
 
@@ -151,60 +170,82 @@ impl MonthView {
             let handle = self.grid.handle(&key, cx);
             let id = i.id.clone();
             let name = i.assignee.as_ref().map_or(missing(), |a| a.name.as_str());
-            control(
-                SharedString::from(key),
-                format!("{} {} · {} · {name}", i.identifier, i.title, i.state),
-                &handle,
-                colors,
-            )
-            .flex_none()
-            .py(px(12.))
-            .hover(|s| s.bg(colors.subtle))
-            .on_key_down(cx.listener(move |view, e: &KeyDownEvent, window, cx| {
-                if e.keystroke.modifiers.modified() {
-                    return;
-                }
-                let next = match e.keystroke.key.as_str() {
-                    "up" => index.saturating_sub(1),
-                    "down" => (index + 1).min(count - 1),
-                    _ => return,
-                };
-                if let Some(panel) = &view.grid.panel
-                    && let Some(target) = view.board.on_day(panel.date).get(next)
-                {
-                    panel.list_scroll.scroll_to_item(next);
-                    window.focus(&view.grid.handle(&format!("list-{}", target.id), cx), cx);
-                    cx.stop_propagation();
-                    cx.notify();
-                }
-            }))
-            .on_click(cx.listener(move |view, _, window, cx| {
-                if let Some(panel) = &mut view.grid.panel {
-                    panel.detail = Some(id.clone());
-                    panel.detail_scroll = ScrollHandle::default();
-                    view.focus_panel(window, cx);
-                    cx.notify();
-                }
-            }))
-            .child(
-                Type::Caption
-                    .apply(div())
-                    .font_features(tabular())
-                    .text_color(colors.muted)
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .child(status_dot(i, colors, false))
-                    .child(i.identifier.clone())
-                    .child(div().flex_1().min_w_0().child(i.state.clone()))
-                    .child(div().max_w(px(88.)).truncate().child(name.to_owned())),
-            )
-            .child(
-                div()
-                    .mt(px(5.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(i.title.clone()),
-            )
+            let project = i.project.as_ref().map_or("", |p| p.name.as_str());
+            let hint = format!("{} {} · {} · {name}", i.identifier, i.title, i.state);
+            control(SharedString::from(key), hint.clone(), &handle, colors)
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .px(px(8.))
+                .h(px(56.))
+                .rounded(px(8.))
+                .tooltip(move |window, cx| Tooltip::new(hint.clone()).build(window, cx))
+                .hover(|s| s.bg(colors.subtle))
+                .on_key_down(cx.listener(move |view, e: &KeyDownEvent, window, cx| {
+                    if e.keystroke.modifiers.modified() {
+                        return;
+                    }
+                    let next = match e.keystroke.key.as_str() {
+                        "up" => index.saturating_sub(1),
+                        "down" => (index + 1).min(count - 1),
+                        _ => return,
+                    };
+                    if let Some(panel) = &view.grid.panel
+                        && let Some(target) = view.board.on_day(panel.date).get(next)
+                    {
+                        panel.list_scroll.scroll_to_item(next);
+                        window.focus(&view.grid.handle(&format!("list-{}", target.id), cx), cx);
+                        cx.stop_propagation();
+                        cx.notify();
+                    }
+                }))
+                .on_click(cx.listener(move |view, _, window, cx| {
+                    if let Some(panel) = &mut view.grid.panel {
+                        panel.detail = Some(id.clone());
+                        panel.detail_scroll = ScrollHandle::default();
+                        view.focus_panel(window, cx);
+                        cx.notify();
+                    }
+                }))
+                .child(status_dot(i, colors, false).mb(px(18.)))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .truncate()
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(i.title.replace(['\r', '\n'], " ")),
+                        )
+                        .child(
+                            Type::Caption
+                                .apply(div())
+                                .font_features(tabular())
+                                .text_color(colors.muted)
+                                .flex()
+                                .gap(px(6.))
+                                .child(div().min_w_0().truncate().child(i.identifier.clone()))
+                                .when(!project.is_empty(), |row| {
+                                    row.child("·")
+                                        .child(div().min_w_0().truncate().child(project.to_owned()))
+                                })
+                                .child(div().flex_1())
+                                .child(
+                                    div()
+                                        .min_w_0()
+                                        .max_w(px(84.))
+                                        .truncate()
+                                        .child(name.to_owned()),
+                                ),
+                        ),
+                )
+                .child(
+                    Icon::new(IconName::ChevronRight)
+                        .size(px(14.))
+                        .text_color(colors.muted),
+                )
         });
         div()
             .id("day-list")
@@ -217,6 +258,19 @@ impl MonthView {
             .overflow_y_scroll()
             .track_scroll(&scroll)
             .children(rows)
+            .when(count == 0, |list| {
+                let empty = tr("이날 마감인 이슈가 없습니다.", "No issues due on this day.");
+                list.child(
+                    div()
+                        .id("day-empty")
+                        .test_support()
+                        .aria_label(empty)
+                        .px(px(8.))
+                        .py(px(12.))
+                        .text_color(colors.muted)
+                        .child(empty),
+                )
+            })
             .into_any_element()
     }
 
@@ -360,67 +414,15 @@ impl MonthView {
 
     pub(super) fn panel(
         &mut self,
+        layout: resize::PanelLayout,
         area: Size<Pixels>,
-        viewport: Size<Pixels>,
+        window: &mut Window,
         colors: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let close = self.grid.handle("panel-close", cx);
-        let back = self.grid.handle("panel-back", cx);
-        let panel = self.grid.panel.as_ref().unwrap();
-        let date = panel.date.to_string();
-        let detail = panel.detail.is_some();
-        let count = self.board.on_day(panel.date).len();
-        let count_label = if is_english(&locale()) {
-            format!("· {count} {}", if count == 1 { "issue" } else { "issues" })
-        } else {
-            format!("· {count}건")
-        };
-        let header = div()
-            .flex()
-            .items_center()
-            .flex_none()
-            .px(px(16.))
-            .py(px(10.))
-            .border_b_1()
-            .border_color(colors.divider)
-            .gap(px(6.))
-            .when(detail && panel.via_list, |s| {
-                s.child(
-                    control("panel-back", tr("뒤로", "Back"), &back, colors)
-                        .p(px(6.))
-                        .rounded(px(6.))
-                        .hover(|s| s.bg(colors.subtle))
-                        .on_click(cx.listener(|view, _, window, cx| view.back(window, cx)))
-                        .child(Icon::new(IconName::ChevronLeft).size(px(18.))),
-                )
-            })
-            .child(
-                Type::Button
-                    .apply(div())
-                    .id("panel-date")
-                    .test_support()
-                    .aria_label(date.clone())
-                    .flex_none()
-                    .child(date),
-            )
-            .child(
-                Type::Caption
-                    .apply(div())
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_color(colors.muted)
-                    .child(count_label),
-            )
-            .child(
-                control("panel-close", tr("닫기", "Close"), &close, colors)
-                    .p(px(6.))
-                    .rounded(px(6.))
-                    .hover(|s| s.bg(colors.subtle))
-                    .on_click(cx.listener(|view, _, window, cx| view.close_panel(window, cx)))
-                    .child(Icon::new(IconName::Close).size(px(18.))),
-            );
+        let detail = self.grid.panel.as_ref().unwrap().detail.is_some();
+        let split = self.grid.split.layout(area.height);
+        let header = self.panel_header(detail, split.compact, colors, cx);
         div()
             .id("day-panel")
             .on_key_down(cx.listener(|view, event, window, cx| view.state_key(event, window, cx)))
@@ -454,18 +456,32 @@ impl MonthView {
             .flex()
             .flex_col()
             .h_full()
-            .w(area.width.min(px(PANEL_WIDTH as f32)))
+            .w(layout.width)
             .bg(colors.surface)
-            .border_l_1()
-            .border_color(colors.divider)
-            .when(self.grid.overlay, |s| {
-                s.absolute().right_0().top_0().shadow_lg()
-            })
+            .child(layout.handle(self.grid.handle("panel-resize", cx), colors, cx))
             .child(header)
             .child(if detail {
-                self.detail(viewport, colors, cx)
+                self.detail(window.viewport_size(), colors, cx)
             } else {
                 self.list(colors, cx)
+            })
+            .when(!detail, |panel| {
+                let collapsed = self.grid.split.collapsed;
+                panel.child(
+                    div()
+                        .id("panel-undated")
+                        .test_support()
+                        .relative()
+                        .flex_none()
+                        .h(split.height)
+                        .flex()
+                        .flex_col()
+                        .when(collapsed, |s| s.border_t_1().border_color(colors.divider))
+                        .when(!collapsed, |s| {
+                            s.child(split.handle(self.grid.handle("panel-split", cx), colors, cx))
+                        })
+                        .child(self.undated_list(colors, split.height, window, cx)),
+                )
             })
     }
 }

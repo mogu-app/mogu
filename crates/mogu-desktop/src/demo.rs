@@ -85,6 +85,42 @@ pub fn issues() -> Vec<Issue> {
         .collect()
 }
 
+pub(super) fn dated<D, T>(row: Issue<D>, due_date: T) -> Issue<T> {
+    Issue {
+        id: row.id,
+        identifier: row.identifier,
+        title: row.title,
+        due_date,
+        state: row.state,
+        state_id: row.state_id,
+        state_color: row.state_color,
+        team: row.team,
+        assignee: row.assignee,
+        project: row.project,
+        url: row.url,
+    }
+}
+
+pub(super) fn undated() -> Vec<mogu_core::UndatedIssue> {
+    let sample = issues();
+    [
+        (0, "APP-18", "캘린더 단축키 안내"),
+        (1, "APP-21", "Review onboarding copy"),
+        (2, "APP-32", "주간 리포트"),
+        (3, "API-8", "연결 오류 안내"),
+    ]
+    .into_iter()
+    .map(|(idx, id, title)| Issue {
+        id: id.to_owned(),
+        identifier: id.to_owned(),
+        title: title.to_owned(),
+        due_date: (),
+        url: format!("https://linear.app/demo/issue/{id}"),
+        ..dated(sample[idx].clone(), ())
+    })
+    .collect()
+}
+
 impl MonthView {
     pub(super) fn start_demo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.demo = true;
@@ -189,7 +225,7 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn no_deadlines_for_me_offers_the_wider_scope(cx: &mut TestAppContext) {
+    fn no_deadlines_for_me_keeps_the_scope_switch_without_an_extra_row(cx: &mut TestAppContext) {
         let (handle, view) = open(cx);
         cx.update_window(handle, |_, window, cx| {
             view.update(cx, |view, cx| {
@@ -202,11 +238,33 @@ mod tests {
                 view.receive(key, Ok(team_only), window, cx);
             });
             window.render_frame(cx);
-            assert!(window.find("notice").label().unwrap().contains("내 마감"));
-            window.click("recover", cx);
+            assert!(window.try_find("notice").is_none());
+            window.click("all", cx);
             let state = view.read(cx);
             assert!(state.board.filters().is_all());
             assert_eq!(state.board.count(state.calendar.month), 1);
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn filter_recovery_only_when_reset_would_show_issues(cx: &mut TestAppContext) {
+        let (handle, view) = open(cx);
+        cx.update_window(handle, |_, window, cx| {
+            view.update(cx, |app, cx| {
+                let mut filters = app.board.filters().clone();
+                filters.teams.insert("outside".into());
+                app.apply_filters(filters, window, cx);
+            });
+            window.render_frame(cx);
+            assert_eq!(window.find("recover").label(), Some("전체 초기화"));
+            window.click("previous", cx);
+            assert!(window.try_find("notice").is_none());
+            window.click("next", cx);
+            window.click("recover", cx);
+            let state = view.read(cx);
+            assert_eq!(state.board.count(state.calendar.month), 5);
+            assert!(window.try_find("notice").is_none());
         })
         .unwrap();
     }

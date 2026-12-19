@@ -1,55 +1,112 @@
 use super::*;
 
 fn preview(c: Palette) -> Div {
-    let issue = |id: &'static str, title: &'static str, color: u32| {
+    let month = mogu_calendar::Month::new(2026, 12).unwrap();
+    let dates = month.visible_dates().collect::<Vec<_>>();
+    let names = if is_english(&locale()) {
+        ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+    } else {
+        ["일", "월", "화", "수", "목", "금", "토"]
+    };
+    let violet = rgb(0x8873df);
+    let teal = rgb(0x35a48c);
+    let blue = rgb(0x558ce0);
+    let dot = |color, size| div().flex_none().size(px(size)).rounded_full().bg(color);
+    let day = |date: &Date| {
+        let current = month.contains(*date);
+        let sunday = date.weekday().num_days_from_sunday() == 0;
+        let n = if current { date.day() } else { 0 };
+        let marks: &[Rgba] = match n {
+            2 | 14 | 30 => &[violet],
+            8 | 22 => &[teal],
+            4 | 16 | 28 => &[blue],
+            10 => &[blue, teal],
+            24 => &[violet, blue],
+            _ => &[],
+        };
+        div()
+            .flex_1()
+            .flex()
+            .flex_col()
+            .items_center()
+            .h(px(42.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .size(px(28.))
+                    .when(sunday || n == 25, |s| s.text_color(c.holiday))
+                    .when(!current, |s| s.text_color(c.adjacent_text).opacity(0.65))
+                    .when(n == 24, |s| {
+                        s.rounded_full()
+                            .bg(rgb(0xffd84d))
+                            .text_color(rgb(0x161616))
+                            .font_weight(FontWeight::SEMIBOLD)
+                    })
+                    .child(date.day().to_string()),
+            )
+            .child(
+                div()
+                    .flex()
+                    .mt(px(2.))
+                    .gap(px(3.))
+                    .children(marks.iter().map(|&color| dot(color, 5.))),
+            )
+    };
+    let weekdays = Type::Caption
+        .apply(div())
+        .flex()
+        .mb(px(8.))
+        .text_color(c.muted)
+        .children(names.into_iter().enumerate().map(|(i, name)| {
+            div()
+                .flex_1()
+                .flex()
+                .justify_center()
+                .when(i == 0, |s| s.text_color(c.holiday))
+                .child(name)
+        }));
+    let issue = |id: &'static str, title: &'static str, color| {
         div()
             .flex()
             .items_center()
-            .gap(px(5.))
-            .mt(px(3.))
-            .child(div().flex_none().size(px(7.)).rounded_full().bg(rgb(color)))
-            .child(div().flex_none().text_color(c.muted).child(id))
+            .gap(px(10.))
+            .h(px(28.))
+            .child(dot(color, 8.))
+            .child(
+                Type::Caption
+                    .apply(div())
+                    .w(px(52.))
+                    .text_color(c.muted)
+                    .child(id),
+            )
             .child(div().truncate().child(title))
     };
-    let cell = |n: usize| {
-        div()
-            .h(px(105.))
-            .border_t_1()
-            .border_color(c.divider)
-            .p(px(8.))
-            .child(
-                Type::Date
-                    .apply(div())
-                    .flex()
-                    .gap(px(6.))
-                    .child(n.to_string())
-                    .when(n == 25, |s| {
-                        s.text_color(c.holiday).child(tr("성탄절", "Christmas"))
-                    }),
-            )
-            .when(n == 17, |s| {
-                s.child(issue("APP-14", tr("알림 설정", "Notifications"), 0xd98712))
-            })
-            .when(n == 24, |s| {
-                s.child(issue("API-1", tr("마감일 조회", "Due dates"), 0x8c939f))
-                    .child(issue("APP-1", tr("월간 화면", "Month view"), 0x8962e5))
-                    .child(issue("APP-2", "Prototype", 0x8c939f))
-            })
-    };
-    let day = |name: &'static str, n: usize| {
-        div()
-            .flex_1()
-            .min_w_0()
-            .when(n != 17, |s| s.border_l_1().border_color(c.divider))
-            .child(div().p(px(9.)).text_color(c.muted).child(name))
-            .child(cell(n))
-            .child(cell(n + 7))
-    };
-    let caption = tr("12월 월간 달력 예시", "Sample December calendar");
-    Type::Caption
-        .apply(div())
+    let agenda = div()
+        .mx(px(10.))
+        .mt(px(8.))
+        .pt(px(16.))
+        .border_t_1()
+        .border_color(c.divider)
+        .child(
+            Type::Button
+                .apply(div())
+                .mb(px(8.))
+                .child(tr("12월 24일 목요일", "Thursday, December 24")),
+        )
+        .child(issue(
+            "APP-24",
+            tr("월간 화면 다듬기", "Polish the month view"),
+            violet,
+        ))
+        .child(issue(
+            "API-18",
+            tr("알림 설정 검토", "Review notification settings"),
+            blue,
+        ));
+    div()
         .flex()
-        .flex_col()
         .items_center()
         .justify_center()
         .flex_1()
@@ -58,69 +115,125 @@ fn preview(c: Palette) -> Div {
         .bg(c.adjacent)
         .child(
             div()
-                .relative()
-                .w_full()
-                .max_w(px(500.))
-                .h(px(390.))
-                .flex()
-                .items_center()
-                .justify_center()
+                .id("preview")
+                .role(Role::Image)
+                .test_support()
+                .aria_label(tr("12월 월간 달력 예시", "Sample December calendar"))
+                .w(relative(0.88))
+                .max_w(px(396.))
+                .p(px(20.))
+                .rounded(px(18.))
+                .border_1()
+                .border_color(c.divider)
+                .bg(c.surface)
                 .child(
-                    div()
-                        .absolute()
-                        .size(px(384.))
-                        .rounded_full()
-                        .bg(rgb(0xffd84d)),
+                    Type::Month
+                        .apply(div())
+                        .ml(px(10.))
+                        .mb(px(16.))
+                        .text_size(px(21.))
+                        .line_height(px(30.))
+                        .child("2026. 12"),
                 )
-                .child(
-                    div()
-                        .id("preview")
-                        .test_support()
-                        .aria_label(caption)
-                        .relative()
-                        .w(relative(0.91))
-                        .rounded(px(14.))
-                        .border_1()
-                        .border_color(c.divider)
-                        .bg(c.surface)
-                        .shadow_lg()
-                        .overflow_hidden()
-                        .child(
-                            div()
-                                .flex()
-                                .p(px(14.))
-                                .items_center()
-                                .justify_between()
-                                .child(
-                                    Type::Month
-                                        .apply(div())
-                                        .text_size(px(20.))
-                                        .child("2026. 12"),
-                                )
-                                .child(
-                                    div()
-                                        .rounded_full()
-                                        .bg(c.subtle)
-                                        .px(px(10.))
-                                        .py(px(4.))
-                                        .child(tr("내 이슈", "My issues")),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .border_t_1()
-                                .border_color(c.divider)
-                                .child(day(tr("목", "Thu"), 17))
-                                .child(day(tr("금", "Fri"), 18))
-                                .child(day(tr("토", "Sat"), 19)),
-                        ),
-                ),
+                .child(weekdays)
+                .children(
+                    dates
+                        .as_chunks::<7>()
+                        .0
+                        .iter()
+                        .map(|week| div().flex().children(week.iter().map(day))),
+                )
+                .child(agenda),
         )
-        .child(div().mt(px(12.)).text_color(c.muted).child(caption))
 }
 
 impl MonthView {
+    pub(super) fn permission_notice(&self, colors: Palette, cx: &mut Context<Self>) -> Div {
+        let a = &self.access;
+        let expanded = a.browser.scope_details;
+        let description = tr(
+            "Linear 이슈를 조회하고 편집해요.",
+            "View and edit Linear issues.",
+        );
+        let info = tr("권한 안내", "Permissions");
+        let details = tr(
+            "Linear의 read,issues:create에는 일반 이슈 수정, 첨부 생성, 파일 업로드, 구독·해제도 포함돼요. Mogu는 이슈 생성, 상태 변경과 마감일 지정·취소에만 쓰기 권한을 사용해요.",
+            "Linear’s read,issues:create also allows updating issues, adding attachments, file uploads, and subscribing or unsubscribing. Mogu only creates issues, changes status and sets or clears due dates.",
+        );
+        let privacy = tr(
+            "달력과 마감일 미지정 목록은 기기에서 필터링하고, 인증 정보는 OS 보안 저장소에 보관해요.",
+            "Mogu filters calendar and undated issues on this device and keeps credentials in the OS secure store.",
+        );
+        let independent = tr(
+            "Mogu는 Linear와 연동하는 독립 캘린더입니다.",
+            "Mogu is an independent calendar for Linear.",
+        );
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(GAP))
+            .child(
+                Type::Caption
+                    .apply(div())
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(4.))
+                    .text_color(colors.muted)
+                    .child(
+                        div()
+                            .id("scope-description")
+                            .role(Role::Label)
+                            .test_support()
+                            .aria_label(description)
+                            .min_w_0()
+                            .child(description),
+                    )
+                    .child(
+                        control("scope-info", info, &a.scope_info, colors)
+                            .flex_none()
+                            .aria_expanded(expanded)
+                            .rounded(px(6.))
+                            .hover(|s| s.bg(colors.subtle).text_color(colors.text))
+                            .on_click(cx.listener(|v, _, w, cx| {
+                                v.access.browser.scope_details = !v.access.browser.scope_details;
+                                w.focus(&v.access.scope_info, cx);
+                                cx.notify();
+                            }))
+                            .child(
+                                div().flex().items_center().gap(px(3.)).child(info).child(
+                                    Icon::new(if expanded {
+                                        IconName::ChevronUp
+                                    } else {
+                                        IconName::ChevronDown
+                                    })
+                                    .size(px(13.)),
+                                ),
+                            ),
+                    ),
+            )
+            .when(expanded, |s| {
+                s.child(
+                    Type::Caption
+                        .apply(div())
+                        .id("scope-details")
+                        .role(Role::Label)
+                        .test_support()
+                        .aria_label(format!("{details} {privacy} {independent}"))
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.))
+                        .p(px(12.))
+                        .rounded(px(8.))
+                        .bg(colors.subtle)
+                        .text_color(colors.muted)
+                        .child(div().text_color(colors.text).child(details))
+                        .child(div().child(privacy))
+                        .child(div().child(independent)),
+                )
+            })
+    }
+
     pub(crate) fn access_screen(
         &self,
         window: &Window,
@@ -139,15 +252,18 @@ impl MonthView {
         let advanced = (form || consent) && a.browser.advanced;
         let needs_id = self.client_id().is_none() && !advanced;
         let can_configure = !a.browser_session() && !personal;
+        let connecting = form && can_configure && !a.browser.blocked;
         let waiting = stage == Step::Waiting;
         let busy = matches!(stage, Step::Deleting | Step::Checking);
         let heading = match stage {
+            Step::PreferencesFailed => tr(
+                "기기 설정을 읽지 못했습니다",
+                "Couldn’t read device settings",
+            ),
             Step::Checking => tr("연결 확인 중…", "Checking connection…"),
             Step::Deleting => tr("연결 해제 중…", "Disconnecting…"),
             Step::Waiting => tr("브라우저에서 승인해 주세요", "Approve in your browser"),
-            Step::Consent if !a.browser_session() => {
-                tr("브라우저로 연결하기", "Connect in your browser")
-            }
+            Step::Consent if !a.browser_session() => tr("편집 권한 연결하기", "Connect to edit"),
             Step::Consent => tr("편집을 허용할까요?", "Allow editing?"),
             _ if leaving => tr("Linear 연결을 해제할까요?", "Disconnect Linear?"),
             _ if form && a.browser_session() => tr("연결을 확인해 주세요", "Check your connection"),
@@ -155,23 +271,23 @@ impl MonthView {
             _ => tr("마감일을 한눈에", "Deadlines at a glance"),
         };
         let copy = match stage {
+            Step::PreferencesFailed => tr(
+                "저장된 연결과 필터를 보호하기 위해 로그인을 멈췄습니다. 설정 파일에 접근할 수 있는지 확인한 뒤 다시 시도하세요.",
+                "Sign-in paused to protect your saved connections and filters. Check access to the settings file and try again.",
+            ),
             Step::Waiting => tr(
                 "승인 대기 중 · 5분 이내에 Linear에서 워크스페이스와 권한을 확인하세요.",
                 "Waiting for approval. Check the workspace and permissions in Linear within five minutes.",
             ),
-            Step::Consent if !a.browser_session() => tr(
-                "개인 키는 조회 전용입니다. 같은 계정과 워크스페이스로 읽기(read)를 승인한 뒤 편집 권한을 별도로 선택하세요.",
-                "Personal keys are read-only. Approve read access for the same user and workspace first, then choose whether to allow editing.",
-            ),
             Step::Consent => tr(
-                "read,issues:create는 이슈 조회·생성·수정, 첨부 생성, 파일 업로드, 구독·해제를 허용합니다. Mogu는 이슈 생성과 상태 변경에만 쓰기 권한을 씁니다. 승인 후 달력에서 다시 실행하세요.",
-                "read,issues:create allows reading, creating and updating issues, adding attachments, file uploads, and subscribing or unsubscribing. Mogu only writes new issues and status changes. After approval, repeat your action in the calendar.",
+                "같은 계정과 워크스페이스에서 조회와 편집을 함께 승인하세요. read,issues:create는 이슈 조회·생성·수정, 첨부 생성, 파일 업로드, 구독·해제를 허용합니다. Mogu는 이슈 생성, 상태 변경과 마감일 지정·취소에만 쓰기 권한을 씁니다. 승인 후 달력에서 다시 실행하세요.",
+                "Approve viewing and editing for the same account and workspace. read,issues:create allows reading, creating and updating issues, adding attachments, file uploads, and subscribing or unsubscribing. Mogu only creates issues, changes status and sets or clears due dates. After approval, repeat your action in the calendar.",
             ),
             _ if leaving => tr(
-                "기기에 저장한 연결 정보와 개인 키, 불러온 이슈를 삭제합니다. Linear 이슈는 유지됩니다.",
-                "Removes saved connections, personal keys and loaded issues from this device. Linear issues stay unchanged.",
+                "현재 워크스페이스의 연결과 필터를 이 기기에서 삭제합니다. 다른 연결과 Linear 이슈는 유지됩니다.",
+                "Removes this workspace connection and filters from the device. Other connections and Linear issues stay unchanged.",
             ),
-            _ if busy => "",
+            _ if busy || connecting => "",
             _ if form && a.browser_session() => tr(
                 "저장된 권한으로 계정 확인을 다시 시도하거나 연결을 해제하세요.",
                 "Retry account verification with the saved grant or disconnect.",
@@ -191,7 +307,9 @@ impl MonthView {
         };
         let label = match stage {
             Step::Confirm => tr("연결 해제", "Disconnect"),
-            Step::RestoreFailed | Step::DeleteFailed => tr("다시 시도", "Retry"),
+            Step::PreferencesFailed | Step::RestoreFailed | Step::DeleteFailed => {
+                tr("다시 시도", "Retry")
+            }
             _ if personal => {
                 if a.error.is_some() {
                     tr("다시 시도", "Retry")
@@ -201,23 +319,33 @@ impl MonthView {
             }
             _ if needs_id => tr("Client ID 설정", "Set up Client ID"),
             _ if a.browser.blocked || a.error.is_some() => tr("다시 시도", "Retry"),
-            Step::Consent if a.browser_session() => {
-                tr("편집 승인 요청 ↗", "Request editing access ↗")
-            }
+            Step::Consent => tr("편집 승인 요청 ↗", "Request editing access ↗"),
             _ => tr("Linear 연결하기 ↗", "Connect Linear ↗"),
         };
         let link = |id: &'static str, label: &'static str, focus: &FocusHandle| {
             control(id, label, focus, colors)
                 .rounded(px(GAP))
                 .hover(|s| s.bg(colors.subtle))
-                .child(Type::Button.apply(div()).p(px(4.)).child(label))
+                .text_color(colors.muted)
+                .child(
+                    Type::Caption
+                        .apply(div())
+                        .px(px(3.))
+                        .py(px(2.))
+                        .child(label),
+                )
         };
         let cancel = if consent {
             tr("조회로 돌아가기", "Return to calendar")
         } else {
             tr("취소", "Cancel")
         };
-        let remove = if a.browser_session() || a.browser.blocked {
+        let registered = self
+            .local
+            .prefs
+            .workspace_slots
+            .contains_key(&a.workspaces.slot);
+        let remove = if a.browser_session() || a.browser.blocked || (registered && !a.saved_key) {
             tr("연결 해제", "Disconnect")
         } else {
             tr("저장한 키 삭제", "Remove saved key")
@@ -233,37 +361,44 @@ impl MonthView {
                         .on_click(cx.listener(|v, _, w, cx| v.show_advanced(w, cx))),
                 )
             })
-            .when(form && can_configure && !a.browser.blocked, |s| {
-                s.child(
-                    link(
-                        "personal",
-                        tr("개인 키로 조회", "Personal key"),
-                        &a.personal,
+            .when(
+                connecting && advanced && self.access.workspaces.slot == 0,
+                |s| {
+                    s.child(
+                        link(
+                            "personal",
+                            tr("개인 키로 조회", "Personal key"),
+                            &a.personal,
+                        )
+                        .on_click(cx.listener(|v, _, w, cx| {
+                            v.access.scroll.set_offset(point(px(0.), px(0.)));
+                            v.access.browser.advanced = false;
+                            v.access.browser.scope_details = false;
+                            v.access.browser.personal = true;
+                            v.access.error = None;
+                            v.access.key.update(cx, |i, cx| i.focus(w, cx));
+                            cx.notify();
+                        })),
                     )
-                    .on_click(cx.listener(|v, _, w, cx| {
-                        v.access.scroll.set_offset(point(px(0.), px(0.)));
-                        v.access.browser.advanced = false;
-                        v.access.browser.personal = true;
-                        v.access.error = None;
-                        v.access.key.update(cx, |i, cx| i.focus(w, cx));
-                        cx.notify();
-                    })),
-                )
-            })
-            .when(form, |s| {
+                },
+            )
+            .when(connecting && !advanced, |s| s.child(div().flex_1()))
+            .when(form || stage == Step::PreferencesFailed, |s| {
                 s.child(
                     link("language", tr("English", "한국어"), &a.change_language).on_click(
                         cx.listener(|v, _, w, cx| {
                             v.local.prefs.language = tr("en", "ko").into();
                             v.apply_preferences(w, cx);
-                            v.persist(cx);
+                            if v.access.step == Step::Form {
+                                v.persist(cx);
+                            }
                             cx.notify();
                         }),
                     ),
                 )
             })
             .when(
-                form && (a.saved_key || a.browser_session() || a.browser.blocked),
+                form && (registered || a.saved_key || a.browser_session() || a.browser.blocked),
                 |s| {
                     s.child(link("remove-key", remove, &a.remove).on_click(cx.listener(
                         |v, _, w, cx| {
@@ -284,30 +419,40 @@ impl MonthView {
                     )
                 },
             );
+        let height = window.viewport_size().height;
+        let compact = height < px(560.);
+        // Anchor the form to its collapsed height so opening the disclosure
+        // leaves the same button under the pointer. Allow scrolling on short windows.
+        let centered = (height - px(if compact { 228. } else { 298. })) / 2.;
+        let expanded_room = height - px(if compact { 382. } else { 470. });
+        let form_top = centered.min(expanded_room).max(px(0.));
         let body = div()
             .flex()
             .flex_none()
-            .my_auto()
+            .when(connecting && !advanced, |s| s.pt(form_top))
+            .when(!connecting || advanced, |s| s.my_auto())
             .flex_col()
             .w_full()
-            .max_w(px(368.))
-            .gap(px(12.))
+            .max_w(px(if compact { 432. } else { 352. }))
+            .gap(px(if compact { 8. } else { 12. }))
             .child(
                 svg()
                     .data(include_bytes!(
                         "../../../../logo/svg/mogu-logo-horizontal-black.svg"
                     ))
                     .text_color(colors.logo)
-                    .w(px(108.))
-                    .h(px(34.))
-                    .mb(px(14.)),
+                    .w(px(96.))
+                    .h(px(30.))
+                    .mb(px(if compact { 0. } else { 20. })),
             )
             .child(
                 Type::Month
                     .apply(div())
                     .id("access-heading")
+                    .role(Role::Heading)
                     .test_support()
                     .aria_label(heading)
+                    .when(connecting && !compact, |s| s.mb(px(12.)).text_size(px(28.)))
                     .child(heading),
             )
             .when(!copy.is_empty(), |s| {
@@ -333,10 +478,16 @@ impl MonthView {
             "Removed locally. Check app revocation in Linear.",
         );
         let body = body
+            .when(connecting, |s| s.child(self.permission_notice(colors, cx)))
             .when(advanced, |s| {
                 s.child(Type::Caption.apply(div()).child(instructions))
                     .child(Type::Caption.apply(div()).child(mogu_oauth::REDIRECT_URI))
-                    .child(Input::new(&a.id).h(px(40.)))
+                    .child(
+                        div()
+                            .id("client-id-field")
+                            .test_support()
+                            .child(Input::new(&a.id).h(px(40.))),
+                    )
             })
             .when(personal, |s| {
                 s.child(
@@ -354,13 +505,9 @@ impl MonthView {
             .when_some(a.error.filter(|_| stage != Step::Confirm), |s, error| {
                 s.child(div().text_color(colors.error).child(explanation(error)))
             });
-        let read_only = tr(
-            "브라우저에서는 읽기 권한만 요청해요.",
-            "Browser sign-in requests read access only.",
-        );
         let privacy = tr(
-            "표시 기간에 읽을 수 있는 이슈를 가져와 기기에서 필터링합니다. 인증 정보는 OS 보안 저장소에 보관합니다.",
-            "Mogu fetches accessible issues for the visible dates and filters on this device. Credentials stay in the OS secure store.",
+            "달력과 마감일 미지정 목록은 기기에서 필터링합니다. 인증 정보는 OS 보안 저장소에 보관합니다.",
+            "Mogu filters calendar and undated issues on this device. Credentials stay in the OS secure store.",
         );
         let independent = tr(
             "Mogu는 Linear와 연동하는 독립 캘린더입니다.",
@@ -372,7 +519,12 @@ impl MonthView {
                     control("continue", label, &a.submit, colors)
                         .rounded(px(12.))
                         .on_click(cx.listener(move |view, _, window, cx| {
-                            if stage == Step::RestoreFailed {
+                            if stage != view.access.step {
+                                return;
+                            }
+                            if stage == Step::PreferencesFailed {
+                                view.restore(window, cx);
+                            } else if stage == Step::RestoreFailed {
                                 view.restore_connection(window, cx);
                                 cx.notify();
                             } else if leaving {
@@ -383,22 +535,35 @@ impl MonthView {
                                 view.start_browser(window, cx);
                             }
                         }))
-                        .child(button_face(label, None, colors).h(px(44.))),
+                        .when(connecting, |s| s.mx(px(-4.)).mt(px(2.)))
+                        .child(
+                            button_face(label, None, colors)
+                                .h(px(44.))
+                                .when(connecting, |s| {
+                                    s.border_color(colors.accent.fill)
+                                        .hover(|s| s.opacity(0.88))
+                                }),
+                        ),
                 )
             })
-            .when(form || consent && !a.browser_session(), |s| {
-                s.child(
-                    Type::Caption
-                        .apply(div())
-                        .text_color(colors.muted)
-                        .when(!personal && !a.browser_session(), |s| {
-                            s.child(div().child(read_only))
-                        })
-                        .child(div().child(privacy)),
-                )
-            })
+            .when(
+                !connecting && (form || consent && !a.browser_session()),
+                |s| {
+                    s.child(
+                        Type::Caption
+                            .apply(div())
+                            .text_color(colors.muted)
+                            .child(div().child(privacy)),
+                    )
+                },
+            )
             .child(links)
-            .when(!leaving && !busy, |s| {
+            .when(
+                form && (self.local.prefs.workspace_slots.len() > 1
+                    || self.local.prefs.pending_slot.is_some()),
+                |s| s.child(self.workspace_control(colors, cx)),
+            )
+            .when(!connecting && !leaving && !busy, |s| {
                 s.child(
                     Type::Caption
                         .apply(div())
@@ -438,5 +603,6 @@ impl MonthView {
                     .child(body),
             )
             .when(wide && !leaving, |s| s.child(preview(colors)))
+            .children(self.workspace_menu(window, colors, cx))
     }
 }

@@ -505,3 +505,18 @@ fn replacing_client_for_same_account_drops_expired_draft(cx: &mut TestAppContext
         assert!(w.find_all("compose-copy").is_empty());
     });
 }
+
+#[cfg(target_os = "macos")]
+#[gpui_kit::test]
+fn settings_shortcut_cannot_interrupt_a_draft(cx: &mut TestAppContext) {
+    let app = Session::new(cx);
+    cx.update(crate::mac_menu::init);
+    app.start(cx);
+    app.run(cx, |v, w, cx| {
+        assert!(!w.is_action_available(&crate::mac_menu::OpenSettings, cx));
+        w.press("cmd-,", cx);
+        let draft = v.read(cx).compose.draft.as_ref().unwrap();
+        assert_eq!(draft.title.read(cx).value().as_ref(), "한글");
+        assert!(w.try_find("settings-close").is_none());
+    });
+}

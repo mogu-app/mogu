@@ -23,7 +23,7 @@ impl Filters {
         self.assignees.is_empty()
     }
 
-    pub fn matches(&self, issue: &Issue) -> bool {
+    pub fn matches<D>(&self, issue: &Issue<D>) -> bool {
         fn selected(ids: &BTreeSet<String>, value: Option<&Named>) -> bool {
             ids.is_empty()
                 || match value {
@@ -38,7 +38,7 @@ impl Filters {
 }
 
 /// Compare decimal suffixes by significant length and digits without integer overflow.
-fn identifier_key(issue: &Issue) -> (&str, usize, &str, &str, &str) {
+pub fn identifier_key<D>(issue: &Issue<D>) -> (&str, usize, &str, &str, &str) {
     let identifier = issue.identifier.as_str();
     let (prefix, digits) = identifier
         .rsplit_once('-')
@@ -169,6 +169,19 @@ impl Board {
             }
         }
         true
+    }
+
+    /// Reflect a confirmed due-date change while the replacement read is in flight.
+    /// Keep the timestamp of the last full snapshot and reject prior reads.
+    pub fn reconcile_due_date(&mut self, id: &str, updated: Option<Issue>) {
+        let Some(key) = self.latest else {
+            return;
+        };
+        self.loading = false;
+        let mut issues = std::mem::take(&mut self.snapshot.issues);
+        issues.retain(|i| i.id != id);
+        issues.extend(updated);
+        self.snapshot = Snapshot::new(key.range, issues, &self.filters);
     }
 
     pub fn set_filters(&mut self, filters: Filters) {

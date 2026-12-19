@@ -25,6 +25,7 @@ enum Step {
     Checking,
     Consent,
     Waiting,
+    PreferencesFailed,
     RestoreFailed,
     Connected,
     Settings,
@@ -35,12 +36,14 @@ enum Step {
 
 pub(super) struct Access {
     #[cfg(test)]
-    fixture: scenarios::Fixture,
+    pub(crate) fixture: scenarios::Fixture,
     settings: settings::Settings,
     key: Entity<InputState>,
     id: Entity<InputState>,
     browser: oauth::Browser,
+    workspaces: oauth::Workspaces,
     scroll: ScrollHandle,
+    scope_info: FocusHandle,
     advanced: FocusHandle,
     personal: FocusHandle,
     remove: FocusHandle,
@@ -57,10 +60,14 @@ pub(super) struct Access {
 
 impl Access {
     fn marker(&self) -> std::io::Result<DisconnectMarker> {
+        self.marker_for(self.workspaces.slot)
+    }
+
+    fn marker_for(&self, slot: u64) -> std::io::Result<DisconnectMarker> {
         #[cfg(not(test))]
-        return DisconnectMarker::local();
+        return DisconnectMarker::for_slot(slot);
         #[cfg(test)]
-        Ok(self.fixture.marker())
+        Ok(self.fixture.marker_for(slot))
     }
 
     pub fn new(window: &mut Window, cx: &mut Context<MonthView>) -> Self {
@@ -86,13 +93,9 @@ impl Access {
             }
         })
         .detach();
-        let id = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder("Client ID")
-                .validate(|text, _| {
-                    text.is_empty() || mogu_platform::Preferences::public_client_id(text)
-                })
-        });
+        // Validate the whole value on submission. Rejecting a keystroke here can
+        // leave an earlier, valid ID in the field and authorize the wrong app.
+        let id = cx.new(|cx| InputState::new(window, cx).placeholder("Client ID"));
         cx.subscribe_in(&id, window, |view, _, event, window, cx| {
             if view.access.browser.advanced && matches!(event, InputEvent::PressEnter { .. }) {
                 view.start_browser(window, cx);
@@ -117,10 +120,29 @@ impl Access {
         let remove = link_focus();
         let change_language = link_focus();
         let secondary = link_focus();
+        let scope_info = cx.focus_handle().tab_stop(true);
+        let scroll_top = scroll.clone();
+        cx.on_focus(&scope_info, window, move |_, _, cx| {
+            scroll_top.set_offset(point(px(0.), px(0.)));
+            cx.notify();
+        })
+        .detach();
+        let submit = cx.focus_handle().tab_stop(true);
+        for focus in [submit.clone(), id.focus_handle(cx)] {
+            cx.on_focus(&focus, window, |view, _, cx| {
+                if view.access.step == Step::Form && view.access.browser.scope_details {
+                    view.access.scroll.scroll_to_bottom();
+                    cx.notify();
+                }
+            })
+            .detach();
+        }
         Self {
             scroll,
+            scope_info,
             id,
             browser: oauth::Browser::default(),
+            workspaces: oauth::Workspaces::new(cx),
             advanced,
             personal,
             remove,
@@ -133,7 +155,7 @@ impl Access {
             retry_saved: false,
             saved_key: false,
             from_form: false,
-            submit: cx.focus_handle().tab_stop(true),
+            submit,
             secondary,
             change_language,
             client: None,
@@ -144,6 +166,10 @@ impl Access {
         self.step == Step::Connected
     }
 
+    pub fn remote_warning(&self) -> bool {
+        self.browser.remote_warning
+    }
+
     pub fn changing_grant(&self) -> bool {
         self.client.is_some() && matches!(self.step, Step::Waiting | Step::Checking)
     }
@@ -152,11 +178,19 @@ impl Access {
         self.step = Step::Checking;
     }
 
+    pub fn preferences_failed(&mut self, window: &mut Window, cx: &mut Context<MonthView>) {
+        self.step = Step::PreferencesFailed;
+        window.focus(&self.submit, cx);
+        cx.notify();
+    }
+
     pub fn form(&mut self) {
         self.step = Step::Form;
     }
 
     pub fn expire(&mut self, error: LoadError, window: &mut Window, cx: &mut Context<MonthView>) {
+        self.workspaces.dismiss();
+        self.browser.remote_warning = false;
         self.cancel_browser();
         if let Some(client) = self.client.take() {
             client.disconnect();
@@ -204,6 +238,10 @@ pub(super) fn explanation(error: Failure) -> String {
             Error::Timeout => tr(
                 "승인 시간이 지났습니다. 다시 시도하세요.",
                 "Authorization timed out. Try again.",
+            ),
+            Error::AlreadyConnected => tr(
+                "다른 창에서 저장한 연결이 있습니다. 앱을 다시 열어 연결을 확인하세요.",
+                "Another window saved a connection. Reopen Mogu to check it.",
             ),
             Error::AccountMismatch => tr(
                 "같은 사용자와 워크스페이스로 승인하세요.",
@@ -297,6 +335,7 @@ impl MonthView {
         if self.demo
             || self.access.step != Step::Form
             || self.access.browser_session()
+            || self.access.workspaces.slot != 0
             || self.access.browser.blocked
         {
             return;
@@ -317,6 +356,7 @@ impl MonthView {
         self.access.retry_saved = false;
         self.access.step = Step::Checking;
         let epoch = self.board.begin_session();
+        let expected = self.local.prefs.workspace_slots.get(&0).cloned();
         let marker = self.access.marker();
         let executor = cx.background_executor().clone();
         #[cfg(test)]
@@ -344,6 +384,11 @@ impl MonthView {
                             #[cfg(test)]
                             let client = Arc::new(fixture.client(key));
                             let identity = client.identity()?;
+                            if expected.is_some_and(|(workspace, user)| {
+                                workspace != identity.workspace.id || user != identity.viewer.id
+                            }) {
+                                return Err(LoadError::Unauthorized);
+                            }
                             Ok((client, identity))
                         })
                         .await
@@ -414,7 +459,8 @@ impl MonthView {
         self.request_lifetime = None;
         let epoch = self.board.begin_session();
         let saved = self.local.prefs.filters(&identity);
-        if self.local.prefs.select_account(&identity) {
+        let changed = self.remember_workspace(&identity);
+        if self.local.prefs.select_account(&identity) || changed {
             self.persist(cx);
         }
         self.board.attach(epoch, identity, saved);
@@ -437,6 +483,16 @@ impl MonthView {
         let marker = self.access.marker();
         let marked = marker.as_ref().is_ok_and(|m| m.begin().is_ok());
         let cleared = self.clear_account();
+        let mut remaining = self.local.prefs.clone();
+        remaining
+            .workspace_slots
+            .remove(&self.access.workspaces.slot);
+        remaining.active_slot = remaining
+            .workspace_slots
+            .keys()
+            .next()
+            .copied()
+            .unwrap_or_default();
         let epoch = self.board.begin_session();
         self.calendar.selected = None;
         self.grid_changed(window, cx);
@@ -449,10 +505,15 @@ impl MonthView {
         self.access.step = Step::Deleting;
         self.access.error = None;
         self.access.clear(window, cx);
-        #[cfg(not(test))]
-        let removal = remove_key(cx);
-        #[cfg(test)]
-        let removal = self.access.fixture.remove(cx);
+        let removal = if self.access.workspaces.slot == 0 {
+            #[cfg(not(test))]
+            let task = remove_key(cx);
+            #[cfg(test)]
+            let task = self.access.fixture.remove(cx);
+            task
+        } else {
+            Task::ready(Ok(()))
+        };
         let executor = cx.background_executor().clone();
         cx.spawn_in(window, async move |view, cx| {
             let remote = browser.await;
@@ -463,6 +524,16 @@ impl MonthView {
                 remote.map_err(|_| StorageError::Delete)?;
                 removal.await?;
                 if !cleared.ok_or(StorageError::Delete)?.await.unwrap_or(false) || !marked {
+                    return Err(StorageError::Delete);
+                }
+                // Keep the marker and the original registry available for retry
+                // until both the OS and the updated registry are durable.
+                let saved = view
+                    .update(cx, |v, _| v.enqueue_snapshot(remaining.clone()))
+                    .ok()
+                    .flatten()
+                    .ok_or(StorageError::Delete)?;
+                if !saved.await.unwrap_or(false) {
                     return Err(StorageError::Delete);
                 }
                 executor
@@ -484,7 +555,15 @@ impl MonthView {
                         view.access.saved_key = false;
                         view.access.retry_saved = false;
                         view.access.from_form = false;
-                        window.focus(&view.access.submit, cx);
+                        view.local.prefs = remaining;
+                        view.access
+                            .workspaces
+                            .forget_active(view.local.prefs.active_slot);
+                        if !view.local.prefs.workspace_slots.is_empty() {
+                            view.restore_connection(window, cx);
+                        } else {
+                            window.focus(&view.access.submit, cx);
+                        }
                     }
                     Err(error) => {
                         view.access.browser.remote_warning = warn;
@@ -497,6 +576,15 @@ impl MonthView {
             });
         })
         .detach();
+        cx.notify();
+    }
+
+    pub(super) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.access.workspaces.showing() {
+            return;
+        }
+        self.access.step = Step::Settings;
+        window.focus(&self.access.settings.close, cx);
         cx.notify();
     }
 
@@ -518,11 +606,7 @@ impl MonthView {
                 .flex_none()
                 .rounded(px(GAP))
                 .hover(|s| s.bg(colors.subtle))
-                .on_click(cx.listener(|view, _, window, cx| {
-                    view.access.step = Step::Settings;
-                    window.focus(&view.access.settings.close, cx);
-                    cx.notify();
-                }))
+                .on_click(cx.listener(|view, _, window, cx| view.open_settings(window, cx)))
                 .child(
                     div()
                         .size(px(BUTTON))
@@ -569,7 +653,8 @@ mod tests {
             cx.update_window(handle, |_, window, cx| {
                 window.render_frame(cx);
                 assert_eq!(window.scale_factor(), scale);
-                if window.try_find("personal").is_some() {
+                if window.try_find("advanced").is_some() {
+                    window.click("advanced", cx);
                     window.click("personal", cx);
                 }
                 assert!(view.read(cx).access.key.read(cx).presentation().is_masked());

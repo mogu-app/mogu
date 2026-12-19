@@ -214,6 +214,8 @@ fn keyboard_navigation_and_adjacent_day(cx: &mut TestAppContext) {
         window.press("space", cx);
         assert_eq!(view.read(cx).calendar.selected, Some(first));
         assert_eq!(view.read(cx).calendar.month.first(), date);
+        assert!(window.try_find("day-empty").is_some());
+        window.press("escape", cx);
         for key in ["right", "right", "down", "up"] {
             window.press(key, cx);
         }
@@ -221,6 +223,7 @@ fn keyboard_navigation_and_adjacent_day(cx: &mut TestAppContext) {
         assert_eq!(view.read(cx).calendar.selected, Some(first));
         window.press("enter", cx);
         assert_eq!(view.read(cx).calendar.selected, Some(date));
+        window.press("escape", cx);
         window.press("shift-tab", cx);
         assert_eq!(
             window
@@ -486,6 +489,9 @@ fn holiday_and_issue_contrast_on_painted_day_backgrounds(cx: &mut TestAppContext
                                 let ratio = contrast(ink, bg);
                                 assert!(ratio >= 4.5, "{case}: {ink:?} on {bg:?}: {ratio}");
                             }
+                        }
+                        if selected {
+                            window.press("escape", cx);
                         }
                     }
                 }

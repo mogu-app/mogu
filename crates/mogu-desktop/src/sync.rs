@@ -64,16 +64,34 @@ fn start_writer(
 
 impl MonthView {
     pub(super) fn restore(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.local.writer = Some(start_writer(cx, |prefs| prefs.save().is_ok()));
+        #[cfg(not(test))]
+        let (load, save) = (Preferences::load, |prefs: &Preferences| {
+            prefs.save().is_ok()
+        });
+        #[cfg(test)]
+        let (load, save) = {
+            let reader = self.access.fixture.clone();
+            let writer = self.access.fixture.clone();
+            (
+                move || reader.load_preferences(),
+                move |prefs: &Preferences| writer.save_preferences(prefs),
+            )
+        };
         self.access.checking();
-        let loaded = cx.background_spawn(async { Preferences::load() });
+        cx.notify();
+        let loaded = cx.background_spawn(async move { load() });
         cx.spawn_in(window, async move |view, cx| {
             let prefs = loaded.await;
             let _ = view.update_in(cx, |view, window, cx| {
-                view.local.warning = prefs.is_err();
-                view.local.prefs = prefs.unwrap_or_default();
+                // An absent file already loads as Ok(default). Never sign in to
+                // slot zero or replace another workspace's unreadable settings.
+                let Ok(prefs) = prefs else {
+                    view.access.preferences_failed(window, cx);
+                    return;
+                };
+                view.local.prefs = prefs;
+                view.local.writer = Some(start_writer(cx, save));
                 view.apply_preferences(window, cx);
-                view.access.form();
                 view.restore_connection(window, cx);
             });
         })
@@ -81,11 +99,18 @@ impl MonthView {
     }
 
     pub(super) fn enqueue_save(&mut self) -> Option<oneshot::Receiver<bool>> {
+        self.enqueue_snapshot(self.local.prefs.clone())
+    }
+
+    pub(super) fn enqueue_snapshot(
+        &mut self,
+        prefs: Preferences,
+    ) -> Option<oneshot::Receiver<bool>> {
         let writer = self.local.writer.as_ref()?;
         let (reply, result) = oneshot::channel();
         self.local.revision += 1;
         // A closed writer drops the reply and the receiver reports failure.
-        let _ = writer.unbounded_send((self.local.prefs.clone(), reply));
+        let _ = writer.unbounded_send((prefs, reply));
         Some(result)
     }
 
@@ -110,6 +135,23 @@ impl MonthView {
         self.request_lifetime = None;
         if let Some(identity) = self.board.identity() {
             self.local.prefs.clear_filters(identity);
+        } else if let Some((workspace, user)) = self
+            .local
+            .prefs
+            .workspace_slots
+            .get(&self.local.prefs.active_slot)
+            .cloned()
+        {
+            self.local.prefs.clear_filters(&mogu_core::Identity {
+                workspace: mogu_core::Named {
+                    id: workspace,
+                    name: String::new(),
+                },
+                viewer: mogu_core::Named {
+                    id: user,
+                    name: String::new(),
+                },
+            });
         } else {
             self.local.prefs.clear_last_filters();
         }
@@ -137,7 +179,9 @@ impl MonthView {
     pub(super) fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.demo {
             if let Some(key) = self.board.request(self.calendar.month.range()) {
-                self.receive(key, Ok(super::demo::issues()), window, cx);
+                let mut issues = super::demo::issues();
+                issues.extend_from_slice(self.schedule.demo_assigned(&self.board));
+                self.receive(key, Ok(issues), window, cx);
             }
             return;
         }
@@ -177,10 +221,23 @@ impl MonthView {
         }
         self.request_lifetime = None;
         if let Some(error @ (LoadError::Unauthorized | LoadError::Forbidden)) = self.board.error() {
-            self.board.begin_session();
-            self.access.expire(error, window, cx);
-            self.calendar.selected = None;
+            self.expire_connection(error, window, cx);
+            return;
         }
+        self.grid_changed(window, cx);
+        cx.notify();
+    }
+
+    pub(crate) fn expire_connection(
+        &mut self,
+        error: LoadError,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.request_lifetime = None;
+        self.board.begin_session();
+        self.access.expire(error, window, cx);
+        self.calendar.selected = None;
         self.grid_changed(window, cx);
         cx.notify();
     }
@@ -252,6 +309,7 @@ impl MonthView {
                     .hover(|s| s.bg(colors.subtle))
                     .on_click(cx.listener(|view, _, window, cx| {
                         if !view.board.loading() {
+                            view.schedule.invalidate();
                             view.refresh(window, cx);
                         }
                     }))
@@ -260,65 +318,50 @@ impl MonthView {
     }
 
     pub(super) fn status(&self, colors: Palette, cx: &mut Context<Self>) -> Div {
-        let failed = self.board.error();
-        let empty = !self.board.loading()
-            && self.board.last_success().is_some()
-            && self.board.count(self.calendar.month) == 0;
-        let filters = self.board.filters();
-        let mine = self
-            .board
-            .identity()
-            .is_some_and(|i| filters.is_mine(&i.viewer.id))
-            && filters.teams.is_empty()
-            && filters.projects.is_empty();
-        let (message, action) = if let Some(error) = failed {
-            (
-                explanation(Failure::Linear(error)),
-                Some(tr("다시 시도", "Retry")),
-            )
-        } else if empty && mine {
-            (
-                tr(
-                    "이번 달 내 마감이 없습니다.",
-                    "You have no deadlines this month.",
-                )
-                .into(),
-                Some(tr("전체 이슈 보기", "Show all issues")),
-            )
-        } else if empty && filters != &Filters::default() {
-            (
-                tr(
-                    "조건에 맞는 이슈가 없습니다.",
-                    "No issues match these filters.",
-                )
-                .into(),
-                Some(tr("전체 초기화", "Reset filters")),
-            )
-        } else if empty {
-            (
-                tr(
-                    "이번 달에 마감되는 이슈가 없습니다.",
-                    "No issues are due this month.",
-                )
-                .into(),
-                None,
-            )
-        } else {
-            (String::new(), None)
-        };
         let row =
             Type::Caption
                 .apply(div())
                 .text_color(colors.muted)
+                .when(self.access.remote_warning(),|s|s.child(
+                    div().id("disconnect-warning").test_support().px(px(24.)).text_color(colors.warning)
+                        .child(tr("이전 연결을 기기에서 삭제했습니다. Linear에서 해당 앱 권한 해제를 확인하세요.",
+                            "Previous connection removed locally. Check its app permissions in Linear."))))
                 .when(self.local.warning, |s| {
                     s.child(div().px(px(24.)).text_color(colors.warning).child(tr(
                         "기기 설정을 읽거나 저장하지 못했습니다.",
                         "Couldn’t read or save settings.",
                     )))
                 });
-        if message.is_empty() {
-            return row;
-        }
+        let failed = self.board.error();
+        let (message, label) = if let Some(error) = failed {
+            (
+                explanation(Failure::Linear(error)),
+                tr("다시 시도", "Retry"),
+            )
+        } else {
+            // The summary and the Mine/All switch already cover the two
+            // ordinary scopes. Offer reset only if it reveals a current-month issue.
+            let month = self.calendar.month;
+            if self.extra_filter_count() == 0
+                || self.board.loading()
+                || self.board.count(month) != 0
+                || !self
+                    .board
+                    .issues()
+                    .iter()
+                    .any(|i| month.contains(i.due_date))
+            {
+                return row;
+            }
+            (
+                tr(
+                    "조건에 맞는 이슈가 없습니다.",
+                    "No issues match these filters.",
+                )
+                .into(),
+                tr("전체 초기화", "Reset filters"),
+            )
+        };
         row.child(
             div()
                 .id("notice")
@@ -336,23 +379,21 @@ impl MonthView {
                         .when(failed.is_some(), |s| s.text_color(colors.warning))
                         .child(message),
                 )
-                .when_some(action, |s, label| {
-                    s.child(
-                        control("recover", label, &self.recover_focus, colors)
-                            .flex_none()
-                            .rounded(px(GAP))
-                            .text_color(colors.text)
-                            .on_click(cx.listener(move |view, _, window, cx| {
-                                window.focus(&view.refresh_focus, cx);
-                                if failed.is_some() {
-                                    view.refresh(window, cx);
-                                } else {
-                                    view.apply_filters(Filters::default(), window, cx);
-                                }
-                            }))
-                            .child(Type::Button.apply(div()).py(px(4.)).child(label)),
-                    )
-                }),
+                .child(
+                    control("recover", label, &self.recover_focus, colors)
+                        .flex_none()
+                        .rounded(px(GAP))
+                        .text_color(colors.text)
+                        .on_click(cx.listener(move |view, _, window, cx| {
+                            window.focus(&view.refresh_focus, cx);
+                            if failed.is_some() {
+                                view.refresh(window, cx);
+                            } else {
+                                view.apply_filters(Filters::default(), window, cx);
+                            }
+                        }))
+                        .child(Type::Button.apply(div()).py(px(4.)).child(label)),
+                ),
         )
     }
 }

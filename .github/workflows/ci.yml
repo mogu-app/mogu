@@ -2,15 +2,18 @@ name: Rust CI
 
 on:
   push:
-    branches: [main]
+    branches: [develop]
   pull_request:
+    branches: [main]
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: rust-ci-${{ github.event_name }}-${{ github.ref }}
+  # Keep every main push, even when several releases are waiting for runners.
+  group: rust-ci-${{ github.event_name }}-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -29,7 +32,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Test issue and pull request workflow
+      - name: Test development and release workflow
         run: python -B -m unittest discover -s tools -v
 
       - name: Install stable Rust with rustfmt and Clippy

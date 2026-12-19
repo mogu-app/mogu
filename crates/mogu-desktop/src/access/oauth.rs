@@ -4,6 +4,9 @@ use mogu_core::Identity;
 use mogu_oauth::{Account, Error, Result};
 use mogu_platform::Preferences;
 
+mod switch;
+pub(super) use switch::Workspaces;
+
 #[cfg(not(test))]
 type Session = Arc<mogu_oauth::Session>;
 #[cfg(test)]
@@ -11,7 +14,7 @@ type Session = scenarios::Fixture;
 
 #[cfg(not(test))]
 #[derive(Clone, Default)]
-struct Device;
+struct Device(u64);
 #[cfg(test)]
 use scenarios::Fixture as Device;
 
@@ -20,10 +23,16 @@ pub(super) struct Pending {
     pub finish: futures::future::BoxFuture<'static, Result<()>>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum GrantRequest {
+    InitialEdit,
+    Upgrade,
+}
+
 #[cfg(not(test))]
 impl Device {
     fn open(&self, id: &str) -> Result<(Session, bool)> {
-        let session = mogu_platform::open_oauth(id)?;
+        let session = mogu_platform::open_oauth_slot(id, self.0)?;
         let exists = session.has_credentials()?;
         Ok((session, exists))
     }
@@ -32,12 +41,11 @@ impl Device {
         &self,
         session: Session,
         expected: Option<Account>,
-        edit: bool,
+        request: GrantRequest,
     ) -> Result<Pending> {
-        let auth = if edit {
-            session.begin_edit_after_consent()?
-        } else {
-            session.begin_read(expected)?
+        let auth = match request {
+            GrantRequest::InitialEdit => session.begin_initial_edit_after_consent(expected)?,
+            GrantRequest::Upgrade => session.begin_edit_after_consent()?,
         };
         mogu_platform::open_authorization(auth.url())?;
         let cancel = auth.cancellation();
@@ -58,7 +66,7 @@ impl Device {
         if let Some(session) = session {
             return Ok(session.disconnect()?.is_none_or(|job| job.revoke().is_ok()));
         }
-        mogu_platform::remove_oauth()?;
+        mogu_platform::remove_oauth_slot(self.0)?;
         Ok(false)
     }
 }
@@ -70,8 +78,10 @@ pub(super) struct Browser {
     session: Option<Session>,
     cancel: Option<Box<dyn FnOnce() + Send>>,
     pub advanced: bool,
+    pub(super) scope_details: bool,
     pub personal: bool,
     pub blocked: bool,
+    recovering_store: bool,
     pub remote_warning: bool,
 }
 
@@ -85,10 +95,14 @@ impl Drop for Browser {
 
 impl Access {
     fn device(&self) -> Device {
+        self.device_for(self.workspaces.slot)
+    }
+
+    fn device_for(&self, slot: u64) -> Device {
         #[cfg(not(test))]
-        return Device;
+        return Device(slot);
         #[cfg(test)]
-        self.fixture.clone()
+        self.fixture.slot(slot)
     }
 
     pub(super) fn browser_session(&self) -> bool {
@@ -148,6 +162,9 @@ impl MonthView {
     pub(crate) fn restore_connection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.access.error = None;
         self.access.checking();
+        self.access.workspaces.slot = self.local.prefs.active_slot;
+        let slot = self.access.workspaces.slot;
+        let cached = self.access.workspaces.sessions.remove(&slot);
         let marker = self.access.marker();
         let id = self.client_id();
         let device = self.access.device();
@@ -158,6 +175,9 @@ impl MonthView {
             {
                 return Err(Failure::Credentials(StorageError::Delete));
             }
+            if let Some(session) = cached {
+                return Ok(Some(session));
+            }
             let (session, exists) = open_store(&device, id.as_deref()).map_err(Failure::OAuth)?;
             Ok(exists.then_some(session))
         });
@@ -166,7 +186,7 @@ impl MonthView {
             let _ = view.update_in(cx, |view, window, cx| {
                 view.access.form();
                 match result {
-                    Ok(None) => view.authenticate(true, window, cx),
+                    Ok(None) => view.resume_empty_store(window, cx),
                     Ok(Some(session)) => view.verify_session(session, window, cx),
                     Err(error) => {
                         match error {
@@ -175,7 +195,10 @@ impl MonthView {
                                 view.access.step = Step::DeleteFailed;
                             }
                             Failure::Credentials(_) => view.access.step = Step::RestoreFailed,
-                            _ => view.access.browser.blocked = true,
+                            _ => {
+                                view.access.browser.blocked = true;
+                                view.access.browser.recovering_store = true;
+                            }
                         }
                         view.access.error = Some(error);
                         window.focus(&view.access.submit, cx);
@@ -187,8 +210,21 @@ impl MonthView {
         .detach();
     }
 
+    fn resume_empty_store(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.access.form();
+        self.access.browser.advanced = false;
+        if self.access.workspaces.slot == 0 {
+            self.authenticate(true, window, cx);
+        } else {
+            self.access.error = Some(Failure::OAuth(Error::Reauthorize));
+            window.focus(&self.access.submit, cx);
+        }
+        cx.notify();
+    }
+
     pub(super) fn show_advanced(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.access.scroll.set_offset(point(px(0.), px(0.)));
+        self.access.browser.scope_details = false;
         self.access.browser.advanced = true;
         self.access.browser.personal = false;
         let id = self.client_id().unwrap_or_default();
@@ -228,23 +264,41 @@ impl MonthView {
             return;
         };
 
+        if (self.local.prefs.workspace_slots.len() > 1 || self.local.prefs.pending_slot.is_some())
+            && self.client_id().is_some_and(|old| old != id)
+        {
+            self.access.error = Some(Failure::OAuth(Error::ClientId));
+            cx.notify();
+            return;
+        }
+        self.access.browser.scope_details = false;
         // An accepted scope change invalidates the in-flight read binding.
         // Replace this read after the outcome, including on cancellation.
         self.request_lifetime = None;
-        let expected = self.board.identity().map(account);
+        let expected = self
+            .board
+            .identity()
+            .map(account)
+            .or_else(|| self.saved_account(self.access.workspaces.slot));
         let session = self.access.browser.session.clone();
+        let request = if session.is_some() {
+            GrantRequest::Upgrade
+        } else {
+            GrantRequest::InitialEdit
+        };
         let device = self.access.device();
         let epoch = self.board.epoch();
         let executor = cx.background_executor().clone();
+        let retry_store = self.access.step == Step::Form && self.access.browser.blocked;
         self.access.step = Step::Checking;
         self.access.error = None;
         let open = executor.spawn(async move {
             if let Some(session) = session {
-                Ok((session, false, true, id))
+                Ok((session, false, id))
             } else {
                 device
                     .open(&id)
-                    .map(|(session, exists)| (session, exists, false, id))
+                    .map(|(session, exists)| (session, exists, id))
             }
         });
         cx.spawn_in(window, async move |view, cx| {
@@ -258,10 +312,23 @@ impl MonthView {
                         view.access.browser.blocked = true;
                         view.browser_failed(Failure::OAuth(e), window, cx);
                     }
-                    Ok((session, exists, edit, id)) => {
+                    // A different instance may have saved a grant while the
+                    // connection form was open. Do not adopt that account.
+                    Ok((_, true, _)) if !view.access.browser.recovering_store => {
+                        view.browser_failed(Failure::OAuth(Error::AlreadyConnected), window, cx);
+                    }
+                    Ok((session, exists, id)) => {
+                        view.access.browser.recovering_store = false;
                         view.access.browser.blocked = false;
                         view.local.prefs.set_oauth_client_id(&id);
-                        view.launch_browser(session, expected, exists, edit, window, cx);
+                        // Retry checks the vault only. A new grant requires an
+                        // explicit Connect action with the permission notice.
+                        if retry_store && !exists {
+                            drop(session);
+                            view.resume_empty_store(window, cx);
+                        } else {
+                            view.launch_browser(session, expected, exists, request, window, cx);
+                        }
                     }
                 }
             });
@@ -275,7 +342,7 @@ impl MonthView {
         session: Session,
         expected: Option<Account>,
         exists: bool,
-        edit: bool,
+        request: GrantRequest,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -293,7 +360,7 @@ impl MonthView {
                 }
                 let source = session.clone();
                 let auth = executor
-                    .spawn(async move { device.authorize(source, expected, edit) })
+                    .spawn(async move { device.authorize(source, expected, request) })
                     .await?;
                 let waiting = view
                     .update_in(cx, |view, window, cx| {
@@ -340,7 +407,12 @@ impl MonthView {
         }
         let epoch = self.board.epoch();
         let device = self.access.device();
-        let expected = self.access.browser.pending_account.clone();
+        let expected = self
+            .access
+            .browser
+            .pending_account
+            .clone()
+            .or_else(|| self.saved_account(self.access.workspaces.slot));
         self.access.browser.advanced = false;
         self.access.browser.personal = false;
         self.access.error = None;
@@ -404,6 +476,12 @@ impl MonthView {
     }
 
     pub(super) fn access_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.access.browser.scope_details && self.access.step == Step::Form {
+            self.access.browser.scope_details = false;
+            window.focus(&self.access.scope_info, cx);
+            cx.notify();
+            return;
+        }
         match self.access.step {
             Step::Waiting => {
                 self.access.cancel_browser();

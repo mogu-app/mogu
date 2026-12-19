@@ -161,7 +161,10 @@ fn public_client_id_roundtrip_excludes_credentials() {
         "lin_oauth_example",
         "clientSecret",
         "https://example.org",
-        "12345678901234567890123456789012",
+        "0123456789abcdef0123456789abcdef0",
+        "0123456789abcdef0123456789abcdeg",
+        "0123456789abcdef0123456789abcde",
+        "0123456789abcdef012345678",
     ] {
         assert!(!prefs.set_oauth_client_id(invalid));
     }
@@ -179,4 +182,203 @@ fn public_client_id_roundtrip_excludes_credentials() {
         Preferences::load_from(&path).unwrap().oauth_client_id(),
         None
     );
+}
+
+#[test]
+fn hexadecimal_client_id_roundtrips_without_truncation() {
+    let (_dir, path) = fixture();
+    let mut prefs = Preferences::default();
+    let id = "0123456789abcdef0123456789ABCDEF";
+    assert!(prefs.set_oauth_client_id(id));
+    prefs.save_to(&path).unwrap();
+    assert_eq!(
+        Preferences::load_from(&path).unwrap().oauth_client_id(),
+        Some(id)
+    );
+    for n in 25..32 {
+        assert!(!prefs.set_oauth_client_id(&id[..n]));
+    }
+    assert_eq!(prefs.oauth_client_id(), Some(id));
+}
+
+#[test]
+fn disconnect_markers_do_not_block_or_clear_other_slots() {
+    let (_dir, path) = fixture();
+    let dir = path.parent().unwrap();
+    let marker = |slot| DisconnectMarker::in_directory_for_slot(dir, slot);
+    assert_eq!(marker(0).0, dir.join("disconnect.pending"));
+    DisconnectMarker::in_directory(dir).begin().unwrap();
+    marker(1).begin().unwrap();
+    assert!(marker(0).pending().unwrap());
+    assert!(!marker(2).pending().unwrap());
+    marker(2).begin().unwrap();
+    Preferences::default().save_to(&path).unwrap();
+    marker(1).finish().unwrap();
+    assert!(!marker(1).pending().unwrap());
+    assert!(marker(0).pending().unwrap());
+    assert!(marker(2).pending().unwrap());
+    marker(0).finish().unwrap();
+    assert!(marker(2).pending().unwrap());
+}
+
+#[test]
+fn legacy_preferences_and_filters_survive_slot_registration() {
+    let (_dir, path) = fixture();
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let legacy = json!({
+        "version": 1, "oauth_client_id": "Demo123", "language": "en",
+        "accounts": {"old": {"me": {"teams": [], "projects": [], "assignees": []}}},
+        "last": ["old", "me"]
+    });
+    fs::write(&path, legacy.to_string()).unwrap();
+    let mut prefs = Preferences::load_from(&path).unwrap();
+    assert_eq!(prefs.active_slot, 0);
+    assert_eq!(prefs.pending_slot, None);
+    assert!(prefs.workspace_slots.is_empty());
+    prefs.workspace_slots.insert(0, ("old".into(), "me".into()));
+    prefs
+        .workspace_slots
+        .insert(u64::MAX, ("new".into(), "other".into()));
+    prefs.active_slot = u64::MAX;
+    prefs.save_to(&path).unwrap();
+    let loaded = Preferences::load_from(&path).unwrap();
+    assert_eq!(loaded.workspace_slots, prefs.workspace_slots);
+    assert_eq!(loaded.active_slot, u64::MAX);
+    assert_eq!(loaded.oauth_client_id(), Some("Demo123"));
+    assert_eq!(loaded.language, "en");
+    assert!(
+        loaded
+            .filters(&identity("old", "me"))
+            .is_some_and(|f| f.is_all())
+    );
+    assert!(loaded.filters(&identity("new", "other")).is_none());
+}
+
+#[test]
+fn only_registered_slots_with_valid_id_pairs_can_be_selected() {
+    let (_dir, path) = fixture();
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let mut doc = json!({
+        "version": 1,
+        "workspace_slots": {
+            "4": ["ws-4", "user_4"], "7": ["ws-7", "user_7"],
+            "0": ["", "user"], "1": ["ws", " "], "2": ["ws", false],
+            "3": ["ws", "user", "display name"], "5": ["ws"],
+            "6": ["lin_api_fixture", "user"], "8": ["ws", "lin_oauth_fixture"],
+            "09": ["ws", "user"], "+4": ["ws", "user"], "-1": ["ws", "user"],
+            "18446744073709551616": ["ws", "user"]
+        }
+    });
+    for active in [json!(99), json!(1), json!(-1), json!("7"), Value::Null] {
+        doc["active_slot"] = active;
+        fs::write(&path, doc.to_string()).unwrap();
+        let loaded = Preferences::load_from(&path).unwrap();
+        assert_eq!(
+            loaded.workspace_slots,
+            BTreeMap::from([
+                (4, ("ws-4".into(), "user_4".into())),
+                (7, ("ws-7".into(), "user_7".into()))
+            ])
+        );
+        assert_eq!(loaded.active_slot, 4);
+    }
+    doc["workspace_slots"] = json!([["ws", "user"]]);
+    doc["active_slot"] = json!(7);
+    fs::write(&path, doc.to_string()).unwrap();
+    let loaded = Preferences::load_from(&path).unwrap();
+    assert!(loaded.workspace_slots.is_empty());
+    assert_eq!(loaded.active_slot, 0);
+}
+
+#[test]
+fn writing_slot_metadata_excludes_invalid_values_and_unregistered_selection() {
+    let (_dir, path) = fixture();
+    let prefs = Preferences {
+        workspace_slots: BTreeMap::from([
+            (0, ("ws".into(), "viewer".into())),
+            (1, ("display name".into(), "viewer".into())),
+            (2, ("ws".into(), "lin_api_fixture".into())),
+        ]),
+        active_slot: 2,
+        ..Preferences::default()
+    };
+    prefs.save_to(&path).unwrap();
+    let doc: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(doc["workspace_slots"], json!({"0": ["ws", "viewer"]}));
+    assert_eq!(doc["active_slot"], 0);
+}
+
+#[test]
+fn pending_consent_only_recovers_an_unregistered_positive_slot() {
+    let (_dir, path) = fixture();
+    let mut prefs = Preferences {
+        workspace_slots: BTreeMap::from([(2, ("ws".into(), "user".into()))]),
+        active_slot: 2,
+        pending_slot: Some(3),
+        ..Preferences::default()
+    };
+    prefs.save_to(&path).unwrap();
+    let loaded = Preferences::load_from(&path).unwrap();
+    assert_eq!(loaded.active_slot, 2);
+    assert_eq!(loaded.pending_slot, Some(3));
+    for slot in [0, 2] {
+        prefs.pending_slot = Some(slot);
+        prefs.save_to(&path).unwrap();
+        let doc: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert!(doc["pending_slot"].is_null());
+    }
+    for invalid in [
+        json!(0),
+        json!(2),
+        json!(4),
+        json!("3"),
+        json!(-1),
+        json!(false),
+    ] {
+        let doc = json!({
+            "version": 1, "pending_slot": invalid,
+            "workspace_slots": { "2": ["ws", "user"], "4": ["corrupt"] }
+        });
+        fs::write(&path, doc.to_string()).unwrap();
+        let loaded = Preferences::load_from(&path).unwrap();
+        assert_eq!(loaded.pending_slot, None);
+    }
+}
+
+#[test]
+fn writer_excludes_other_processes_across_slot_switches_and_replacement() {
+    let _serial = crate::LOCK_REOPEN_TESTS.lock().unwrap();
+    const CHILD: &str = "MOGU_TEST_PREFERENCES_LOCK_DIR";
+    if let Some(dir) = std::env::var_os(CHILD) {
+        let error = Preferences::acquire_writer_in(Path::new(&dir)).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::WouldBlock);
+        return;
+    }
+
+    let (_dir, path) = fixture();
+    let dir = path.parent().unwrap();
+    let writer = Preferences::acquire_writer_in(dir).unwrap();
+    let mut prefs = Preferences {
+        workspace_slots: BTreeMap::from([
+            (0, ("one".into(), "me".into())),
+            (1, ("two".into(), "me".into())),
+        ]),
+        ..Preferences::default()
+    };
+    prefs.save_to(&path).unwrap();
+    prefs.active_slot = 1;
+    prefs.save_to(&path).unwrap();
+    let child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "preferences::tests::writer_excludes_other_processes_across_slot_switches_and_replacement",
+        ])
+        .env(CHILD, dir)
+        .status()
+        .unwrap();
+    assert!(child.success());
+    drop(writer);
+    assert_eq!(fs::metadata(dir.join("preferences.lock")).unwrap().len(), 0);
+    let _next_writer = Preferences::acquire_writer_in(dir).unwrap();
+    assert_eq!(Preferences::load_from(&path).unwrap().active_slot, 1);
 }

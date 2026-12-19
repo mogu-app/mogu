@@ -116,6 +116,111 @@ fn visit(path: &str, status: &str) {
 // Keep all fixed-port cases serialized, including on Windows.
 static PORT: Mutex<()> = Mutex::new(());
 
+fn complete(auth: Authorization, query: &str) -> Result<Access> {
+    let path = format!("/oauth/callback?state={}&{query}", auth.state.as_str());
+    let job = thread::spawn(move || auth.finish());
+    visit(&path, "HTTP/1.1 200");
+    job.join().unwrap()
+}
+
+#[test]
+fn initial_edit_uses_one_pkce_exchange_and_restores_the_grant() {
+    let _port = PORT.lock().unwrap();
+    let store = Store::default();
+    let calls = Arc::new(AtomicUsize::default());
+    let count = calls.clone();
+    let session = mock(&store, move |req| {
+        match (count.fetch_add(1, Ordering::SeqCst), req.uri().path()) {
+            (0, "/oauth/token") => {
+                assert!(field(req.body(), "grant_type") == "authorization_code");
+                assert!(field(req.body(), "code_verifier").len() == 43);
+                response(200, tokens("read issues:create"))
+            }
+            (1, "/graphql") => {
+                let body: serde_json::Value = serde_json::from_slice(req.body()).unwrap();
+                assert!(
+                    body["query"]
+                        .as_str()
+                        .unwrap()
+                        .starts_with("query Identity ")
+                );
+                identity("me", "team")
+            }
+            _ => panic!("unexpected API request"),
+        }
+    });
+    let auth = session.begin_initial_edit_after_consent(None).unwrap();
+    let params = auth.url().split_once('?').unwrap().1.as_bytes();
+    assert_eq!(field(params, "scope"), "read,issues:create");
+    assert_eq!(field(params, "actor"), "user");
+    assert_eq!(field(params, "prompt"), "consent");
+    assert_eq!(field(params, "code_challenge_method"), "S256");
+    let access = complete(auth, "code=sample").unwrap();
+    assert!(access.scope() == Scope::Edit);
+    assert!(matches!(
+        session.begin_initial_edit_after_consent(None),
+        Err(Error::AlreadyConnected)
+    ));
+    let restored = mock(&store, |_| panic!("unexpected request on restore"));
+    let access = restored.access().unwrap();
+    assert!(access.scope() == Scope::Edit);
+    assert!(access.account().user_id == "me" && access.account().workspace_id == "team");
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn initial_edit_denial_or_cancellation_leaves_first_read_available() {
+    let _port = PORT.lock().unwrap();
+    let store = Store::default();
+    let session = mock(&store, |_| panic!("unexpected token request"));
+    let denied = session.begin_initial_edit_after_consent(None).unwrap();
+    assert!(matches!(
+        complete(denied, "error=access_denied"),
+        Err(Error::Denied)
+    ));
+    let cancelled = session.begin_initial_edit_after_consent(None).unwrap();
+    assert!(cancelled.cancellation().cancel());
+    assert!(matches!(cancelled.finish(), Err(Error::Cancelled)));
+    assert!(!session.has_credentials().unwrap() && store.load().unwrap().is_none());
+    let read = session.begin_read(None).unwrap();
+    assert_eq!(
+        field(read.url().split_once('?').unwrap().1.as_bytes(), "scope"),
+        "read"
+    );
+}
+
+#[test]
+fn initial_edit_rejects_scope_or_account_mismatch() {
+    let _port = PORT.lock().unwrap();
+    for (scope, user, team, error) in [
+        ("read", "me", "team", Error::InvalidResponse),
+        ("read write", "me", "team", Error::InvalidResponse),
+        (
+            "read issues:create",
+            "other",
+            "team",
+            Error::AccountMismatch,
+        ),
+        ("read issues:create", "me", "other", Error::AccountMismatch),
+    ] {
+        let store = Store::default();
+        let session = mock(&store, move |req| match req.uri().path() {
+            "/oauth/token" => response(200, tokens(scope)),
+            "/graphql" => identity(user, team),
+            _ => panic!("unexpected API request"),
+        });
+        let expected = Account {
+            user_id: "me".into(),
+            workspace_id: "team".into(),
+        };
+        let auth = session
+            .begin_initial_edit_after_consent(Some(expected))
+            .unwrap();
+        assert_eq!(complete(auth, "code=sample").err(), Some(error));
+        assert!(!session.has_credentials().unwrap() && store.load().unwrap().is_none());
+    }
+}
+
 #[test]
 fn browser_read_then_deny_cancel_timeout_and_upgrade() {
     let _port = PORT.lock().unwrap();
@@ -191,6 +296,10 @@ fn browser_read_then_deny_cancel_timeout_and_upgrade() {
     );
     let access = job.join().unwrap().unwrap();
     assert!(access.scope() == Scope::Read);
+    assert!(matches!(
+        session.begin_initial_edit_after_consent(None),
+        Err(Error::AlreadyConnected)
+    ));
 
     let denied = session.begin_edit_after_consent().unwrap();
     let path = format!(
@@ -340,6 +449,10 @@ fn delete_retry_preserves_revocation_and_blocks_reconnection() {
         assert!(!session.has_credentials().unwrap());
         assert!(matches!(session.access(), Err(Error::Reauthorize)));
         assert!(matches!(session.begin_read(None), Err(Error::Storage)));
+        assert!(matches!(
+            session.begin_initial_edit_after_consent(None),
+            Err(Error::Storage)
+        ));
         assert!(matches!(
             session.begin_edit_after_consent(),
             Err(Error::Storage)

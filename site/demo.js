@@ -11,7 +11,7 @@ const states = [
   ["할 일", "Todo"], ["진행 중", "In progress"], ["검토 중", "In review"], ["완료", "Done"],
 ];
 // Fictional snapshot. Day numbers are relative to December 1, including adjacent months.
-const issues = [
+const sample = [
   [-21, "APP-1", 3, "", "첫 화면", "Welcome screen"],
   [-15, "DES-2", 3, "Kai", "색상 가이드", "Color guide"],
   [-11, "WEB-3", 2, "", "도움말", "Help center"],
@@ -41,29 +41,50 @@ const issues = [
   [42, "APP-26", 0, "", "새해 테마", "New theme"],
   [50, "WEB-27", 0, "Bo", "활동 기록", "Activity log"],
   [57, "WEB-28", 0, "", "계정 설정", "Account settings"],
-].map(([day, id, state, owner, ko, en]) => ({
-  day, id, state, owner, title: [ko, en], team: id.split("-")[0],
+  [null, "APP-28", 2, "", "초대 메일 검수", "Review invitation"],
+  [null, "WEB-31", 1, "", "가이드 이미지 교체", "Update guide images"],
+  [null, "DES-32", 0, "", "빈 화면 문구", "Empty state copy"],
+  [null, "APP-33", 0, "", "알림 소리 추가", "Notification sound"],
+  [null, "WEB-34", 1, "Kai", "검색 개선", "Improve search"],
+  [2, "WEB-40", 3, "", "작업실 소개", "Studio intro", 1],
+  [8, "DES-41", 1, "", "브랜드 컬러", "Brand colors", 1],
+  [16, "DES-42", 2, "Bo", "스타일 가이드", "Style guide", 1],
+  [21, "APP-43", 1, "", "전시 일정", "Exhibition", 1],
+  [null, "DES-44", 2, "", "포스터 인쇄", "Print posters", 1],
+  [null, "WEB-45", 0, "", "포트폴리오 공개", "Publish portfolio", 1],
+].map(([day, id, state, owner, ko, en, space = 0]) => ({
+  day, id, state, owner, space, title: [ko, en], team: id.split("-")[0],
 }));
 
-let lang = 0;
-let offset = 0;
-let mine = true;
-let selection = null;
-const team = $("#team");
-const panel = $("aside");
 const calendar = $("#calendar");
+const panel = $("aside");
+const team = $("#team");
+const space = $("#space");
+let lang = 0;
+let offset, issues, filters, selection, search, lastAssignment, dragging;
 const t = (ko, en) => lang ? en : ko;
 const date = day => new Date(2026, 11, day);
 const format = (day, options) => date(day).toLocaleDateString(t("ko-KR", "en-US"), options);
 const fullDate = day => format(day, { dateStyle: "full" });
 const owner = issue => issue.owner || t("나", "Me");
-const visible = issue => (!mine || !issue.owner) && (!team.value || team.value === issue.team);
+const filter = () => filters[space.selectedIndex];
+const visible = issue => issue.space === space.selectedIndex && (!filter().mine || !issue.owner)
+  && (!filter().team || filter().team === issue.team);
 
 function element(tag, text, className) {
   const node = document.createElement(tag);
   if (text) node.textContent = text;
   if (className) node.className = className;
   return node;
+}
+
+function icon(name) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  const use = document.createElementNS(svg.namespaceURI, "use");
+  svg.setAttribute("aria-hidden", "true");
+  use.setAttribute("href", "#" + name);
+  svg.append(use);
+  return svg;
 }
 
 function dot(issue) {
@@ -74,10 +95,10 @@ function issueButton(issue, list) {
   const button = element("button", "", "issue");
   button.dataset.issue = issue.id;
   button.append(dot(issue), element("small", issue.id), element("span", issue.title[lang]));
-  if (list) button.append(element("small", owner(issue)));
+  if (list) button.append(icon("left"));
   button.title = [issue.id, issue.title[lang], states[issue.state][lang], owner(issue)].join(" · ");
   button.ariaLabel = fullDate(issue.day) + " " + button.title;
-  button.onclick = () => openPanel(issue.day, issue, list, button);
+  button.onclick = () => openPanel(issue.day, issue, list ? selection.origin : button);
   return button;
 }
 
@@ -91,18 +112,17 @@ function dayCell(day, adjacent) {
   button.append(element("span", String(date(day).getDate()), day === 19 ? "today" : ""));
   if (holiday) button.append(element("small", holiday));
   const dots = element("div", "", "dots");
-  dots.append(...rows.map(dot));
+  dots.append(...rows.slice(0, 3).map(dot));
   button.append(dots);
-  button.ariaLabel = [fullDate(day), holiday, t(`${rows.length}건`, `${rows.length} due`)].filter(Boolean).join(", ");
-  button.onclick = () => openPanel(day, null, true, button);
+  button.title = holiday || fullDate(day);
+  button.ariaLabel = [fullDate(day), holiday, rows.length + t("건", " due")].filter(Boolean).join(", ");
+  button.onclick = () => openPanel(day, null, button);
   cell.append(button);
-  cell.onclick = event => {
-    if (event.target === cell) button.click();
-  };
+  cell.onclick = event => { if (event.target === cell) button.click(); };
   for (const issue of rows.slice(0, 2)) cell.append(issueButton(issue, false));
   if (rows.length > 2) {
     const more = element("button", "+" + (rows.length - 2) + t("개 더 보기", " more"), "more");
-    more.onclick = () => openPanel(day, null, true, more);
+    more.onclick = () => openPanel(day, null, more);
     cell.append(more);
   }
   return cell;
@@ -117,10 +137,9 @@ function render() {
   $("#month").ariaLabel = format(first, {year: "numeric", month: "long"});
   $("#prev").disabled = offset === -1;
   $("#next").disabled = offset === 1;
-  $("#mine").ariaPressed = String(mine);
-  $("#all").ariaPressed = String(!mine);
-  const count = issues.filter(issue => visible(issue) && issue.day >= first && issue.day <= last).length;
-  $("#count").textContent = t(`마감 ${count}건`, `${count} due`);
+  $("#mine").ariaPressed = String(filter().mine);
+  $("#all").ariaPressed = String(!filter().mine);
+  team.value = filter().team;
   calendar.replaceChildren();
   for (let i = 0; i < 7; i++) {
     calendar.append(element("div", format(6 + i, {weekday: "short"}), i ? "weekday" : "weekday red"));
@@ -128,114 +147,234 @@ function render() {
   for (let day = first - start.getDay(); day <= last + 6 - end.getDay(); day++) {
     calendar.append(dayCell(day, day < first || day > last));
   }
-  if (selection) {
-    const {day, origin} = selection;
-    const selector = origin.dataset.issue
-      ? `[data-issue="${origin.dataset.issue}"]`
-      : origin.matches(".more") ? ".more" : ".date";
-    selection.origin = $(`[data-day="${day}"] ${selector}`);
-    showPanel();
-  }
+  renderPanel();
+  renderNotice();
 }
 
-function openPanel(day, issue, list, origin) {
-  selection = {day, issue, list, origin: panel.contains(origin) ? selection.origin : origin};
-  showPanel();
-  $("#heading").focus();
-  panel.scrollIntoView({block: "nearest"});
+function openPanel(day, issue, origin) {
+  selection = {day, issue, origin};
+  renderPanel();
+  $("#heading").focus({preventScroll: true});
+  $("#heading").scrollIntoView({block: "nearest"});
 }
 
-function showPanel() {
-  const {day, issue, list} = selection;
+function renderPanel() {
   $(".selected")?.classList.remove("selected");
-  $(`[data-day="${day}"]`).classList.add("selected");
-  panel.hidden = false;
-  const content = $("#content");
-  const heading = element("h3", issue ? issue.title[lang] : fullDate(day));
-  heading.id = "heading";
-  heading.tabIndex = -1;
-  content.replaceChildren();
-  if (!issue) {
-    const rows = issues.filter(row => row.day === day && visible(row));
-    content.append(heading, element("p", t(`마감 ${rows.length}건`, `${rows.length} due`)));
-    for (const row of rows) content.append(issueButton(row, true));
+  panel.hidden = !selection;
+  if (!selection) {
+    $("#content").replaceChildren();
     return;
   }
-  if (list) {
-    const back = element("button", t("‹ 날짜 목록", "‹ Back to date"));
+  const {day, issue} = selection;
+  document.querySelector('[data-day="' + day + '"]').classList.add("selected");
+  const content = $("#content");
+  const heading = element("h3", issue ? issue.title[lang] : format(day, {month: "long", day: "numeric"}));
+  heading.id = "heading";
+  heading.tabIndex = -1;
+  if (issue) {
+    const back = element("button", issue.id, "back");
+    back.prepend(icon("left"));
+    back.ariaLabel = issue.id + " · " + t("날짜 목록", "Back to date");
     back.onclick = backToList;
-    content.append(back);
+    const details = element("dl");
+    const status = element("select");
+    status.ariaLabel = t("상태", "Status");
+    for (const name of states) status.add(new Option(name[lang]));
+    status.selectedIndex = issue.state;
+    status.onchange = () => {
+      issue.state = status.selectedIndex;
+      render();
+      $("dd select").focus();
+    };
+    for (const [name, value] of [
+      [t("상태", "Status"), ""], [t("팀", "Team"), teams[issue.team][lang]],
+      [t("담당자", "Assignee"), owner(issue)], [t("마감일", "Due date"), fullDate(day)],
+    ]) {
+      const field = element("dd", value);
+      if (!value) field.append(dot(issue), status);
+      details.append(element("dt", name), field);
+    }
+    content.replaceChildren(back, heading, details);
+    return;
   }
-  content.append(element("p", issue.id), heading);
-  const details = element("dl");
-  for (const [label, value] of [
-    [t("상태", "Status"), states[issue.state][lang]],
-    [t("팀", "Team"), teams[issue.team][lang]],
-    [t("담당자", "Assignee"), owner(issue)],
-    [t("프로젝트", "Project"), issue.team === "APP" ? "Orbit" : "Bloom"],
-    [t("마감일", "Due date"), fullDate(day)],
-  ]) {
-    const field = element("dd", value);
-    if (!details.childElementCount) field.prepend(dot(issue));
-    details.append(element("dt", label), field);
-  }
-  content.append(details);
+
+  heading.append(element("small", format(day, {weekday: "long"})));
+  const list = element("div", "", "due");
+  const rows = issues.filter(row => row.day === day && visible(row));
+  for (const row of rows) list.append(issueButton(row, true));
+  if (!rows.length) list.append(element("p", t("이날 마감인 이슈가 없어요.", "No issues due.")));
+  const title = element("h4", t("마감일 미지정", "No due date"));
+  const input = element("input");
+  input.type = "search";
+  input.id = "search";
+  input.placeholder = input.ariaLabel = t("이슈 검색", "Search issues");
+  input.value = search;
+  input.oninput = () => {
+    search = input.value;
+    renderUnscheduled();
+  };
+  const label = element("label", "", "search");
+  label.append(icon("glass"), input);
+  const drawer = element("div", "", "drawer");
+  drawer.append(title, label, element("div", "", "results"));
+  content.replaceChildren(heading, list, drawer);
+  renderUnscheduled();
 }
+
+function renderUnscheduled() {
+  const results = $(".results");
+  results.replaceChildren();
+  const all = issues.filter(row => row.day === null && visible(row));
+  const title = $(".drawer h4");
+  title.querySelector("small")?.remove();
+  title.append(element("small", String(all.length)));
+  for (const row of all) {
+    const label = row.id + " · " + teams[row.team][lang];
+    if (!(label + " " + row.title[lang]).toLowerCase().includes(search.trim().toLowerCase())) continue;
+    const button = element("button", "", "undated");
+    button.dataset.issue = row.id;
+    button.draggable = true;
+    const summary = element("span", row.title[lang]);
+    summary.append(element("small", label));
+    button.append(element("b", "", "grip"), dot(row), summary, icon("plus"));
+    button.title = t("마감일 지정 · ", "Set due date · ") + fullDate(selection.day);
+    button.ariaLabel = row.title[lang] + " " + label + " · " + button.title;
+    button.onclick = () => assign(row, selection.day);
+    button.ondragstart = event => {
+      dragging = row;
+      event.dataTransfer.effectAllowed = "move";
+      event.dataTransfer.setData("text/plain", row.id);
+    };
+    results.append(button);
+  }
+  if (!results.childElementCount) results.append(element("p", all.length
+    ? t("검색 결과가 없어요.", "No matches.") : t("미지정 이슈가 없어요.", "All issues scheduled.")));
+}
+
+function clearDrag() {
+  dragging = null;
+  $(".target")?.classList.remove("target");
+}
+document.addEventListener("dragend", clearDrag);
+calendar.ondragover = event => {
+  const cell = event.target.closest(".cell");
+  if (!dragging || !cell) return;
+  event.preventDefault();
+  event.dataTransfer.dropEffect = "move";
+  $(".target")?.classList.remove("target");
+  cell.classList.add("target");
+};
+calendar.ondragleave = event => {
+  if (!calendar.contains(event.relatedTarget)) $(".target")?.classList.remove("target");
+};
+calendar.ondrop = event => {
+  const cell = event.target.closest(".cell");
+  if (!dragging || !cell) return;
+  event.preventDefault();
+  assign(dragging, Number(cell.dataset.day));
+};
+
+function assign(issue, day) {
+  clearDrag();
+  issue.day = day;
+  lastAssignment = issue;
+  render();
+  $("#undo").focus({preventScroll:true});
+  $("#notice").scrollIntoView({block: "nearest"});
+}
+function renderNotice() {
+  $("#notice").hidden = !lastAssignment;
+  $("#notice span").textContent = lastAssignment ? lastAssignment.id + " · " +
+    format(lastAssignment.day, {month:"short", day:"numeric"}) + t(" 마감", " due") : "";
+}
+function dismiss() {
+  lastAssignment = null;
+  renderNotice();
+  $("#today").focus();
+}
+$("#undo").onclick = () => {
+  const row = lastAssignment;
+  row.day = null;
+  if (selection?.issue === row) selection.issue = null;
+  lastAssignment = null;
+  render();
+  const restored = $(".results [data-issue='" + row.id + "']");
+  (restored || $("#search") || $("#today")).focus();
+};
+$("#dismiss").onclick = dismiss;
 
 function backToList() {
   const id = selection.issue.id;
   selection.issue = null;
-  showPanel();
-  panel.querySelector(`[data-issue="${id}"]`).focus();
+  renderPanel();
+  panel.querySelector('[data-issue="' + id + '"]').focus();
 }
 
-function closePanel(restore = true) {
-  if (!selection) return;
+function closePanel() {
   const {origin, day} = selection;
   selection = null;
-  panel.hidden = true;
-  $(".selected")?.classList.remove("selected");
-  if (restore) (origin.offsetWidth ? origin : $(`[data-day="${day}"] .date`)).focus();
+  renderPanel();
+  const fallback = $('[data-day="' + day + '"] .date');
+  (origin?.offsetWidth ? origin : fallback).focus();
 }
-
-$("#close").onclick = () => closePanel();
-document.addEventListener("keydown", event => {
-  if (event.isComposing || !selection || event.key !== "Escape" || event.target === team) return;
-  if (selection.list && selection.issue) backToList();
-  else closePanel();
+$("#close").onclick = closePanel;
+$("#demo").addEventListener("keydown", event => {
+  if (event.isComposing || event.key !== "Escape" || event.target.matches("select")) return;
+  if (dragging) clearDrag();
+  else if (event.target === $("#search") && search) return;
+  else if (selection?.issue) backToList();
+  else if (selection) closePanel();
 });
 panel.addEventListener("keydown", event => {
-  if (!["ArrowDown", "ArrowUp"].includes(event.key) || selection.issue) return;
-  const rows = [...panel.querySelectorAll(".issue")];
+  if (!["ArrowDown", "ArrowUp"].includes(event.key) || selection?.issue || event.target.matches("input")) return;
+  const rows = [...panel.querySelectorAll(".issue,.undated")];
   if (!rows.length) return;
   event.preventDefault();
   const index = rows.indexOf(document.activeElement);
   rows[index < 0 ? 0 : (index + (event.key === "ArrowDown" ? 1 : -1) + rows.length) % rows.length].focus();
-});
-calendar.addEventListener("focusin", () => {
-  if (getComputedStyle(panel).position === "absolute") closePanel(false);
 });
 calendar.addEventListener("keydown", event => {
   const step = {ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7}[event.key];
   if (!step) return;
   event.preventDefault();
   const day = Number(event.target.closest(".cell").dataset.day);
-  $(`[data-day="${day + step}"] .date`)?.focus();
+  $('[data-day="' + (day + step) + '"] .date')?.focus();
 });
 
-function update(month, personal) {
-  closePanel(false);
+function move(month) {
   offset = month;
-  mine = personal;
+  selection = null;
   render();
-  if (month !== 0 && document.activeElement === document.body) $("#today").focus();
+  if (document.activeElement === document.body) $("#today").focus();
 }
-$("#prev").onclick = () => update(offset - 1, mine);
-$("#next").onclick = () => update(offset + 1, mine);
-$("#today").onclick = () => update(0, mine);
-$("#mine").onclick = () => update(offset, true);
-$("#all").onclick = () => update(offset, false);
-team.onchange = () => update(offset, mine);
+function apply(mine, team) {
+  filters[space.selectedIndex] = {mine, team};
+  if (selection) selection.issue = null;
+  render();
+}
+$("#prev").onclick = () => move(offset - 1);
+$("#next").onclick = () => move(offset + 1);
+$("#today").onclick = () => move(0);
+$("#mine").onclick = () => apply(true, filter().team);
+$("#all").onclick = () => apply(false, filter().team);
+team.onchange = () => apply(filter().mine, team.value);
+space.onchange = () => {
+  selection = lastAssignment = null;
+  search = "";
+  clearDrag();
+  render();
+};
+function reset() {
+  offset = space.selectedIndex = 0;
+  filters = Array.from(space.options, () => ({mine:true, team:""}));
+  issues = sample.map(row => ({...row}));
+  selection = {day:17};
+  lastAssignment = null;
+  search = "";
+  clearDrag();
+  render();
+}
+$("#restart").onclick = reset;
 
 function localize() {
   document.documentElement.lang = t("ko", "en");
@@ -243,21 +382,22 @@ function localize() {
     node.dataset.ko ??= node.textContent;
     node.textContent = node.dataset[t("ko", "en")];
   }
-  document.title = "Mogu — " + $("h1").textContent;
+  document.title = "Mogu — " + $("h1").textContent.trim();
   $("#language span").textContent = t("English", "한국어");
   $("#language span").lang = t("en", "ko");
   $("#prev").ariaLabel = t("이전 달", "Previous month");
   $("#next").ariaLabel = t("다음 달", "Next month");
   $("#close").ariaLabel = t("닫기", "Close");
-  team.ariaLabel = t("팀", "Team");
-  const current = team.value;
-  team.replaceChildren(new Option(t("모든 팀", "All teams"), ""));
+  $("#dismiss").ariaLabel = t("알림 닫기", "Dismiss");
+  space.ariaLabel = t("워크스페이스", "Workspace");
+  team.ariaLabel = t("팀 필터", "Team filter");
+  team.replaceChildren(new Option(t("필터", "Filter"), ""));
   for (const [id, name] of Object.entries(teams)) team.add(new Option(name[lang], id));
-  team.value = current;
-  render();
 }
 $("#language").onclick = () => {
   lang = 1 - lang;
   localize();
+  render();
 };
 localize();
+reset();

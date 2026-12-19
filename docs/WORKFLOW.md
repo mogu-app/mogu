@@ -1,63 +1,80 @@
-# 이슈에서 배포까지
+# 개발과 출시
 
-GitHub의 이슈와 마일스톤으로 작업 범위를 정한다. 저장소 루트에서 Python 3.9 이상, Git과 인증한 GitHub CLI(`gh`)를 사용한다. Windows에서는 `python3` 대신 `py -3`도 가능하다. GitHub 작업의 대상은 `origin`의 github.com 저장소다. 읽기와 쓰기 주소가 같아야 한다.
+**`main`의 새 커밋 하나마다 릴리즈 하나를 게시한다.** 일상 작업과 검토는 로컬에서 진행하고 `develop`에 모은다. 기능별 PR은 열지 않는다.
 
-## 작업 시작
+| 구분 | 작업 경로 | 결과 |
+| --- | --- | --- |
+| 일상 개발 | 로컬 작업 → `develop` | 요청 시 개발 브랜치만 게시하고 CI 실행 |
+| 정규 출시 | `develop` → `main` | 릴리즈 PR 한 건을 스쿼시 병합하고 자동 게시 |
+| 긴급 수정 | `main` → `hotfix/vX.Y.Z` → `main` | 수정만 담은 릴리즈 PR을 스쿼시 병합하고 자동 게시 |
+
+문서와 사이트 변경도 `develop`에서 다음 출시에 포함한다. 출시 전용 복사 브랜치는 만들지 않는다. 정규 PR이 열린 동안 `develop`에 푸시하면 그 내용도 PR에 들어가므로 다음 버전 작업은 로컬에 둔다.
+
+## 로컬 작업
+
+저장소 루트에서 Python 3.9 이상과 Git을 사용한다. Windows에서는 `python3` 대신 `py -3`을 쓸 수 있다. 예시의 작업명과 버전은 실제 값으로 바꾼다.
 
 ```sh
 python3 tools/agent.py context
 git status --short --branch
-python3 tools/agent.py issue list --milestone "01 · 네이티브 앱 기반"
-python3 tools/agent.py issue create --title "기능 이름" --milestone "01 · 네이티브 앱 기반" --body-file issue.md
-python3 tools/agent.py start 17
+python3 tools/agent.py start month-scroll
 ```
 
-이슈가 있으면 생성을 건너뛴다. 목록은 기본적으로 열린 이슈 100건까지 표시한다. `--state all`로 닫힌 이슈도 조회한다. 본문은 게시용으로 작성한 UTF-8 파일 또는 표준 입력(`--body-file -`)으로 제공한다. 개인 기획 문서, 대화, 키, 실제 데이터와 로그는 제외한다.
+일반 작업은 `develop`에서 바로 진행한다. 병렬 작업은 위 명령으로 로컬 `develop`의 커밋에서 `task/month-scroll`과 별도 워크트리를 만든다. 기준 브랜치가 로컬에 없으면 `origin/develop`을 가져온다. 이미 작업 중인 디렉터리와 미커밋 파일은 건드리지 않는다. 기존 번호 작업은 `start 17`처럼 지정할 수 있다. 공개 이슈가 없어도 된다.
 
-`start`는 열린 이슈를 확인하고 원격 main에서 `issue/17` 브랜치를 만든다. 현재 체크아웃의 미커밋 파일과 로컬 전용 커밋을 그대로 보존한다. 기본 위치는 기본 워크트리 옆의 `<저장소명>-issue-17`이다. `--path`로 위치를 지정할 수 있다. 기존 작업을 재개할 때는 그 워크트리를 사용한다. Orca가 워크트리를 관리한다면 `origin/main`을 기준으로 이름을 `issue-17` 또는 `issue-17-tools`로 만들어도 된다. 사용자 접두어도 허용한다.
-
-## 테스트와 게시
-
-작업 워크트리에서 변경을 경로별로 스테이징하고 `git diff --cached`를 검토한 뒤 커밋한다. 새 PR을 만들 때 게시용 설명에 변경 이유, 검증 결과와 남은 위험을 적는다. 다음 예시에서 번호와 경로는 실제 값으로 바꾼다.
+각 워크트리에서 명세의 검증을 실행하고 경로별로 스테이징한 후 `git diff --cached`를 검토한다. 구현자 외 검토자가 확인한 커밋을 `develop`에서 통합한다.
 
 ```sh
+git merge --ff-only task/month-scroll
 python3 tools/agent.py check
-python3 tools/agent.py pr create --body-file .scratch/pr.md
-python3 tools/agent.py pr status
+cargo build --workspace --locked
 ```
 
-- `check`는 비공개 경로, Git 변경, 워크플로 테스트와 Rust 검사를 실행한다. 작업 브랜치에서는 연결할 이슈도 확인한다. 네트워크 없이 검사하려면 `check --offline`을 쓴다. 이 옵션은 GitHub 조회만 생략한다. Rust 의존성은 별도로 준비한다.
-- `pr create`는 열린 이슈, 깨끗한 작업 트리와 커밋 차이를 확인하고 검사를 수행한다. 검사한 커밋만 해당 브랜치로 푸시한다. PR 제목은 기본적으로 이슈 제목이며 `--title`로 지정할 수 있다. 본문 끝에 `Closes #17`을 추가한다. 한 PR에서 완료할 보조 이슈는 본문에 별도로 연결한다.
-- PR 생성만 실패했다면 상태를 확인하고 같은 명령을 다시 실행한다. 기존 PR이 있으면 이슈 연결을 검사하고 브랜치만 갱신한다. 수정한 커밋을 보낼 때는 `pr create`만 실행해도 된다.
-- `pr status 18`은 다른 워크트리에서도 PR 번호로 조회한다. 변경 파일을 검토하고 결함을 수정하여 새 커밋을 보낸 뒤 마지막 커밋을 다시 확인한다.
+병렬 변경으로 빨리 감기 병합이 불가능하면 서로의 변경을 검토하고 일반 병합으로 통합한 뒤 다시 검사한다. `check`는 비공개 경로, Git 변경, 워크플로 테스트와 Rust 검사를 실행한다. GitHub 쓰기나 이슈 조회가 없다.
 
-## 병합 및 정리
+## 개발 브랜치 게시
+
+사용자가 푸시를 요청한 경우에만 인증된 GitHub CLI(`gh`)와 동일한 GitHub 읽기·쓰기 주소의 `origin`을 사용한다.
 
 ```sh
-python3 tools/agent.py pr merge 18 --reviewed <검토한-전체-SHA>
+python3 tools/agent.py publish
 ```
 
-PR 번호와 실제 검토한 HEAD를 전달한다. 이 명령은 현재 저장소의 main 대상 PR, 열린 이슈 연결, 리뷰 요청과 변경 요청 해소, 충돌 없음, 두 OS의 Rust CI를 포함한 전체 검사 성공을 확인한다. 필수 승인 설정이 없는 저장소에서는 담당자가 별도 코드 리뷰 결과를 확인해야 한다.
+깨끗한 `develop`에서 최신 `origin/main`이 포함되어 있는지 확인하고 검사한 SHA만 `develop`으로 일반 푸시한다. 기능 PR은 만들지 않는다. GitHub Actions가 macOS와 Windows에서 검사한다. 공개 이슈가 필요한 경우에만 `issue list`, `issue create`를 사용한다. 비밀값, 대화, 로컬 기획 자료, 실제 이슈 내용은 공개하지 않는다.
 
-검토한 HEAD가 여전히 최신일 때만 GitHub에 스쿼시 병합을 요청한다. PR 제목은 main에 남을 한 커밋의 변경 내용을 요약한다. 병합 후 원격 작업 브랜치는 GitHub 저장소의 자동 삭제 설정으로 정리한다. 기존 이력과 버전별 릴리즈 태그는 유지한다.
+## 릴리즈 준비
 
-1. PR 병합과 이슈 종료를 확인한 뒤 기본 워크트리에 로컬 작업이 없을 때 `git pull --ff-only origin main`으로 갱신한다.
-2. 작업 워크트리의 미커밋 변경, 미추적 파일과 Git이 무시하는 파일을 확인한다. 필요한 자료는 따로 보존한다. Orca 관리 워크트리는 에이전트 종료를 확인하고 Orca에서 워크트리를 먼저 정리한다.
-3. 기본 워크트리에서 `python3 tools/agent.py finish 18`로 일반 Git 워크트리와 남은 로컬 브랜치를 정리한다. 도구는 PR의 병합 결과가 최신 `origin/main`에 포함됐는지, 로컬 브랜치 끝이 병합 당시 PR의 HEAD와 같은지 각각 확인한다. 이 방식은 이전 일반 병합과 스쿼시 병합을 모두 지원한다. 후속 커밋, 미반영 파일, 잠금 또는 중복 체크아웃이 있으면 정리를 중단한다.
+정규 출시는 `develop`을 그대로 사용한다. 병합 전에 저장소 Settings → General → Pull Requests에서 [Automatically delete head branches](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-the-automatic-deletion-of-branches)를 끈다. 이 설정이 켜져 있거나 확인되지 않으면 도구가 정규 병합을 막는다.
 
-브랜치 이름은 대소문자까지 일치해야 한다. `git status`가 변경을 표시하지 않아도 `assume-unchanged` 또는 `skip-worktree`가 설정된 파일이 있으면 워크트리를 보존한다. 작업 워크트리에서 `git ls-files -v`를 실행해 첫 글자가 소문자이거나 `S`인 항목을 확인한다.
-
-## main 직접 푸시 방지
-
-저장소에서 훅 설정을 조회한 뒤 기존 훅이 없는 경우에만 선택적으로 활성화한다. 설정은 같은 저장소의 다른 워크트리에도 적용되므로 각 브랜치에 훅 파일이 있어야 한다.
+긴급 수정만 아래 명령으로 최신 `origin/main`에서 분리한다. 생성된 워크트리에서 수정하고 검증한다. `develop`의 미출시 작업은 가져오지 않는다. 정규 PR이 진행 중이면 별도 버전의 긴급 수정을 먼저 병합하고 이후 정규 PR을 다시 검토한다.
 
 ```sh
-git config --get core.hooksPath
-git config --local core.hooksPath .githooks
+python3 tools/agent.py start --hotfix v0.0.3
 ```
 
-로컬 훅은 원격 main에 대한 생성, 갱신과 삭제를 거부한다. 직접 설정한 값을 해제할 때는 `git config --local --unset core.hooksPath`를 쓴다. 모든 클론에서 보호하려면 GitHub에서 지원하는 경우 main Ruleset에 PR과 두 OS 검사를 요구한다. 도구는 저장소 설정과 요금제를 변경하지 않는다.
+두 경로 모두 루트 `Cargo.toml`의 버전을 `main`과 기존 숫자 태그보다 높이고 `Cargo.lock`까지 갱신해 검토한다. 설치 파일과 링크, 공개 안내 문구도 같은 릴리즈에 맞춘다. 정규 출시는 검증한 `develop`을 게시한다. 핫픽스는 `pr create`가 해당 브랜치를 게시한다.
 
-## 개발 도구 자체 검사
+## 릴리즈 PR과 게시
 
-`python3 -B -m unittest discover -s tools -v`는 임시 로컬 저장소와 GitHub 대역으로 브랜치 생성, 기존 파일 보존, 게시와 병합·정리 조건을 검사한다. CI는 macOS와 Windows에서 같은 테스트를 실행한다.
+출시 승인을 받은 후 해당 브랜치에서 실행한다. 예시의 번호, 버전, SHA는 실제 값으로 바꾼다. PR 본문에는 변경 사항과 검증 결과, 남은 위험을 적는다. 관련 공개 이슈가 있으면 연결한다.
+
+```sh
+python3 tools/agent.py pr create v0.0.3 --body-file .scratch/release.md
+python3 tools/agent.py pr status 123
+python3 tools/agent.py pr merge 123 --reviewed <검토한-전체-SHA>
+```
+
+1. PR 제목은 `Mogu vX.Y.Z`다. [Release policy](../.github/workflows/release-pr.yml)가 출처, 최신 `main` 포함 여부, 버전 증가와 핫픽스 이력을 검사한다. 구현자 외 검토자가 최신 커밋을 확인한다.
+2. `pr merge`는 리뷰 요청, 두 OS의 Rust CI와 릴리즈 검사, 원격 브랜치 SHA, 앱 버전, 태그와 초안 중복을 확인한다. 스쿼시 병합하면 [Release alpha](../.github/workflows/main-release.yml)가 즉시 시작된다. 직접 푸시나 여러 커밋의 일괄 반영은 금지한다.
+3. 같은 `main` SHA에서 두 OS의 CI와 설치 검사를 통과하면 해당 버전의 GitHub 사전 릴리즈를 게시한다. 태그 대상과 DMG·MSI 및 두 체크섬을 확인한다. 실패 시 [복구 절차](../packaging/README.md)를 따른다.
+4. 매번 `main` 워크트리에서 `git pull --ff-only origin main`을 실행하고 `develop`에서 `git merge --no-edit origin/main`으로 병합한 뒤 다시 검사한다. 핫픽스가 다음 버전에 포함되는지 확인하고 버전 충돌을 해결한다. 다음 개발 브랜치 게시와 출시는 최신 `main` 반영 후에만 가능하다.
+
+## 워크트리 정리
+
+통합과 검증이 끝나면 해당 작업자의 종료와 미반영 변경을 확인한다. 임시 검증 기록은 메인의 무시된 `.scratch/`에 옮기고 재생성할 수 있는 빌드 결과만 정리한다. Orca가 관리하는 워크트리는 Orca에서 정리한다.
+
+- 푸시 전에도 `develop`에서 `python3 tools/agent.py finish --local month-scroll`을 실행한다. 로컬 `develop`에 포함된 작업의 폴더만 제거하며 네트워크에 접속하지 않는다.
+- 원격 `develop`에 포함된 뒤 `python3 tools/agent.py finish month-scroll`로 로컬 작업 브랜치까지 정리할 수 있다. 두 방식 모두 미추적·무시 파일, 숨겨진 편집, 잠금, 중복 체크아웃이 있으면 중단한다.
+- 핫픽스는 릴리즈와 개발 브랜치 반영을 확인한 뒤 해당 워크트리의 보관할 파일을 옮기고 `git worktree remove <경로>`로 정리한다. 강제 삭제하지 않는다.
+
+기존 훅이 없다면 `git config --local core.hooksPath .githooks`로 선택적 보호를 활성화할 수 있다. 이 설정은 같은 저장소의 모든 워크트리에 적용된다. 훅은 `main` 직접 푸시와 작업 브랜치 게시, `develop` 삭제를 막는다. `python3 -B -m unittest discover -s tools -v`로 임시 저장소와 GitHub 대역을 사용하는 테스트를 실행한다.

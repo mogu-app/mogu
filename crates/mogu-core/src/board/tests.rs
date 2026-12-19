@@ -288,3 +288,27 @@ fn epoch_isolates_first_requests_for_the_same_month_across_accounts() {
     assert!(b.finish(current, Ok(sample()), UNIX_EPOCH));
     assert!(b.visible_issue("d").is_some());
 }
+
+#[test]
+fn confirmed_schedule_supersedes_stale_reads_and_obeys_the_current_filters() {
+    let mut b = board(None);
+    publish(&mut b, sample());
+    let stale = b.request(december().range()).unwrap();
+    let new = issue("f", "APP-5", Some("me"), None);
+    b.reconcile_due_date("f", Some(new.clone()));
+    assert!(!b.finish(stale, Ok(sample()), UNIX_EPOCH));
+    assert_eq!(
+        b.on_day(new.due_date)
+            .iter()
+            .map(|i| i.id.as_str())
+            .collect::<Vec<_>>(),
+        ["c", "b", "f", "a"]
+    );
+    b.reconcile_due_date("f", None);
+    assert!(b.visible_issue("f").is_none());
+    b.reconcile_due_date("f", Some(issue("f", "APP-5", Some("other"), None)));
+    assert!(b.visible_issue("f").is_none());
+    b.request(december().next().unwrap().range());
+    b.reconcile_due_date("f", Some(new));
+    assert!(b.issues().is_empty());
+}

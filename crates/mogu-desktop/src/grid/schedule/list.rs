@@ -1,0 +1,541 @@
+use super::*;
+use std::{cell::Cell, rc::Rc};
+
+const ROW_HEIGHT: Pixels = px(58.);
+
+pub(super) struct Matches {
+    filters: mogu_core::Filters,
+    query: String,
+    indices: Rc<Vec<usize>>,
+}
+
+#[derive(Clone, Copy)]
+struct Target {
+    position: Point<Pixels>,
+    date: Date,
+}
+
+#[derive(Clone)]
+pub(in crate::grid) struct DragIssue {
+    id: String,
+    source: EntityId,
+    target: Rc<Cell<Option<Target>>>,
+}
+
+impl DragIssue {
+    pub(in crate::grid) fn mark(&self, date: Date, position: Point<Pixels>) {
+        self.target.set(Some(Target { position, date }));
+    }
+}
+
+struct Preview {
+    drag: DragIssue,
+    offset: Point<Pixels>,
+    issue: UndatedIssue,
+    colors: Palette,
+}
+
+fn short_date(day: Date) -> String {
+    if is_english(&locale()) {
+        day.format("%b %-d, %a").to_string()
+    } else {
+        let weekday = ["일", "월", "화", "수", "목", "금", "토"]
+            [day.weekday().num_days_from_sunday() as usize];
+        format!("{}월 {}일 ({weekday})", day.month(), day.day())
+    }
+}
+
+impl Render for Preview {
+    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let c = self.colors;
+        let cursor = window.mouse_position();
+        // GPUI anchors at the original grip. Keep the smaller card in the
+        // window even after grabbing the far edge of a widened panel.
+        let left = (cursor.x + px(12.))
+            .min(window.viewport_size().width - px(220.))
+            .max(px(0.));
+        let top = (cursor.y - px(78.)).max(px(0.));
+        let target = self
+            .drag
+            .target
+            .get()
+            .filter(|target| target.position == window.mouse_position());
+        Type::Body
+            .apply(div())
+            .id("schedule-preview")
+            .test_support()
+            .relative()
+            .left(self.offset.x + left - cursor.x)
+            .top(self.offset.y + top - cursor.y)
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .p(px(10.))
+            .w(px(212.))
+            .rounded(px(10.))
+            .border_1()
+            .border_color(c.divider)
+            .shadow_lg()
+            .bg(c.surface)
+            .text_color(c.text)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(status_dot(&self.issue, c, false))
+                    .child(div().min_w_0().truncate().child(self.issue.title.clone())),
+            )
+            .child(
+                Type::Caption
+                    .apply(div())
+                    .flex()
+                    .justify_between()
+                    .items_center()
+                    .text_color(c.muted)
+                    .child(self.issue.identifier.clone())
+                    .when_some(target, |s, Target { date: day, .. }| {
+                        s.child(
+                            div()
+                                .id("drag-date")
+                                .test_support()
+                                .aria_label(day.to_string())
+                                .rounded(px(5.))
+                                .px(px(6.))
+                                .bg(c.accent.fill)
+                                .text_color(c.accent.foreground)
+                                .child(short_date(day)),
+                        )
+                    }),
+            )
+    }
+}
+
+fn grip(colors: Palette) -> Div {
+    div()
+        .flex_none()
+        .flex()
+        .flex_col()
+        .gap(px(3.))
+        .children((0..3).map(|_| {
+            div()
+                .flex()
+                .gap(px(2.))
+                .children((0..2).map(|_| div().size(px(2.)).rounded_full().bg(colors.muted)))
+        }))
+}
+
+impl MonthView {
+    pub(in crate::grid) fn drop_issue(
+        &mut self,
+        drag: &DragIssue,
+        day: Date,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self
+            .schedule
+            .search
+            .as_ref()
+            .is_some_and(|s| s.entity_id() == drag.source)
+            && self.can_schedule()
+        {
+            self.assign(&drag.id, day, w, cx);
+        }
+    }
+
+    fn matching_rows(&mut self, cx: &App) -> Rc<Vec<usize>> {
+        let query = self
+            .schedule
+            .search
+            .as_ref()
+            .map(|q| q.read(cx).value().trim().to_lowercase())
+            .unwrap_or_default();
+        if let Some(cached) = &self.schedule.matched
+            && &cached.filters == self.board.filters()
+            && cached.query == query
+        {
+            return cached.indices.clone();
+        }
+        let indices = Rc::new(
+            self.schedule
+                .rows
+                .iter()
+                .enumerate()
+                .filter_map(|(idx, row)| {
+                    (self.board.filters().matches(row)
+                        && (query.is_empty()
+                            || row.identifier.to_lowercase().contains(&query)
+                            || row.title.to_lowercase().contains(&query)
+                            || row
+                                .project
+                                .as_ref()
+                                .is_some_and(|p| p.name.to_lowercase().contains(&query))))
+                    .then_some(idx)
+                })
+                .collect::<Vec<_>>(),
+        );
+        self.schedule.matched = Some(Matches {
+            filters: self.board.filters().clone(),
+            query,
+            indices: indices.clone(),
+        });
+        indices
+    }
+
+    fn sync_queue_focus(
+        &mut self,
+        rows: &[usize],
+        height: Pixels,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let s = &mut self.schedule;
+        let Some((id, _)) = s.buttons.iter().find(|(_, f)| f.is_focused(window)) else {
+            s.focused = None;
+            return;
+        };
+        let index = rows.iter().position(|&i| &s.rows[i].id == id);
+        if let Some(n) = index
+            && matches!(s.load, Load::Ready)
+            && !self.grid.split.collapsed
+        {
+            if s.focused != Some((n, height)) {
+                s.focused = Some((n, height));
+                s.scroll.scroll_to_item(n, ScrollStrategy::Nearest);
+                return;
+            }
+            let state = s.scroll.0.borrow();
+            let Some(size) = state.last_item_size else {
+                return;
+            };
+            let h = ROW_HEIGHT;
+            let center = state.base_handle.offset().y + h * (n as f32 + 0.5);
+            if center >= px(0.) && center < size.item.height {
+                return;
+            }
+        }
+        // A removed or manually scrolled-off row cannot receive the next key.
+        s.focused = None;
+        if !self.grid.split.collapsed
+            && let Some(search) = &s.search
+        {
+            window.focus(&search.focus_handle(cx), cx);
+        } else {
+            window.focus(&self.grid.handle("panel-undated-toggle", cx), cx);
+        }
+    }
+
+    pub(in crate::grid) fn undated_list(
+        &mut self,
+        colors: Palette,
+        height: Pixels,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let collapsed = self.grid.split.collapsed;
+        let title = tr("마감일 미지정", "No due date");
+        let rows = self.matching_rows(cx);
+        self.sync_queue_focus(&rows, height, window, cx);
+        let toggle = control(
+            "undated-toggle",
+            title,
+            &self.grid.handle("panel-undated-toggle", cx),
+            colors,
+        )
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .mt(px(5.))
+        .h(px(37.))
+        .flex_none()
+        .px(px(16.))
+        .aria_expanded(!collapsed)
+        .on_click(cx.listener(|view, _, _, cx| {
+            view.grid.split.collapsed = !view.grid.split.collapsed;
+            view.grid.panel_focus = None;
+            cx.notify();
+        }))
+        .child(Type::Button.apply(div()).child(title))
+        .when(matches!(self.schedule.load, Load::Ready), |s| {
+            s.child(
+                Type::Caption
+                    .apply(div())
+                    .px(px(6.))
+                    .rounded_full()
+                    .bg(colors.subtle)
+                    .text_color(colors.muted)
+                    .child(rows.len().to_string()),
+            )
+        })
+        .child(div().flex_1())
+        .child(
+            Icon::new(if collapsed {
+                IconName::ChevronUp
+            } else {
+                IconName::ChevronDown
+            })
+            .size(px(16.)),
+        );
+        let body = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .overflow_hidden()
+            .child(toggle);
+        if collapsed {
+            return body.into_any_element();
+        }
+        let Some(input) = self.schedule.search.as_ref() else {
+            return body.into_any_element();
+        };
+        let search = div()
+            .id("undated-search")
+            .test_support()
+            .mx(px(14.))
+            .mb(px(6.))
+            .flex_none()
+            .child(
+                Input::new(input)
+                    .aria_label(tr("이슈 검색", "Search issues"))
+                    .cleanable(true)
+                    .h(px(32.)),
+            );
+        let body = body.child(search);
+        let message = Type::Caption
+            .apply(div())
+            .px(px(18.))
+            .py(px(6.))
+            .text_color(colors.muted);
+        match self.schedule.load {
+            Load::Idle | Load::Reading(_) => body
+                .child(message.child(tr("불러오는 중…", "Loading…")))
+                .into_any_element(),
+            Load::Error(e) => {
+                let label = tr("다시 시도", "Retry");
+                body.child(
+                    div()
+                        .id("undated-error")
+                        .test_support()
+                        .overflow_y_scroll()
+                        .child(message.child(explanation(Failure::Linear(e))))
+                        .child(
+                            control(
+                                "undated-retry",
+                                label,
+                                &self.grid.handle("panel-undated-retry", cx),
+                                colors,
+                            )
+                            .ml(px(14.))
+                            .child(label)
+                            .on_click(cx.listener(|view, _, w, cx| {
+                                view.schedule.invalidate();
+                                w.focus(&view.grid.handle("panel-undated-toggle", cx), cx);
+                                cx.notify();
+                            })),
+                        ),
+                )
+                .into_any_element()
+            }
+            Load::Ready if rows.is_empty() => {
+                let text = if input.read(cx).value().trim().is_empty() {
+                    tr("미지정 이슈가 없어요", "No issues without a due date")
+                } else {
+                    tr("검색 결과가 없어요", "No matches")
+                };
+                body.child(
+                    message
+                        .id("undated-empty")
+                        .test_support()
+                        .aria_label(text)
+                        .child(text),
+                )
+                .into_any_element()
+            }
+            Load::Ready => {
+                let view = cx.entity();
+                let list = uniform_list("undated-items", rows.len(), move |range, w, cx| {
+                    view.update(cx, |view, cx| {
+                        range
+                            .map(|n| view.queue_item(n, &rows, colors, w, cx))
+                            .collect()
+                    })
+                })
+                .track_scroll(&self.schedule.scroll)
+                .flex_1()
+                .min_h_0();
+                body.child(list).into_any_element()
+            }
+        }
+    }
+
+    fn button(&mut self, index: usize, cx: &mut App) -> FocusHandle {
+        let id = &self.schedule.rows[index].id;
+        self.schedule
+            .buttons
+            .entry(id.clone())
+            .or_insert_with(|| cx.focus_handle().tab_stop(true))
+            .clone()
+    }
+
+    fn queue_item(
+        &mut self,
+        n: usize,
+        rows: &Rc<Vec<usize>>,
+        colors: Palette,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let focus = self.button(rows[n], cx);
+        let row = &self.schedule.rows[rows[n]];
+        let day = self.grid.panel.as_ref().unwrap().date;
+        let editable = self.can_schedule();
+        let saving = self.schedule.saving;
+        let focused = focus.is_focused(w);
+        let meta = row.project.as_ref().map_or_else(
+            || row.identifier.clone(),
+            |p| format!("{}  ·  {}", row.identifier, p.name),
+        );
+        let label = if !editable {
+            tr("편집 권한 요청", "Enable editing").to_owned()
+        } else if is_english(&locale()) {
+            format!("Set {}", day.format("%b %-d"))
+        } else {
+            format!("{}일로 지정", day.day())
+        };
+        let hint = format!(
+            "{} {} · {} · {} · {label}",
+            meta,
+            row.title,
+            row.state,
+            short_date(day)
+        );
+        let handle = focus.clone();
+        let card = div()
+            .id(SharedString::from(format!("undated-{}", row.id)))
+            .test_support()
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .gap(px(8.))
+            .items_center()
+            .when(editable && !saving, |s| {
+                let drag = DragIssue {
+                    id: row.id.clone(),
+                    source: self.schedule.search.as_ref().unwrap().entity_id(),
+                    target: Rc::default(),
+                };
+                let issue = row.clone();
+                s.cursor(CursorStyle::OpenHand).child(grip(colors)).on_drag(
+                    drag,
+                    move |drag, offset, w, cx| {
+                        w.focus(&handle, cx);
+                        cx.new(|_| Preview {
+                            drag: drag.clone(),
+                            offset,
+                            issue: issue.clone(),
+                            colors,
+                        })
+                    },
+                )
+            })
+            .child(status_dot(row, colors, false))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .child(div().truncate().child(row.title.replace(['\r', '\n'], " ")))
+                    .child(
+                        Type::Caption
+                            .apply(div())
+                            .truncate()
+                            .text_color(colors.muted)
+                            .child(meta),
+                    ),
+            );
+        let id = row.id.clone();
+        let rows = rows.clone();
+        let cta = control(
+            SharedString::from(format!("assign-{id}")),
+            hint.clone(),
+            &focus,
+            colors,
+        )
+        .rounded(px(8.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .min_w(px(30.))
+        .h(px(30.))
+        .text_size(px(12.))
+        .text_color(colors.muted)
+        .hover(|s| s.bg(colors.divider).text_color(colors.text))
+        .tooltip(move |w, cx| Tooltip::new(hint.clone()).build(w, cx))
+        .relative()
+        .when(!focused, |s| {
+            s.child(
+                div()
+                    .absolute()
+                    .right(px(5.))
+                    .top(px(5.))
+                    .group_hover("undated-row", |s| s.opacity(0.))
+                    .child(Icon::new(IconName::Plus).size(px(16.))),
+            )
+        })
+        .child(
+            div()
+                .when(!focused, |s| {
+                    s.opacity(0.).group_hover("undated-row", |s| s.opacity(1.))
+                })
+                .child(label),
+        )
+        .on_key_down(cx.listener(move |view, e: &KeyDownEvent, w, cx| {
+            if e.keystroke.modifiers.modified() {
+                return;
+            }
+            let next = match e.keystroke.key.as_str() {
+                "up" => n.saturating_sub(1),
+                "down" => (n + 1).min(rows.len() - 1),
+                _ => return,
+            };
+            let focus = view.button(rows[next], cx);
+            view.schedule
+                .scroll
+                .scroll_to_item(next, ScrollStrategy::Nearest);
+            w.focus(&focus, cx);
+            cx.stop_propagation();
+            cx.notify();
+        }))
+        .when(!saving, |s| {
+            s.on_click(cx.listener(move |view, _, w, cx| {
+                if !cx.has_active_drag() {
+                    view.assign(&id, day, w, cx);
+                }
+            }))
+        });
+        div()
+            .h(ROW_HEIGHT)
+            .px(px(10.))
+            .py(px(2.))
+            .child(
+                div()
+                    .group("undated-row")
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .px(px(8.))
+                    .size_full()
+                    .rounded(px(9.))
+                    .hover(|s| s.bg(colors.subtle))
+                    .when(focused, |s| s.bg(colors.subtle))
+                    .when(saving, |s| s.opacity(0.55))
+                    .child(card)
+                    .child(cta),
+            )
+            .into_any_element()
+    }
+}

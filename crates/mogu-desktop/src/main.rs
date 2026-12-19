@@ -8,6 +8,8 @@ mod credentials;
 mod demo;
 mod filters;
 mod grid;
+#[cfg(target_os = "macos")]
+mod mac_menu;
 mod sync;
 mod theme;
 
@@ -20,8 +22,6 @@ use mogu_core::{Calendar, Navigation};
 use mogu_platform::today;
 use theme::{Accent, BUTTON, DAY, GAP, INSET, Mode, Palette, Type};
 
-gpui_kit::actions!(mogu, [Quit]);
-
 struct MonthView {
     demo: bool,
     calendar: Calendar,
@@ -32,6 +32,7 @@ struct MonthView {
     filters: filters::FilterBar,
     compose: compose::Composer,
     grid: grid::Grid,
+    schedule: grid::Schedule,
     refresh_focus: FocusHandle,
     recover_focus: FocusHandle,
     launch: Launch,
@@ -145,6 +146,7 @@ impl MonthView {
             filters: filters::FilterBar::new(cx),
             compose: compose::Composer::default(),
             grid: grid::Grid::default(),
+            schedule: grid::Schedule::default(),
             refresh_focus: cx.focus_handle().tab_stop(true),
             recover_focus: cx.focus_handle().tab_stop(true),
             launch: Launch::Normal,
@@ -216,6 +218,7 @@ impl Render for MonthView {
         }
         let colors = self.mode.resolve(window.appearance(), self.accent);
         self.sync_composer();
+        self.sync_schedule(window, cx);
         if !self.access.connected() {
             return self.access_screen(window, colors, cx);
         }
@@ -257,15 +260,36 @@ impl Render for MonthView {
             .when(self.board.identity().is_some(), |row| {
                 row.child(self.sync_bar(compact, colors, cx))
             })
+            .when(!self.demo && self.board.identity().is_some(), |s| {
+                s.child(self.workspace_control(colors, cx))
+            })
             .child(self.account_control(colors, cx));
 
-        Type::Body
-            .apply(div().font(theme::system_font()))
+        let calendar = Type::Body.apply(div().font(theme::system_font()));
+        #[cfg(target_os = "macos")]
+        let calendar = calendar.when(!self.compose.has_draft(), |s| {
+            s.on_action(cx.listener(|view, _: &mac_menu::OpenSettings, w, cx| {
+                view.open_settings(w, cx);
+            }))
+        });
+        calendar
             .flex()
             .flex_col()
             .size_full()
             .bg(colors.surface)
             .text_color(colors.text)
+            .capture_key_down(|event, window, cx| {
+                if cx.has_active_drag() {
+                    match event.keystroke.key.as_str() {
+                        "escape" => {
+                            cx.stop_active_drag(window);
+                        }
+                        "enter" | "space" => {}
+                        _ => return,
+                    }
+                    cx.stop_propagation();
+                }
+            })
             .child(toolbar)
             .when(self.board.identity().is_some(), |s| {
                 s.when(compact, |s| {
@@ -281,9 +305,11 @@ impl Render for MonthView {
                 .child(self.filter_bar(window, colors, cx))
                 .child(div().flex_none().h(px(1.)).bg(colors.divider))
                 .child(self.status(colors, cx))
+                .children(self.schedule_notice(colors, cx))
             })
             .child(self.render_grid(window, colors, cx))
             .children(self.compose_layer(window, colors, cx))
+            .children(self.workspace_menu(window, colors, cx))
     }
 }
 
@@ -324,6 +350,22 @@ fn main() {
         eprintln!("Unsupported Mogu test or preview options.");
         std::process::exit(2);
     };
+    // A second process may have a different active slot. Serialize the entire
+    // read/modify/write lifetime, including the final preference queue drain.
+    let _writer = if matches!(launch, Launch::Normal) {
+        match mogu_platform::Preferences::acquire_writer() {
+            Ok(lease) => Some(lease),
+            Err(error) => {
+                eprintln!(
+                    "Could not open the Mogu settings. Close other Mogu windows and retry ({:?}).",
+                    error.kind()
+                );
+                std::process::exit(1);
+            }
+        }
+    } else {
+        None
+    };
     gpui_kit::application()
         .with_assets(gpui_kit::assets::Assets)
         .with_quit_mode(QuitMode::LastWindowClosed)
@@ -332,12 +374,8 @@ fn main() {
             // Match the current UI until the language preference is loaded.
             set_locale("ko");
             Theme::sync_system_appearance(None, cx);
-            cx.on_action(|_: &Quit, cx| cx.quit());
             #[cfg(target_os = "macos")]
-            cx.bind_keys([
-                KeyBinding::new("cmd-q", Quit, None),
-                KeyBinding::new("cmd-w", Quit, None),
-            ]);
+            mac_menu::init(cx);
             let options = WindowOptions {
                 titlebar: Some(TitlebarOptions {
                     title: Some("Mogu".into()),

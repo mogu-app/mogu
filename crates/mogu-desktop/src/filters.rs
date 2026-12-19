@@ -40,17 +40,27 @@ impl Field {
         }
     }
 
-    fn options(self, board: &Board, viewer: &Named) -> Vec<Named> {
+    fn value<D>(self, issue: &mogu_core::Issue<D>) -> Option<&Named> {
+        match self {
+            Self::Team => Some(&issue.team),
+            Self::Assignee => issue.assignee.as_ref(),
+            Self::Project => issue.project.as_ref(),
+        }
+    }
+    fn options(
+        self,
+        board: &Board,
+        undated: &[mogu_core::UndatedIssue],
+        viewer: &Named,
+    ) -> Vec<Named> {
         let mut names = BTreeMap::new();
-        for issue in board.issues() {
-            let item = match self {
-                Self::Team => Some(&issue.team),
-                Self::Assignee => issue.assignee.as_ref(),
-                Self::Project => issue.project.as_ref(),
-            };
-            if let Some(item) = item {
-                names.insert(item.id.as_str(), item.name.as_str());
-            }
+        for item in board
+            .issues()
+            .iter()
+            .filter_map(|i| self.value(i))
+            .chain(undated.iter().filter_map(|i| self.value(i)))
+        {
+            names.insert(item.id.as_str(), item.name.as_str());
         }
         if self == Self::Assignee {
             names.insert(&viewer.id, &viewer.name);
@@ -256,6 +266,17 @@ impl MonthView {
         cx.notify();
     }
 
+    pub(super) fn extra_filter_count(&self) -> usize {
+        let filters = self.board.filters();
+        let mine = self
+            .board
+            .identity()
+            .is_some_and(|i| filters.is_mine(&i.viewer.id));
+        filters.teams.len()
+            + filters.projects.len()
+            + if mine { 0 } else { filters.assignees.len() }
+    }
+
     pub(super) fn scope_bar(&self, colors: Palette, cx: &mut Context<Self>) -> Div {
         let Some(account) = self.board.identity() else {
             return div();
@@ -270,13 +291,7 @@ impl MonthView {
             ("all", tr("전체 이슈", "All issues"), filters.is_all()),
         ];
         let expanded = self.filters.expanded == Some(self.board.epoch());
-        let count = filters.teams.len()
-            + filters.projects.len()
-            + if filters.is_mine(&account.viewer.id) {
-                0
-            } else {
-                filters.assignees.len()
-            };
+        let count = self.extra_filter_count();
         let title = tr("필터", "Filters");
         let label = if count > 0 {
             format!("{title} · {count}")
@@ -440,7 +455,7 @@ impl MonthView {
         let viewer = &self.board.identity().unwrap().viewer;
         let mine = field == Field::Assignee && self.board.filters().is_mine(&viewer.id);
         let rows = if open || (selected.len() == 1 && !mine) {
-            field.options(&self.board, viewer)
+            field.options(&self.board, self.schedule.rows(), viewer)
         } else {
             Vec::new()
         };
@@ -478,7 +493,7 @@ impl MonthView {
             let Some(identity) = view.board.identity() else {
                 return;
             };
-            let items = field.options(&view.board, &identity.viewer);
+            let items = field.options(&view.board, view.schedule.rows(), &identity.viewer);
             let first = items
                 .iter()
                 .position(|r| field.selected(view.board.filters()).contains(&r.id))

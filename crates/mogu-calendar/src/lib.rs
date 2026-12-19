@@ -40,10 +40,17 @@ pub fn day_rows(height: u32, count: usize) -> (usize, usize) {
 }
 
 pub const PANEL_WIDTH: u32 = 324;
-pub const MIN_CELL_WIDTH: u32 = 132;
+pub const MIN_PANEL_WIDTH: u32 = 280;
+pub const MIN_CELL_WIDTH: u32 = 48;
 
-pub fn panel_fits(width: u32, min_cell: u32) -> bool {
-    width.saturating_sub(PANEL_WIDTH) / 7 >= min_cell.max(MIN_CELL_WIDTH)
+/// Keep at least half the content area and seven compact date targets
+/// available for the calendar. The supported window starts at 640px.
+pub fn panel_max_width(width: u32) -> u32 {
+    (width / 2).min(
+        width
+            .saturating_sub(7 * MIN_CELL_WIDTH)
+            .max(MIN_PANEL_WIDTH),
+    )
 }
 
 impl Month {
@@ -134,15 +141,22 @@ mod tests {
     }
 
     #[test]
-    fn layout_reserves_space_for_overflow_and_measured_identifier_width() {
+    fn layout_reserves_space_for_overflow() {
         assert_eq!(day_rows(68, 4), (0, 4));
         assert_eq!(day_rows(119, 3), (1, 2));
         assert_eq!(day_rows(120, 3), (3, 0));
         assert_eq!(day_rows(120, 4), (2, 2));
         assert_eq!(day_rows(146, 4), (4, 0));
-        assert!(!panel_fits(1247, 132));
-        assert!(panel_fits(1248, 132));
-        assert!(!panel_fits(1248, 163));
-        assert!(panel_fits(1465, 163));
+    }
+
+    #[test]
+    fn calendar_keeps_seven_columns_at_every_supported_panel_width() {
+        assert_eq!(panel_max_width(640), 304);
+        assert_eq!(panel_max_width(1050), 525);
+        for width in 640..=3840 {
+            let max = panel_max_width(width);
+            assert!(max >= MIN_PANEL_WIDTH && max <= width / 2);
+            assert!(width - max >= 7 * MIN_CELL_WIDTH);
+        }
     }
 }

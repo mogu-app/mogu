@@ -16,6 +16,12 @@ pub(super) struct Composer {
     notice: Option<String>,
 }
 
+impl Composer {
+    pub(super) fn has_draft(&self) -> bool {
+        self.draft.is_some()
+    }
+}
+
 struct Draft {
     anchor: Point<Pixels>,
     opener: FocusHandle,
