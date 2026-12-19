@@ -3,6 +3,8 @@ use mogu_core::LoadError::{Forbidden, Network, RateLimited};
 use std::sync::Mutex;
 use ureq::{Body, http::Response};
 
+mod edits;
+
 type Reply = Result<Response<Body>, LoadError>;
 
 fn response(status: u16, body: Value) -> Reply {
@@ -252,13 +254,13 @@ fn invalid_nodes_fail_the_complete_page() {
     ] {
         let mut item = node("1", "2026-12-01");
         item[key] = bad;
-        assert_eq!(issue(&item, range()).err(), Some(InvalidResponse));
+        assert_eq!(issue(&item, Some(range())).err(), Some(InvalidResponse));
     }
     let valid = node("1", "2026-12-01");
     for key in valid.as_object().unwrap().keys() {
         let mut item = valid.clone();
         item.as_object_mut().unwrap().remove(key);
-        assert_eq!(issue(&item, range()).err(), Some(InvalidResponse));
+        assert_eq!(issue(&item, Some(range())).err(), Some(InvalidResponse));
     }
 }
 
