@@ -512,6 +512,12 @@ impl MonthView {
         cx.notify();
     }
 
+    pub(super) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.access.step = Step::Settings;
+        window.focus(&self.access.settings.close, cx);
+        cx.notify();
+    }
+
     pub(super) fn account_control(&self, colors: Palette, cx: &mut Context<Self>) -> Div {
         let label = tr("환경설정", "Settings");
         let name = self
@@ -530,11 +536,7 @@ impl MonthView {
                 .flex_none()
                 .rounded(px(GAP))
                 .hover(|s| s.bg(colors.subtle))
-                .on_click(cx.listener(|view, _, window, cx| {
-                    view.access.step = Step::Settings;
-                    window.focus(&view.access.settings.close, cx);
-                    cx.notify();
-                }))
+                .on_click(cx.listener(|view, _, window, cx| view.open_settings(window, cx)))
                 .child(
                     div()
                         .size(px(BUTTON))

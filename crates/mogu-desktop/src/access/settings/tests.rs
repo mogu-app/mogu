@@ -118,6 +118,8 @@ fn language_and_appearance_survive_restart(cx: &mut TestAppContext) {
         });
         window.render_frame(cx);
         window.click("language", cx);
+        #[cfg(target_os = "macos")]
+        assert!(cx.get_menus().unwrap().iter().any(|m| m.name == "View"));
         assert_eq!(window.find("remove-key").label(), Some("Remove saved key"));
         window.click("remove-key", cx);
         assert_eq!(window.find("cancel").focused(), Some(true));
@@ -150,6 +152,8 @@ fn language_and_appearance_survive_restart(cx: &mut TestAppContext) {
         assert_eq!(view.read(cx).accent, Accent::Lime);
         window.click("language", cx);
         assert_eq!(window.find("continue").label(), Some("연결"));
+        #[cfg(target_os = "macos")]
+        assert!(cx.get_menus().unwrap().iter().any(|m| m.name == "보기"));
     })
     .unwrap();
 }

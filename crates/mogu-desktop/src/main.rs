@@ -8,6 +8,8 @@ mod credentials;
 mod demo;
 mod filters;
 mod grid;
+#[cfg(target_os = "macos")]
+mod mac_menu;
 mod sync;
 mod theme;
 
@@ -19,8 +21,6 @@ use mogu_calendar::{Date, Datelike, KoreanHoliday, korean_holidays};
 use mogu_core::{Calendar, Navigation};
 use mogu_platform::today;
 use theme::{Accent, BUTTON, DAY, GAP, INSET, Mode, Palette, Type};
-
-gpui_kit::actions!(mogu, [Quit]);
 
 struct MonthView {
     demo: bool,
@@ -259,8 +259,14 @@ impl Render for MonthView {
             })
             .child(self.account_control(colors, cx));
 
-        Type::Body
-            .apply(div().font(theme::system_font()))
+        let calendar = Type::Body.apply(div().font(theme::system_font()));
+        #[cfg(target_os = "macos")]
+        let calendar = calendar.when(!self.compose.has_draft(), |s| {
+            s.on_action(cx.listener(|view, _: &mac_menu::OpenSettings, w, cx| {
+                view.open_settings(w, cx);
+            }))
+        });
+        calendar
             .flex()
             .flex_col()
             .size_full()
@@ -332,12 +338,8 @@ fn main() {
             // Match the current UI until the language preference is loaded.
             set_locale("ko");
             Theme::sync_system_appearance(None, cx);
-            cx.on_action(|_: &Quit, cx| cx.quit());
             #[cfg(target_os = "macos")]
-            cx.bind_keys([
-                KeyBinding::new("cmd-q", Quit, None),
-                KeyBinding::new("cmd-w", Quit, None),
-            ]);
+            mac_menu::init(cx);
             let options = WindowOptions {
                 titlebar: Some(TitlebarOptions {
                     title: Some("Mogu".into()),

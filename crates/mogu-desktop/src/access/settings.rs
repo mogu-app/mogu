@@ -82,7 +82,12 @@ impl MonthView {
             .find(|item| item.1 == prefs.accent)
             .map(|item| item.0)
             .unwrap_or_default();
-        set_locale(if prefs.language == "en" { "en" } else { "ko" });
+        let language = if prefs.language == "en" { "en" } else { "ko" };
+        if &*locale() != language {
+            set_locale(language);
+            #[cfg(target_os = "macos")]
+            crate::mac_menu::set_menus(cx);
+        }
         self.access.key.update(cx, |input, cx| {
             input.set_placeholder(tr("개인 API 키", "Personal API Key"), window, cx);
         });
