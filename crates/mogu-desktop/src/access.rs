@@ -43,6 +43,7 @@ pub(super) struct Access {
     scroll: ScrollHandle,
     scope_read: FocusHandle,
     scope_edit: FocusHandle,
+    scope_info: FocusHandle,
     advanced: FocusHandle,
     personal: FocusHandle,
     remove: FocusHandle,
@@ -127,10 +128,12 @@ impl Access {
         };
         let scope_read = scope_focus();
         let scope_edit = scope_focus();
+        let scope_info = scope_focus();
         Self {
             scroll,
             scope_read,
             scope_edit,
+            scope_info,
             id,
             browser: oauth::Browser::default(),
             advanced,

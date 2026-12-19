@@ -78,6 +78,7 @@ pub(super) struct Browser {
     cancel: Option<Box<dyn FnOnce() + Send>>,
     pub advanced: bool,
     pub(super) initial_edit: bool,
+    pub(super) scope_details: bool,
     pub personal: bool,
     pub blocked: bool,
     recovering_store: bool,
@@ -201,6 +202,7 @@ impl MonthView {
 
     pub(super) fn show_advanced(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.access.scroll.set_offset(point(px(0.), px(0.)));
+        self.access.browser.scope_details = false;
         self.access.browser.advanced = true;
         self.access.browser.personal = false;
         let id = self.client_id().unwrap_or_default();
@@ -240,6 +242,7 @@ impl MonthView {
             return;
         };
 
+        self.access.browser.scope_details = false;
         // An accepted scope change invalidates the in-flight read binding.
         // Replace this read after the outcome, including on cancellation.
         self.request_lifetime = None;
@@ -433,6 +436,12 @@ impl MonthView {
     }
 
     pub(super) fn access_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.access.browser.scope_details && self.access.step == Step::Form {
+            self.access.browser.scope_details = false;
+            window.focus(&self.access.scope_info, cx);
+            cx.notify();
+            return;
+        }
         match self.access.step {
             Step::Waiting => {
                 self.access.cancel_browser();

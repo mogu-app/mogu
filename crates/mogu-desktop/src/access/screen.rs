@@ -134,15 +134,29 @@ impl MonthView {
 
     fn scope_picker(&self, colors: Palette, cx: &mut Context<Self>) -> Div {
         let a = &self.access;
-        let read = tr(
-            "읽기(read) 권한만 요청해요. 편집은 나중에 켤 수 있어요.",
-            "Only read access is requested. You can enable editing later.",
-        );
+        let expanded = a.browser.scope_details;
+        let read = tr("이슈와 마감일을 확인해요.", "View issues and due dates.");
         let edit = tr(
-            "Mogu는 이슈 생성과 상태 변경에만 쓰기 권한을 써요. Linear의 read,issues:create 권한에는 이슈 조회·수정, 첨부 생성, 파일 업로드, 구독·해제도 포함돼요.",
-            "Mogu only creates issues and changes their status. Linear’s read,issues:create also allows reading and updating issues, adding attachments, file uploads, and subscribing or unsubscribing.",
+            "이슈를 만들고 상태를 바꿀 수 있어요.",
+            "Create issues and change their status.",
         );
         let description = if a.browser.initial_edit { edit } else { read };
+        let info = tr("권한 안내", "Permissions");
+        let details = if a.browser.initial_edit {
+            tr(
+                "Linear의 read,issues:create에는 일반 이슈 수정, 첨부 생성, 파일 업로드, 구독·해제도 포함돼요. Mogu는 이슈 생성과 상태 변경에만 쓰기 권한을 사용해요.",
+                "Linear’s read,issues:create also allows updating issues, adding attachments, file uploads, and subscribing or unsubscribing. Mogu only creates issues and changes their status.",
+            )
+        } else {
+            tr(
+                "읽기 권한(read)만 요청해요. 편집은 나중에 켤 수 있어요.",
+                "Only read access is requested. You can enable editing later.",
+            )
+        };
+        let privacy = tr(
+            "표시 기간의 이슈는 기기에서 필터링하고, 인증 정보는 OS 보안 저장소에 보관해요.",
+            "Mogu filters issues for the visible dates on this device and keeps credentials in the OS secure store.",
+        );
         let option = |id: &'static str, label: &'static str, focus: &FocusHandle, editing: bool| {
             let selected = a.browser.initial_edit == editing;
             control(id, label, focus, colors)
@@ -216,12 +230,64 @@ impl MonthView {
             .child(
                 Type::Caption
                     .apply(div())
-                    .id("scope-description")
-                    .test_support()
-                    .aria_label(description)
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(4.))
                     .text_color(colors.muted)
-                    .child(description),
+                    .child(
+                        div()
+                            .id("scope-description")
+                            .test_support()
+                            .aria_label(description)
+                            .min_w_0()
+                            .child(description),
+                    )
+                    .child(
+                        control("scope-info", info, &a.scope_info, colors)
+                            .flex_none()
+                            .aria_expanded(expanded)
+                            .rounded(px(6.))
+                            .hover(|s| s.bg(colors.subtle).text_color(colors.text))
+                            .on_click(cx.listener(|v, _, w, cx| {
+                                v.access.browser.scope_details = !v.access.browser.scope_details;
+                                w.focus(&v.access.scope_info, cx);
+                                cx.notify();
+                            }))
+                            .child(
+                                div().flex().items_center().gap(px(3.)).child(info).child(
+                                    Icon::new(if expanded {
+                                        IconName::ChevronUp
+                                    } else {
+                                        IconName::ChevronDown
+                                    })
+                                    .size(px(13.)),
+                                ),
+                            ),
+                    ),
             )
+            .when(expanded, |s| {
+                s.child(
+                    Type::Caption
+                        .apply(div())
+                        .id("scope-details")
+                        .test_support()
+                        .aria_label(details)
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.))
+                        .p(px(12.))
+                        .rounded(px(8.))
+                        .bg(colors.subtle)
+                        .text_color(colors.muted)
+                        .child(div().text_color(colors.text).child(details))
+                        .child(div().child(privacy))
+                        .child(div().child(tr(
+                            "Mogu는 Linear와 연동하는 독립 캘린더입니다.",
+                            "Mogu is an independent calendar for Linear.",
+                        ))),
+                )
+            })
     }
 
     pub(crate) fn access_screen(
@@ -269,7 +335,7 @@ impl MonthView {
                 "기기에 저장한 연결 정보와 개인 키, 불러온 이슈를 삭제합니다. Linear 이슈는 유지됩니다.",
                 "Removes saved connections, personal keys and loaded issues from this device. Linear issues stay unchanged.",
             ),
-            _ if busy || (choose_scope && advanced) => "",
+            _ if busy || choose_scope => "",
             _ if form && a.browser_session() => tr(
                 "저장된 권한으로 계정 확인을 다시 시도하거나 연결을 해제하세요.",
                 "Retry account verification with the saved grant or disconnect.",
@@ -306,7 +372,14 @@ impl MonthView {
             control(id, label, focus, colors)
                 .rounded(px(GAP))
                 .hover(|s| s.bg(colors.subtle))
-                .child(Type::Button.apply(div()).p(px(4.)).child(label))
+                .text_color(colors.muted)
+                .child(
+                    Type::Caption
+                        .apply(div())
+                        .px(px(3.))
+                        .py(px(2.))
+                        .child(label),
+                )
         };
         let cancel = if consent {
             tr("조회로 돌아가기", "Return to calendar")
@@ -340,6 +413,7 @@ impl MonthView {
                         v.access.scroll.set_offset(point(px(0.), px(0.)));
                         v.access.browser.advanced = false;
                         v.access.browser.initial_edit = false;
+                        v.access.browser.scope_details = false;
                         v.access.browser.personal = true;
                         v.access.error = None;
                         v.access.key.update(cx, |i, cx| i.focus(w, cx));
@@ -347,6 +421,7 @@ impl MonthView {
                     })),
                 )
             })
+            .when(choose_scope && !advanced, |s| s.child(div().flex_1()))
             .when(form, |s| {
                 s.child(
                     link("language", tr("English", "한국어"), &a.change_language).on_click(
@@ -388,7 +463,7 @@ impl MonthView {
             .my_auto()
             .flex_col()
             .w_full()
-            .max_w(px(if compact { 432. } else { 368. }))
+            .max_w(px(if compact { 432. } else { 352. }))
             .gap(px(if compact { 8. } else { 12. }))
             .child(
                 svg()
@@ -396,9 +471,9 @@ impl MonthView {
                         "../../../../logo/svg/mogu-logo-horizontal-black.svg"
                     ))
                     .text_color(colors.logo)
-                    .w(px(108.))
-                    .h(px(34.))
-                    .mb(px(if compact { 0. } else { 14. })),
+                    .w(px(96.))
+                    .h(px(30.))
+                    .mb(px(if compact { 0. } else { 20. })),
             )
             .child(
                 Type::Month
@@ -406,6 +481,9 @@ impl MonthView {
                     .id("access-heading")
                     .test_support()
                     .aria_label(heading)
+                    .when(choose_scope && !compact, |s| {
+                        s.mb(px(12.)).text_size(px(28.))
+                    })
                     .child(heading),
             )
             .when(!copy.is_empty(), |s| {
@@ -478,19 +556,29 @@ impl MonthView {
                                 view.start_browser(window, cx);
                             }
                         }))
-                        .child(button_face(label, None, colors).h(px(44.))),
+                        .when(choose_scope, |s| s.mx(px(-4.)).mt(px(2.)))
+                        .child(button_face(label, None, colors).h(px(44.)).when(
+                            choose_scope,
+                            |s| {
+                                s.border_color(colors.accent.fill)
+                                    .hover(|s| s.opacity(0.88))
+                            },
+                        )),
                 )
             })
-            .when(form || consent && !a.browser_session(), |s| {
-                s.child(
-                    Type::Caption
-                        .apply(div())
-                        .text_color(colors.muted)
-                        .child(div().child(privacy)),
-                )
-            })
+            .when(
+                !choose_scope && (form || consent && !a.browser_session()),
+                |s| {
+                    s.child(
+                        Type::Caption
+                            .apply(div())
+                            .text_color(colors.muted)
+                            .child(div().child(privacy)),
+                    )
+                },
+            )
             .child(links)
-            .when(!leaving && !busy, |s| {
+            .when(!choose_scope && !leaving && !busy, |s| {
                 s.child(
                     Type::Caption
                         .apply(div())
