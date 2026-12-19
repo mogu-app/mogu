@@ -5,6 +5,7 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
+mogu-oauth = { path = "../mogu-oauth" }
 chrono = { workspace = true, features = ["clock"] }
 mogu-core.workspace = true
 serde.workspace = true
@@ -13,3 +14,11 @@ tempfile.workspace = true
 url.workspace = true
 dirs = "6"
 open = "5"
+zeroize.workspace = true
+
+[target.'cfg(not(windows))'.dependencies]
+keyring = { version = "3.6.3", features = ["apple-native"] }
+
+[target.'cfg(windows)'.dependencies]
+keyring-core = "1.1"
+windows-native-keyring-store = { version = "1.1", default-features = false }
