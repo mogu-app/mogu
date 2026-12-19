@@ -8,6 +8,7 @@ publish.workspace = true
 test-support = []
 
 [dependencies]
+mogu-oauth = { path = "../mogu-oauth" }
 chrono.workspace = true
 mogu-calendar.workspace = true
 mogu-core.workspace = true

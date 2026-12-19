@@ -14,6 +14,7 @@ use zeroize::Zeroizing;
 
 use crate::transport::{Transport, http};
 mod edit;
+mod session;
 pub use edit::EditError;
 
 const IDENTITY: &str = "query Identity { viewer { id name } organization { id name } }";
@@ -40,9 +41,10 @@ pub enum OAuthAccess {
     Issues,
 }
 
-/// The credential and its grant are fixed for the lifetime of a connection.
+/// The account and grant are fixed even when a session rotates its tokens.
 pub struct LinearClient {
     key: Zeroizing<String>,
+    session: Option<session::Binding>,
     grant: Option<OAuthAccess>,
     disconnected: AtomicBool,
     account: OnceLock<Identity>,
@@ -59,6 +61,7 @@ impl LinearClient {
         Self {
             key: Zeroizing::new("fixture".into()),
             grant: None,
+            session: None,
             disconnected: AtomicBool::new(false),
             account: OnceLock::new(),
             send: Box::new(move |request| {
@@ -76,6 +79,7 @@ impl LinearClient {
         Self {
             key,
             grant: None,
+            session: None,
             disconnected: AtomicBool::new(false),
             account: OnceLock::new(),
             send: http(),
@@ -190,15 +194,24 @@ impl LinearClient {
         if self.disconnected.load(Ordering::Acquire) {
             return Err(Unauthorized);
         }
-        if !query.trim_start().starts_with("query ") && !self.can_edit() {
+        let read = query.trim_start().starts_with("query ");
+        if !read && !self.can_edit() {
             return Err(LoadError::Forbidden);
         }
-        crate::transport::execute(
-            &self.send,
-            &self.key,
-            self.grant.is_some(),
-            json!({"query":query,"variables":variables}),
-        )
+        let payload = json!({"query":query,"variables":variables});
+        if let Some(binding) = &self.session {
+            return binding.execute(self, payload, read);
+        }
+        let result =
+            crate::transport::execute(&self.send, &self.key, self.grant.is_some(), payload);
+        if self.disconnected.load(Ordering::Acquire) {
+            return Err(if read {
+                LoadError::Forbidden
+            } else {
+                InvalidResponse
+            });
+        }
+        result
     }
 }
 
