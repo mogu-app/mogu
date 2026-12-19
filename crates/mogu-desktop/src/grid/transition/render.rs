@@ -124,7 +124,7 @@ impl Transition {
                 .child(
                     deferred(
                         anchored()
-                            .offset(point(px(0.), px(36.)))
+                            .offset(point(px(0.), px(4.)))
                             .snap_to_window_with_margin(px(GAP))
                             .child(menu.render(viewport, colors, cx)),
                     )

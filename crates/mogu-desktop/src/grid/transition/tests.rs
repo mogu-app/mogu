@@ -147,7 +147,8 @@ fn keyboard_cancel_outside_click_and_same_state_never_write(cx: &mut TestAppCont
         w.press("space", cx);
     });
     f.run(cx, |w, cx| {
-        assert!(w.find("state-menu").bounds().top() >= w.find("panel-state").bounds().bottom());
+        let gap = w.find("state-menu").bounds().top() - w.find("panel-state").bounds().bottom();
+        assert!((px(0.)..=px(8.)).contains(&gap), "Status menu gap: {gap:?}");
         w.press("escape", cx);
         assert_eq!(w.find("panel-state").focused(), Some(true));
         w.press("enter", cx);
