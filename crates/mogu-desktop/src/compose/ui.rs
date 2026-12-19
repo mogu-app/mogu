@@ -1,5 +1,6 @@
 use super::*;
 use gpui_kit::assets::IconName as Glyph;
+use std::collections::HashMap;
 
 const CLOSE: usize = 4;
 const DETAILS: usize = 5;
@@ -35,6 +36,80 @@ impl Field {
             Self::Assignee => Glyph::UserRound,
             Self::State => Glyph::CircleDashed,
             Self::Project => Glyph::Folder,
+        }
+    }
+}
+
+// Keep the distinguishing part visible even when a long name is truncated.
+// The tooltip and accessible name always include the full ID for duplicates.
+struct ChoiceLabel<'a> {
+    name: &'a str,
+    full: String,
+    marker: Option<String>,
+}
+
+impl<'a> ChoiceLabel<'a> {
+    fn render(self) -> Div {
+        div()
+            .flex()
+            .items_center()
+            .flex_1()
+            .min_w_0()
+            .gap(px(4.))
+            .child(div().min_w_0().truncate().child(self.name.to_owned()))
+            .when_some(self.marker, |row, marker| {
+                row.child(Type::Caption.apply(div()).flex_none().child(marker))
+            })
+    }
+}
+
+fn short_id(id: &str) -> &str {
+    let start = id.char_indices().rev().nth(4).map_or(0, |(start, _)| start);
+    &id[start..]
+}
+
+#[derive(Default)]
+struct Duplicates<'a> {
+    names: HashMap<&'a str, usize>,
+    endings: HashMap<(&'a str, &'a str), usize>,
+}
+
+impl<'a> Duplicates<'a> {
+    fn in_rows(rows: &[(Option<&'a str>, &'a str)]) -> Self {
+        let mut counts = Self::default();
+        for &(id, name) in rows {
+            *counts.names.entry(name).or_default() += 1;
+            if let Some(id) = id {
+                *counts.endings.entry((name, short_id(id))).or_default() += 1;
+            }
+        }
+        counts
+    }
+
+    fn label(&self, index: usize, (id, name): (Option<&str>, &'a str)) -> ChoiceLabel<'a> {
+        if let Some(id) = id
+            && self.names[name] > 1
+        {
+            let end = short_id(id);
+            // If the shortened IDs collide, use the same list position on
+            // the menu and button. Selection and submission still use IDs.
+            let marker = if self.endings[&(name, end)] > 1 {
+                format!("#{}", index + 1)
+            } else if end == id {
+                id.to_owned()
+            } else {
+                format!("…{end}")
+            };
+            return ChoiceLabel {
+                name,
+                full: format!("{name} · {id}"),
+                marker: Some(marker),
+            };
+        }
+        ChoiceLabel {
+            name,
+            full: name.to_owned(),
+            marker: None,
         }
     }
 }
@@ -87,9 +162,13 @@ impl Draft {
             .position(|(id, _)| *id == self.selected(field))
             .unwrap_or(0);
         let value = if self.selected(field).is_some() {
-            rows[cursor].1
+            Duplicates::in_rows(&rows).label(cursor, rows[cursor])
         } else {
-            field.empty()
+            ChoiceLabel {
+                name: field.empty(),
+                full: field.empty().to_owned(),
+                marker: None,
+            }
         };
         let enabled = !self.locked()
             && if field == Field::Team {
@@ -97,7 +176,7 @@ impl Draft {
             } else {
                 self.options.is_some()
             };
-        let name = format!("{} · {value}", field.label());
+        let name = format!("{} · {}", field.label(), value.full);
         let button = control(
             ("compose-field", field as usize),
             name.clone(),
@@ -134,7 +213,7 @@ impl Draft {
                 }))
         })
         .child(Icon::new(field.icon()).size(px(15.)))
-        .child(div().flex_1().min_w_0().truncate().child(value.to_owned()))
+        .child(value.render())
         .child(Icon::new(IconName::ChevronDown).size(px(14.)));
         div()
             .flex()
@@ -176,6 +255,7 @@ impl Draft {
     fn menu_view(&self, menu: &Menu, c: Palette, cx: &mut Context<MonthView>) -> Div {
         let field = menu.field;
         let rows = self.choices(field);
+        let duplicates = Duplicates::in_rows(&rows);
         div()
             .flex()
             .flex_col()
@@ -202,12 +282,15 @@ impl Draft {
                     .track_scroll(&menu.scroll)
                     .min_h_0()
                     .max_h(px(260.))
-                    .children(rows.into_iter().enumerate().map(|(i, (id, label))| {
+                    .children(rows.into_iter().enumerate().map(|(i, (id, name))| {
+                        let label = duplicates.label(i, (id, name));
+                        let tooltip = label.full.clone();
                         div()
                             .id(("compose-option", i))
                             .test_support()
                             .role(Role::Button)
-                            .aria_label(label.to_owned())
+                            .aria_label(label.full.clone())
+                            .tooltip(move |w, cx| Tooltip::new(tooltip.clone()).build(w, cx))
                             .aria_selected(id == self.selected(field))
                             .flex()
                             .items_center()
@@ -220,7 +303,7 @@ impl Draft {
                                 s.bg(c.accent.fill).text_color(c.accent.foreground)
                             })
                             .on_click(cx.listener(move |v, _, w, cx| v.choose(Some(i), w, cx)))
-                            .child(div().flex_1().truncate().child(label.to_owned()))
+                            .child(label.render())
                             .when(id == self.selected(field), |s| {
                                 s.child(Icon::new(IconName::Check).size(px(15.)))
                             })
@@ -635,5 +718,37 @@ impl MonthView {
                 )
                 .into_any_element(),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Duplicates;
+
+    #[test]
+    fn compact_markers_distinguish_matching_id_endings_and_reserved_labels() {
+        let rows = [
+            (None, "None"),
+            (Some("project-1-same"), "None"),
+            (Some("project-2-same"), "None"),
+            (Some("project-3-other"), "None"),
+            (Some("project-4-other"), "Unique"),
+        ];
+        let counts = Duplicates::in_rows(&rows);
+        let markers: Vec<_> = rows
+            .into_iter()
+            .enumerate()
+            .map(|(i, row)| counts.label(i, row).marker)
+            .collect();
+        assert_eq!(
+            markers,
+            [
+                None,
+                Some("#2".into()),
+                Some("#3".into()),
+                Some("…other".into()),
+                None
+            ]
+        );
     }
 }

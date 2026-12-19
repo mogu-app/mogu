@@ -59,20 +59,31 @@ impl Session {
                     if log.fail_read {
                         return Err(LoadError::Network);
                     }
-                    data["teams"] = page(json!([{"id":"a","name":"A"},{"id":"b","name":"B"}]));
+                    data["teams"] = page(json!([
+                        {"id":"a","name":"A"},{"id":"b","name":"A"},
+                        {"id":"c","name":"B"},{"id":"z","name":"A"}
+                    ]));
                 }
                 "Members" => {
-                    owner["members"] = page(if team == "a" {
-                        json!([{"id":"me","name":"Viewer"}])
+                    owner["members"] = page(if team == "a" || team == "z" {
+                        json!([{"id":"me","name":"Viewer"},{"id":"other","name":"Viewer"}])
                     } else {
                         json!([])
                     })
                 }
                 "States" => {
-                    owner["states"] =
-                        page(json!([{"id":"todo","name":"Todo","type":"unstarted","position":0}]))
+                    owner["states"] = page(json!([
+                        {"id":"todo","name":"Todo","type":"unstarted","position":0},
+                        {"id":"next","name":"Todo","type":"unstarted","position":1}
+                    ]))
                 }
-                "Projects" => owner["projects"] = page(json!([{"id":"p","name":"Project"}])),
+                "Projects" => {
+                    owner["projects"] = page(json!([
+                        {"id":"p","name":"Project"},
+                        {"id":"project-1-same","name":"Project"},
+                        {"id":"project-2-same","name":"Project"}
+                    ]))
+                }
                 "CreateIssue" => {
                     log.writes.push(body["variables"]["input"].clone());
                     if log.fail_write {
@@ -80,7 +91,7 @@ impl Session {
                     }
                     data["issueCreate"] = json!({"success":true,"issue":{
                         "id":"one","identifier":"TEST-1","title":"한글","dueDate":"2026-12-08",
-                        "team":{"id":"a","name":"A"},"state":{"id":"todo","name":"Todo"},
+                        "team":{"id":body["variables"]["input"]["teamId"],"name":"A"},"state":{"id":"todo","name":"Todo"},
                         "assignee":null,"project":{"id":"p","name":"Project"},"url":"https://linear.app/test/issue/TEST-1"
                     }});
                 }
@@ -287,5 +298,57 @@ fn quick_form_requires_explicit_submit_even_after_composition(cx: &mut TestAppCo
         assert_eq!(log.writes.len(), 1);
         assert_eq!(log.writes[0]["assigneeId"], "me");
         assert!(log.writes[0].get("stateId").is_none());
+    });
+}
+
+#[gpui_kit::test]
+fn duplicate_names_show_ids_and_submit_the_selected_records(cx: &mut TestAppContext) {
+    let app = Session::new(cx);
+    app.run(cx, |_, w, cx| open_date(w, cx));
+    app.run(cx, |v, w, cx| {
+        let input = v.read(cx).compose.draft.as_ref().unwrap().title.clone();
+        input.update(cx, |input, cx| input.set_value("한글", w, cx));
+        w.click(("compose-field", 0usize), cx);
+        for (index, name) in ["A · a", "A · b", "A · z", "B"].into_iter().enumerate() {
+            assert_eq!(w.find(("compose-option", index)).label().unwrap(), name);
+        }
+        w.click(("compose-option", 2usize), cx);
+    });
+    app.run(cx, |_, w, cx| {
+        let field = |i: usize| ("compose-field", i);
+        let row = |i: usize| ("compose-option", i);
+        assert_eq!(w.find(field(0)).label().unwrap(), "팀 · A · z");
+        assert_eq!(w.find(field(1)).label().unwrap(), "담당자 · Viewer · me");
+        for (i, first, second) in [
+            (1, "Viewer · me", "Viewer · other"),
+            (2, "Todo · todo", "Todo · next"),
+        ] {
+            w.click(field(i), cx);
+            assert_eq!(w.find(row(1)).label().unwrap(), first);
+            assert_eq!(w.find(row(2)).label().unwrap(), second);
+            w.click(row(2), cx);
+            assert!(w.find(field(i)).label().unwrap().ends_with(second));
+        }
+        w.click("compose-details", cx);
+        assert_eq!(w.find(field(1)).label().unwrap(), "담당자 · Viewer · other");
+        assert_eq!(w.find(field(2)).label().unwrap(), "상태 · Todo · next");
+        w.click(field(3), cx);
+        assert_eq!(w.find(row(2)).label().unwrap(), "Project · project-1-same");
+        assert_eq!(w.find(row(3)).label().unwrap(), "Project · project-2-same");
+        w.click(row(3), cx);
+        assert_eq!(
+            w.find(field(3)).label().unwrap(),
+            "프로젝트 · Project · project-2-same"
+        );
+        w.click("compose-submit", cx);
+    });
+    app.run(cx, |v, _, cx| {
+        assert!(v.read(cx).compose.draft.is_none());
+        let log = app.traffic.lock().unwrap();
+        let expected = json!({
+            "title":"한글","dueDate":"2026-12-08","teamId":"z",
+            "assigneeId":"other","stateId":"next","projectId":"project-2-same"
+        });
+        assert_eq!(log.writes, vec![expected]);
     });
 }
