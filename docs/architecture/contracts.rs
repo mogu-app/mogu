@@ -106,12 +106,20 @@ fn overflow() {
     }
 }
 #[test]
-fn panel_threshold() {
-    let split = |width: u32, cell: u32| width >= 324 + cell * 7;
-    assert!(!split(1247, 132));
-    assert!(split(1248, 132));
-    assert!(!split(1248, 163));
-    assert!(split(1465, 163));
+fn panel_keeps_seven_columns() {
+    // Mirror mogu_calendar::panel_max_width for supported widths.
+    let max_width = |width: u32| (width / 2).min(width.saturating_sub(7 * 48).max(280));
+    assert_eq!(max_width(640), 304);
+    assert_eq!(max_width(1050), 525);
+    for width in 640..=3840 {
+        let max = max_width(width);
+        assert!(max >= 280);
+        assert!(max <= width / 2);
+        assert!(width - max >= 7 * 48);
+    }
+    let displayed = |width, requested: u32| requested.clamp(280, max_width(width));
+    assert_eq!(displayed(640, 324), 304);
+    assert_eq!(displayed(1050, 324), 324);
 }
 #[test]
 fn only_complete_latest_snapshot() {
