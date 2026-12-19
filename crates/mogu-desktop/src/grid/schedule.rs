@@ -33,6 +33,7 @@ pub(crate) struct Schedule {
     english: bool,
     scroll: UniformListScrollHandle,
     buttons: HashMap<String, FocusHandle>,
+    focused: Option<(usize, Pixels)>,
     saving: bool,
     undo: Option<Issue>,
     feedback: Option<Result<(), EditError>>,
@@ -77,6 +78,13 @@ impl Schedule {
             }
     }
 
+    pub(in crate::grid) fn has_focus(&self, w: &Window, cx: &App) -> bool {
+        self.search
+            .as_ref()
+            .is_some_and(|input| input.focus_handle(cx).is_focused(w))
+            || self.buttons.values().any(|f| f.is_focused(w))
+    }
+
     fn retain_buttons(&mut self) {
         let ids: HashSet<_> = self.rows.iter().map(|i| i.id.as_str()).collect();
         self.buttons.retain(|id, _| ids.contains(id.as_str()));
@@ -99,6 +107,11 @@ impl MonthView {
                 client: self.access.client.as_ref().map(Arc::downgrade),
                 ..Default::default()
             };
+        }
+        // Reopen with a fresh read, but do not reload while switching dates or
+        // inspecting an issue from the same panel.
+        if self.grid.panel.is_none() {
+            self.schedule.load = Load::Idle;
         }
         if !self.queue_visible() {
             return;
@@ -145,7 +158,7 @@ impl MonthView {
         });
         cx.spawn_in(window, async move |view, cx| {
             let (result, active) = pending.await;
-            let _ = view.update_in(cx, |view, _, cx| {
+            let _ = view.update_in(cx, |view, window, cx| {
                 let Load::Reading(request) = &view.schedule.load else {
                     return;
                 };
@@ -154,6 +167,14 @@ impl MonthView {
                         .schedule
                         .matches(view.board.epoch(), view.access.client.as_ref())
                 {
+                    return;
+                }
+                if view.access.changing_grant() {
+                    view.schedule.load = Load::Idle;
+                    return;
+                }
+                if matches!(result, Err(LoadError::Unauthorized)) {
+                    view.expire_connection(LoadError::Unauthorized, window, cx);
                     return;
                 }
                 view.schedule.matched = None;
@@ -191,7 +212,13 @@ impl MonthView {
                 .is_some_and(|client| client.can_edit())
     }
 
-    fn assign(&mut self, id: &str, day: Date, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn assign(
+        &mut self,
+        id: &str,
+        day: Date,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if !self.queue_visible()
             || !self.calendar.month.range().contains(day)
             || !matches!(self.schedule.load, Load::Ready)
@@ -209,6 +236,15 @@ impl MonthView {
         self.save_due(Change::Assign(row.clone(), day), window, cx);
     }
 
+    pub(super) fn undo_due(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !cx.has_active_drag()
+            && let Some(issue) = self.schedule.undo.clone()
+        {
+            window.focus(&self.refresh_focus, cx);
+            self.save_due(Change::Clear(issue), window, cx);
+        }
+    }
+
     fn save_due(&mut self, change: Change, window: &mut Window, cx: &mut Context<Self>) {
         let epoch = self.board.epoch();
         if self.schedule.saving
@@ -223,6 +259,7 @@ impl MonthView {
             return;
         }
         self.schedule.saving = true;
+        let undoing = matches!(change, Change::Clear(_));
         if self.demo {
             let result = match change {
                 Change::Assign(row, date) => {
@@ -235,7 +272,7 @@ impl MonthView {
                     Saved::Cleared(demo::dated(row, ()))
                 }
             };
-            self.saved_due(Ok(result), window, cx);
+            self.saved_due(Ok(result), undoing, window, cx);
             return;
         }
         let client = self.access.client.clone().expect("editable connection");
@@ -261,7 +298,7 @@ impl MonthView {
                     && view.schedule.matches(epoch, view.access.client.as_ref())
                     && view.schedule.saving
                 {
-                    view.saved_due(result, window, cx);
+                    view.saved_due(result, undoing, window, cx);
                 }
             });
         })
@@ -272,9 +309,20 @@ impl MonthView {
     fn saved_due(
         &mut self,
         result: Result<Saved, EditError>,
+        undoing: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.access.changing_grant() {
+            self.schedule.saving = false;
+            self.schedule.invalidate();
+            return;
+        }
+        if matches!(result, Err(EditError::Rejected(LoadError::Unauthorized))) {
+            self.expire_connection(LoadError::Unauthorized, window, cx);
+            return;
+        }
+        let visible = self.queue_visible();
         let s = &mut self.schedule;
         s.saving = false;
         s.matched = None;
@@ -291,6 +339,7 @@ impl MonthView {
                 if s.buttons
                     .remove(&issue.id)
                     .is_some_and(|h| h.is_focused(window))
+                    && visible
                     && let Some(search) = &s.search
                 {
                     window.focus(&search.focus_handle(cx), cx);
@@ -310,7 +359,9 @@ impl MonthView {
             Err(err) => {
                 if refresh {
                     s.invalidate();
-                    s.undo = None;
+                    if undoing {
+                        s.undo = None;
+                    }
                 }
                 Err(err)
             }

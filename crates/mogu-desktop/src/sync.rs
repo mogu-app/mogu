@@ -179,10 +179,23 @@ impl MonthView {
         }
         self.request_lifetime = None;
         if let Some(error @ (LoadError::Unauthorized | LoadError::Forbidden)) = self.board.error() {
-            self.board.begin_session();
-            self.access.expire(error, window, cx);
-            self.calendar.selected = None;
+            self.expire_connection(error, window, cx);
+            return;
         }
+        self.grid_changed(window, cx);
+        cx.notify();
+    }
+
+    pub(crate) fn expire_connection(
+        &mut self,
+        error: LoadError,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.request_lifetime = None;
+        self.board.begin_session();
+        self.access.expire(error, window, cx);
+        self.calendar.selected = None;
         self.grid_changed(window, cx);
         cx.notify();
     }

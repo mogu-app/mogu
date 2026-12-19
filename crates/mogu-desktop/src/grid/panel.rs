@@ -483,7 +483,7 @@ impl MonthView {
                         .when(!collapsed, |s| {
                             s.child(split.handle(self.grid.handle("panel-split", cx), colors, cx))
                         })
-                        .child(self.undated_list(colors, window, cx)),
+                        .child(self.undated_list(colors, split.height, window, cx)),
                 )
             })
     }

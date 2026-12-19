@@ -40,15 +40,32 @@ impl MonthView {
                     "Save not confirmed. Check the due date in Linear.",
                 )
                 .into(),
+                Err(EditError::Rejected(LoadError::Forbidden)) => tr(
+                    "이 이슈의 마감일을 바꿀 권한이 없어요.",
+                    "You cannot edit the due date on this issue.",
+                )
+                .into(),
                 Err(EditError::Rejected(e)) => explanation(Failure::Linear(e)),
             }
         };
-        let undo = tr("실행 취소", "Undo");
+        let undo = s.undo.as_ref().filter(|_| !s.saving).map(|i| {
+            let label = tr("실행 취소", "Undo");
+            if matches!(s.feedback, Some(Err(_))) {
+                format!("{} · {} · {label}", i.identifier, i.due_date)
+            } else {
+                label.to_owned()
+            }
+        });
         let hide = tr("닫기", "Dismiss");
         Some(
             Type::Caption
                 .apply(div())
                 .id("schedule-notice")
+                .role(if matches!(s.feedback, Some(Err(_))) && !s.saving {
+                    Role::Alert
+                } else {
+                    Role::Status
+                })
                 .test_support()
                 .aria_label(message.clone())
                 .flex()
@@ -60,11 +77,11 @@ impl MonthView {
                 .px(px(12.))
                 .h(px(36.))
                 .child(div().min_w_0().truncate().child(message))
-                .when(!s.saving && s.undo.is_some(), |row| {
+                .when_some(undo, |row, undo| {
                     row.child(
                         control(
                             "schedule-undo",
-                            undo,
+                            undo.clone(),
                             &self.grid.handle("panel-schedule-undo", cx),
                             colors,
                         )
@@ -74,10 +91,7 @@ impl MonthView {
                         .hover(|s| s.bg(colors.divider))
                         .child(undo)
                         .on_click(cx.listener(|view, _, w, cx| {
-                            if let Some(issue) = view.schedule.undo.clone() {
-                                w.focus(&view.refresh_focus, cx);
-                                view.save_due(Change::Clear(issue), w, cx);
-                            }
+                            view.undo_due(w, cx);
                         })),
                     )
                 })

@@ -1,6 +1,8 @@
 use super::*;
 use std::{cell::Cell, rc::Rc};
 
+const ROW_HEIGHT: Pixels = px(58.);
+
 pub(super) struct Matches {
     filters: mogu_core::Filters,
     query: String,
@@ -28,6 +30,7 @@ impl DragIssue {
 
 struct Preview {
     drag: DragIssue,
+    offset: Point<Pixels>,
     issue: UndatedIssue,
     colors: Palette,
 }
@@ -45,6 +48,13 @@ fn short_date(day: Date) -> String {
 impl Render for Preview {
     fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let c = self.colors;
+        let cursor = window.mouse_position();
+        // GPUI anchors at the original grip. Keep the smaller card in the
+        // window even after grabbing the far edge of a widened panel.
+        let left = (cursor.x + px(12.))
+            .min(window.viewport_size().width - px(220.))
+            .max(px(0.));
+        let top = (cursor.y - px(78.)).max(px(0.));
         let target = self
             .drag
             .target
@@ -52,6 +62,11 @@ impl Render for Preview {
             .filter(|target| target.position == window.mouse_position());
         Type::Body
             .apply(div())
+            .id("schedule-preview")
+            .test_support()
+            .relative()
+            .left(self.offset.x + left - cursor.x)
+            .top(self.offset.y + top - cursor.y)
             .flex()
             .flex_col()
             .gap(px(4.))
@@ -168,15 +183,60 @@ impl MonthView {
         indices
     }
 
+    fn sync_queue_focus(
+        &mut self,
+        rows: &[usize],
+        height: Pixels,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let s = &mut self.schedule;
+        let Some((id, _)) = s.buttons.iter().find(|(_, f)| f.is_focused(window)) else {
+            s.focused = None;
+            return;
+        };
+        let index = rows.iter().position(|&i| &s.rows[i].id == id);
+        if let Some(n) = index
+            && matches!(s.load, Load::Ready)
+            && !self.grid.split.collapsed
+        {
+            if s.focused != Some((n, height)) {
+                s.focused = Some((n, height));
+                s.scroll.scroll_to_item(n, ScrollStrategy::Nearest);
+                return;
+            }
+            let state = s.scroll.0.borrow();
+            let Some(size) = state.last_item_size else {
+                return;
+            };
+            let h = ROW_HEIGHT;
+            let center = state.base_handle.offset().y + h * (n as f32 + 0.5);
+            if center >= px(0.) && center < size.item.height {
+                return;
+            }
+        }
+        // A removed or manually scrolled-off row cannot receive the next key.
+        s.focused = None;
+        if !self.grid.split.collapsed
+            && let Some(search) = &s.search
+        {
+            window.focus(&search.focus_handle(cx), cx);
+        } else {
+            window.focus(&self.grid.handle("panel-undated-toggle", cx), cx);
+        }
+    }
+
     pub(in crate::grid) fn undated_list(
         &mut self,
         colors: Palette,
-        _window: &mut Window,
+        height: Pixels,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let collapsed = self.grid.split.collapsed;
         let title = tr("마감일 미지정", "No due date");
         let rows = self.matching_rows(cx);
+        self.sync_queue_focus(&rows, height, window, cx);
         let toggle = control(
             "undated-toggle",
             title,
@@ -346,7 +406,7 @@ impl MonthView {
         };
         let hint = format!(
             "{} {} · {} · {} · {label}",
-            row.identifier,
+            meta,
             row.title,
             row.state,
             short_date(day)
@@ -370,10 +430,11 @@ impl MonthView {
                 let issue = row.clone();
                 s.cursor(CursorStyle::OpenHand).child(grip(colors)).on_drag(
                     drag,
-                    move |drag, _, w, cx| {
+                    move |drag, offset, w, cx| {
                         w.focus(&handle, cx);
                         cx.new(|_| Preview {
                             drag: drag.clone(),
+                            offset,
                             issue: issue.clone(),
                             colors,
                         })
@@ -451,11 +512,13 @@ impl MonthView {
         }))
         .when(!saving, |s| {
             s.on_click(cx.listener(move |view, _, w, cx| {
-                view.assign(&id, day, w, cx);
+                if !cx.has_active_drag() {
+                    view.assign(&id, day, w, cx);
+                }
             }))
         });
         div()
-            .h(px(58.))
+            .h(ROW_HEIGHT)
             .px(px(10.))
             .py(px(2.))
             .child(

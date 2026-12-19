@@ -8,7 +8,7 @@ const MODES: [(&str, &str); 4] = [
     ("en", "light"),
     ("en", "dark"),
 ];
-const SCENES: usize = 6;
+const SCENES: usize = 8;
 
 impl MonthView {
     pub(crate) fn check_calendar(window: &mut Window, cx: &mut Context<Self>, probe: bool) {
@@ -75,9 +75,20 @@ impl MonthView {
             2 => {
                 assert_eq!(self.board.on_day(day).len(), 4);
                 assert!(self.grid.focus.contains_key("list-APP-3"));
-                self.enter_day(day, more.into(), Some("APP-3".into()), window, cx);
+                assert_eq!(self.schedule.rows().len(), 4);
+                self.assign("APP-18", day, window, cx);
             }
             3 => {
+                assert_eq!(self.board.on_day(day).len(), 5);
+                assert_eq!(self.schedule.rows().len(), 3);
+                self.undo_due(window, cx);
+            }
+            4 => {
+                assert_eq!(self.board.on_day(day).len(), 4);
+                assert_eq!(self.schedule.rows().len(), 4);
+                self.enter_day(day, more.into(), Some("APP-3".into()), window, cx);
+            }
+            5 => {
                 assert!(self.grid.focus.contains_key("panel-source"));
                 assert_eq!(
                     self.grid.panel.as_ref().unwrap().detail.as_deref(),
@@ -87,12 +98,12 @@ impl MonthView {
                 let request = self.board.request(self.calendar.month.range()).unwrap();
                 self.receive(request, Err(LoadError::Network), window, cx);
             }
-            4 => {
+            6 => {
                 assert_eq!(self.board.error(), Some(LoadError::Network));
                 assert_eq!(count, 5);
                 self.navigate(Navigation::Next, window, cx);
             }
-            5 => {
+            7 => {
                 assert_eq!(self.calendar.month.first().month(), 1);
                 assert_eq!(count, 1);
                 self.navigate(Navigation::Next, window, cx);

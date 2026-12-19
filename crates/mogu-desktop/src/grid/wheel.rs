@@ -154,7 +154,8 @@ impl MonthView {
                 .focus
                 .values()
                 .chain(&self.day_focus)
-                .any(|f| f.is_focused(window));
+                .any(|f| f.is_focused(window))
+                || self.schedule.has_focus(window, cx);
             let target = match action {
                 Navigation::Previous => month.previous(),
                 Navigation::Next => month.next(),

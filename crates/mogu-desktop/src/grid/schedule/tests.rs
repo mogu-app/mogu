@@ -22,6 +22,8 @@ struct Server {
     reads: usize,
     uncertain: bool,
     fail_read: bool,
+    check_error: Option<LoadError>,
+    expired: bool,
 }
 
 struct Fixture {
@@ -56,11 +58,17 @@ impl Fixture {
             if change {
                 data["issueUpdate"] = json!({"success":true,"issue":issue});
             } else if query.starts_with("query CurrentDueDate") {
+                if let Some(error) = db.check_error {
+                    return Err(error);
+                }
                 data["issue"] = issue;
             } else if !query.starts_with("query Identity") {
                 let undated = query.starts_with("query Undated");
                 if undated {
                     db.reads += 1;
+                    if db.expired {
+                        return Err(LoadError::Unauthorized);
+                    }
                     if db.fail_read {
                         return Err(LoadError::Network);
                     }
@@ -177,6 +185,21 @@ fn escape_then_release_outside_drop_and_occluded_dates_never_write(cx: &mut Test
         );
         w.render_frame(cx);
         assert_eq!(w.find("drag-date").label(), Some("2026-12-23"));
+        let left = w.find(day(20).num_days_from_ce()).bounds().left_center();
+        w.dispatch_event(
+            MouseMoveEvent {
+                position: left,
+                pressed_button: Some(button),
+                ..Default::default()
+            }
+            .to_platform_input(),
+            cx,
+        );
+        w.render_frame(cx);
+        let preview = w.find("schedule-preview").bounds();
+        assert!(preview.left() >= px(0.) && preview.right() < w.viewport_size().width);
+        w.press("enter", cx);
+        w.press("space", cx);
         w.press("escape", cx);
         assert!(!cx.has_active_drag());
         w.dispatch_event(
@@ -406,4 +429,66 @@ fn adjacent_date_and_existing_issue_rows_are_drop_targets(cx: &mut TestAppContex
             assert_eq!(f.view.read(cx).calendar.selected, Some(day(21)));
         });
     }
+}
+
+#[gpui_kit::test]
+fn expired_list_or_save_drops_connection_but_issue_denial_preserves_it(cx: &mut TestAppContext) {
+    for read in [true, false] {
+        let f = Fixture::new(cx, OAuthAccess::Issues);
+        f.server.lock().unwrap().check_error = Some(LoadError::Forbidden);
+        f.run(cx, |w, cx| w.click("assign-APP-18", cx));
+        f.run(cx, |w, cx| {
+            assert!(f.view.read(cx).access.connected());
+            f.server.lock().unwrap().check_error = Some(LoadError::Unauthorized);
+            f.server.lock().unwrap().expired = true;
+            w.click(if read { "refresh" } else { "assign-APP-18" }, cx);
+        });
+        f.run(cx, |_, cx| {
+            let v = f.view.read(cx);
+            assert!(v.access.client.is_none() && v.board.identity().is_none());
+            assert!(v.schedule.search.is_none() && v.schedule.rows.is_empty());
+            assert!(v.schedule.undo.is_none());
+            assert!(f.server.lock().unwrap().writes.is_empty());
+        });
+    }
+}
+
+#[gpui_kit::test]
+fn second_failure_names_the_previous_undo_target(cx: &mut TestAppContext) {
+    let f = Fixture::new(cx, OAuthAccess::Issues);
+    f.run(cx, |w, cx| w.click("assign-APP-18", cx));
+    for err in [EditError::Rejected(LoadError::Network), EditError::Conflict] {
+        f.run(cx, |w, cx| {
+            f.view
+                .update(cx, |v, cx| v.saved_due(Err(err), false, w, cx));
+            w.render_frame(cx);
+            let button = w.find("schedule-undo");
+            let label = button.label().unwrap();
+            assert!(label.contains("APP-18") && label.contains("2026-12-21"));
+        });
+    }
+    assert_eq!(f.server.lock().unwrap().writes.len(), 1);
+}
+
+#[gpui_kit::test]
+fn closing_refreshes_on_reopen_and_wheel_returns_focus_to_the_calendar(cx: &mut TestAppContext) {
+    let f = Fixture::new(cx, OAuthAccess::Issues);
+    f.run(cx, |w, cx| {
+        w.click("panel-close", cx);
+        f.server.lock().unwrap().due = Some("2026-12-26".into());
+        w.click(day(22).num_days_from_ce(), cx);
+    });
+    f.run(cx, |w, cx| {
+        assert!(w.try_find("undated-empty").is_some());
+        assert_eq!(f.server.lock().unwrap().reads, 2);
+        w.click("undated-search", cx);
+        w.scroll(
+            "calendar-scroll",
+            gpui_kit::ScrollDelta::Lines(gpui_kit::point(0., -1.)),
+            cx,
+        );
+        let view = f.view.read(cx);
+        assert!(view.grid.panel.is_none());
+        assert!(view.day_focus.iter().any(|h| h.is_focused(w)));
+    });
 }

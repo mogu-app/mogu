@@ -577,7 +577,14 @@ impl MonthView {
             .size_full()
             .overflow_hidden()
             .capture_key_down(|event, window, cx| {
-                if event.keystroke.key == "escape" && cx.stop_active_drag(window) {
+                if cx.has_active_drag() {
+                    match event.keystroke.key.as_str() {
+                        "escape" => {
+                            cx.stop_active_drag(window);
+                        }
+                        "enter" | "space" => {}
+                        _ => return,
+                    }
                     cx.stop_propagation();
                 }
             })
