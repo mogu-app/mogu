@@ -242,9 +242,16 @@ impl MonthView {
                 .is_some_and(|m| !m.query.is_empty())
         {
             if is_english(&locale()) {
-                format!("{count} {}", if count == 1 { "match" } else { "matches" })
+                format!(
+                    "{count} {}",
+                    if count == 1 {
+                        "search result"
+                    } else {
+                        "search results"
+                    }
+                )
             } else {
-                format!("검색 {count}건")
+                format!("검색 결과 {count}건")
             }
         } else {
             count.to_string()

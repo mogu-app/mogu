@@ -352,9 +352,9 @@ fn search_filters_scroll_and_collapse_survive_day_changes(cx: &mut TestAppContex
             assert_eq!(w.try_find("undated-APP-18").is_some(), expected);
             if query == "xyz" || query == "app-18" {
                 let summary = if expected {
-                    "검색 1건"
+                    "검색 결과 1건"
                 } else {
-                    "검색 0건"
+                    "검색 결과 0건"
                 };
                 w.click("undated-toggle", cx);
                 w.click("panel-next-day", cx);
@@ -487,6 +487,9 @@ fn second_failure_names_the_previous_undo_target(cx: &mut TestAppContext) {
             let button = w.find("schedule-undo");
             let label = button.label().unwrap();
             assert!(label.contains("APP-18") && label.contains("2026. 12. 21.(월)"));
+            assert!(w.find("schedule-target").bounds().right() <= button.bounds().left());
+            w.click("schedule-target", cx);
+            assert!(!f.view.read(cx).schedule.saving);
         });
     }
     assert_eq!(f.server.lock().unwrap().writes.len(), 1);
@@ -622,6 +625,9 @@ fn schedule_notice_preserves_grid_and_undo_after_close(cx: &mut TestAppContext) 
         w.click("panel-close", cx);
         assert!(w.try_find("day-panel").is_none());
         let closed = w.find("calendar-scroll").bounds();
+        w.click("schedule-target", cx);
+        assert!(!f.view.read(cx).schedule.saving);
+        assert!(w.try_find("day-panel").is_none());
         w.click("schedule-undo", cx);
         assert_eq!(w.find("calendar-scroll").bounds(), closed);
     });
@@ -629,4 +635,61 @@ fn schedule_notice_preserves_grid_and_undo_after_close(cx: &mut TestAppContext) 
         f.server.lock().unwrap().writes,
         vec![json!("2026-12-21"), Value::Null]
     );
+}
+
+#[gpui_kit::test]
+fn narrow_panel_keeps_new_issue_below_the_heading_in_both_languages(cx: &mut TestAppContext) {
+    // Kit shares the locale across test threads.
+    if std::env::var_os("MOGU_PANEL_LANG_TEST").is_none() {
+        assert!(
+            std::process::Command::new(std::env::current_exe().unwrap())
+                .env("MOGU_PANEL_LANG_TEST", "1")
+                .arg("narrow_panel_keeps_new_issue_below_the_heading_in_both_languages")
+                .status()
+                .unwrap()
+                .success()
+        );
+        return;
+    }
+    let f = Fixture::new(cx, OAuthAccess::Issues);
+    for (language, label, date) in [
+        ("ko", "새 이슈", "2027. 01. 01.(금)"),
+        ("en", "New issue", "Fri, Jan 1, 2027"),
+    ] {
+        for height in [730., 440.] {
+            cx.simulate_window_resize(f.handle, size(px(640.), px(height)));
+            f.run(cx, |w, cx| {
+                set_locale(language);
+                f.view.update(cx, |v, cx| {
+                    v.grid.panel_width = Some(px(280.));
+                    v.enter_day(
+                        Date::from_ymd_opt(2027, 1, 1).unwrap(),
+                        String::new(),
+                        None,
+                        w,
+                        cx,
+                    );
+                });
+                w.render_frame(cx);
+                let panel = w.find("day-panel").bounds();
+                assert_eq!(panel.size.width, px(280.));
+                let heading = w.find("panel-date").bounds();
+                assert_eq!(w.find("panel-date").label(), Some(date));
+                assert_eq!(w.find("panel-new").label(), Some(label));
+                let new = w.find("panel-new").bounds();
+                let next = w.find("panel-next-day").bounds();
+                let close = w.find("panel-close").bounds();
+                assert_eq!(next.center().y, heading.center().y);
+                assert!(heading.right() <= w.find("panel-previous-day").bounds().left());
+                assert!(close.right() <= panel.right());
+                if height == 730. {
+                    assert!(new.top() >= close.bottom());
+                    assert!(new.size.width > px(40.));
+                } else {
+                    assert_eq!(new.center().y, heading.center().y);
+                    assert!(next.right() <= new.left() && new.right() <= close.left());
+                }
+            });
+        }
+    }
 }

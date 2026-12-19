@@ -1,5 +1,31 @@
 use super::*;
 
+pub(super) fn list_date(date: Date, month_year: i32, narrow: bool, language: &str) -> String {
+    let other_year = date.year() != month_year;
+    if is_english(language) {
+        let pattern = match (narrow, other_year) {
+            (true, true) => "%a, %b %-d, %Y",
+            (true, false) => "%a, %b %-d",
+            (false, true) => "%A, %b %-d, %Y",
+            (false, false) => "%A, %b %-d",
+        };
+        return date.format(pattern).to_string();
+    }
+    let weekday =
+        ["일", "월", "화", "수", "목", "금", "토"][date.weekday().num_days_from_sunday() as usize];
+    let prefix = if other_year {
+        format!("{}년 ", date.year())
+    } else {
+        String::new()
+    };
+    let suffix = if narrow {
+        format!("({weekday})")
+    } else {
+        format!(" {weekday}요일")
+    };
+    format!("{prefix}{}월 {}일{suffix}", date.month(), date.day())
+}
+
 impl MonthView {
     fn step_day(
         &mut self,
@@ -56,6 +82,7 @@ impl MonthView {
     fn new_issue(
         &mut self,
         date: Date,
+        compact: bool,
         colors: Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
@@ -79,11 +106,12 @@ impl MonthView {
                 }
             }))
             .child(Icon::new(IconName::Plus).size(px(16.)))
+            .when(!compact, |s| s.child(label))
     }
 
     pub(super) fn panel_header(
         &mut self,
-        detail: bool,
+        width: Pixels,
         compact: bool,
         colors: Palette,
         cx: &mut Context<Self>,
@@ -91,10 +119,11 @@ impl MonthView {
         let panel = self.grid.panel.as_ref().unwrap();
         let date = panel.date;
         let via_list = panel.via_list;
-        let label = crate::date_label(date, &locale());
+        let detail = panel.detail.is_some();
+        let narrow = compact || width < px(320.);
         let connected = self.access.client.is_some();
         let close = self.grid.handle("panel-close", cx);
-        div()
+        let top = div()
             .flex()
             .items_center()
             .flex_none()
@@ -122,23 +151,31 @@ impl MonthView {
                     .child(list),
                 )
             })
-            .child(
-                Type::Button
-                    .apply(div())
-                    .id("panel-date")
-                    .test_support()
-                    .aria_label(label.clone())
-                    .flex_1()
-                    .min_w_0()
-                    .ml(px(4.))
-                    .text_size(px(13.))
-                    .whitespace_nowrap()
-                    .child(label),
-            )
+            .when(detail, |s| s.child(div().flex_1()))
             .when(!detail, |s| {
-                s.child(self.step_day(date, false, colors, cx))
-                    .child(self.step_day(date, true, colors, cx))
-                    .when(connected, |s| s.child(self.new_issue(date, colors, cx)))
+                s.child(
+                    Type::Button
+                        .apply(div())
+                        .id("panel-date")
+                        .test_support()
+                        .aria_label(crate::date_label(date, &locale()))
+                        .flex_1()
+                        .min_w_0()
+                        .ml(px(4.))
+                        .text_size(px(if narrow { 13. } else { 15. }))
+                        .whitespace_nowrap()
+                        .child(list_date(
+                            date,
+                            self.calendar.month.first().year(),
+                            narrow,
+                            &locale(),
+                        )),
+                )
+                .child(self.step_day(date, false, colors, cx))
+                .child(self.step_day(date, true, colors, cx))
+                .when(compact && connected, |s| {
+                    s.child(self.new_issue(date, true, colors, cx))
+                })
             })
             .child(
                 control("panel-close", tr("닫기", "Close"), &close, colors)
@@ -148,6 +185,17 @@ impl MonthView {
                     .hover(|s| s.bg(colors.subtle))
                     .on_click(cx.listener(|view, _, window, cx| view.close_panel(window, cx)))
                     .child(Icon::new(IconName::Close).size(px(16.))),
-            )
+            );
+        if detail || compact || !connected {
+            return top;
+        }
+        div().flex_none().child(top).child(
+            div()
+                .flex()
+                .items_center()
+                .h(px(40.))
+                .pl(px(10.))
+                .child(self.new_issue(date, false, colors, cx)),
+        )
     }
 }

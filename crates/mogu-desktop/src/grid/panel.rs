@@ -326,7 +326,9 @@ impl MonthView {
             return div().into_any_element();
         };
 
+        let date = crate::date_label(issue.due_date, &locale());
         let fields = [
+            ("due", tr("마감일", "Due date"), date.as_str()),
             (
                 "assignee",
                 tr("담당자", "Assignee"),
@@ -452,7 +454,7 @@ impl MonthView {
             .grid
             .split
             .layout(area.height - self.schedule_notice_height());
-        let header = self.panel_header(detail, split.compact, colors, cx);
+        let header = self.panel_header(layout.width, split.compact, colors, cx);
         div()
             .id("day-panel")
             .on_key_down(cx.listener(|view, event, window, cx| view.state_key(event, window, cx)))

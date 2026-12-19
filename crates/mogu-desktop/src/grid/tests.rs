@@ -115,9 +115,13 @@ fn panel_drag_keeps_selection_and_respects_the_seven_column_limit(cx: &mut TestA
         w.hover("calendar-scroll", cx);
         assert_eq!(width(w), px(280.));
         assert_visible(w, "day-panel", "panel-close");
-        let date = w.find("panel-date").bounds();
-        assert!(w.find("panel-back").bounds().right() <= date.left());
-        assert!(date.right() <= w.find("panel-close").bounds().left());
+        assert!(w.try_find("panel-date").is_none());
+        assert!(w.find("panel-back").bounds().right() <= w.find("panel-close").bounds().left());
+        assert!(
+            w.find("issue-detail")
+                .bounds()
+                .contains(&w.find("detail-due").bounds().center())
+        );
         w.double_click("panel-resize", cx);
         assert_eq!(width(w), px(324.));
         assert_eq!(view.read(cx).calendar.selected, Some(day()));
@@ -270,7 +274,7 @@ fn resize_and_follow_refresh(cx: &mut TestAppContext) {
             assert_eq!(panel.size.width, px(panel_width));
             assert_eq!(view.read(cx).grid.scroll.max_offset().x, px(0.));
             assert_eq!(w.find("panel-close").focused(), Some(true));
-            assert_eq!(w.find("panel-date").label().unwrap(), "2026. 12. 31.(목)");
+            assert_eq!(w.find("detail-due").label().unwrap(), "2026. 12. 31.(목)");
         })
         .unwrap();
     }
@@ -291,7 +295,7 @@ fn resize_and_follow_refresh(cx: &mut TestAppContext) {
                     && q.background.as_solid() == Some(adjacent.into()))
         );
         w.click("issue-APP-5", cx);
-        assert_eq!(w.find("panel-date").label().unwrap(), "2027. 01. 01.(금)");
+        assert_eq!(w.find("detail-due").label().unwrap(), "2027. 01. 01.(금)");
         view.update(cx, |v, cx| {
             let mut rows = demo::issues();
             rows.last_mut().unwrap().due_date = day();
@@ -299,7 +303,7 @@ fn resize_and_follow_refresh(cx: &mut TestAppContext) {
             v.receive(key, Ok(rows), w, cx);
         });
         w.render_frame(cx);
-        assert_eq!(w.find("panel-date").label().unwrap(), "2026. 12. 24.(목)");
+        assert_eq!(w.find("detail-due").label().unwrap(), "2026. 12. 24.(목)");
         assert_eq!(view.read(cx).calendar.selected, Some(day()));
         w.click("next", cx);
         assert!(view.read(cx).grid.panel.is_none());

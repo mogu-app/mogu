@@ -108,30 +108,45 @@ impl MonthView {
                         .when_some(target, |row, (id, date)| {
                             let description = format!("{id} · {date} · {label}");
                             row.child(
-                                control(
-                                    "schedule-undo",
-                                    description.clone(),
-                                    &self.grid.handle("panel-schedule-undo", cx),
-                                    colors,
-                                )
-                                .tooltip(move |w, cx| {
-                                    Tooltip::new(description.clone()).build(w, cx)
-                                })
-                                .rounded(px(6.))
-                                .p(px(2.))
-                                .flex()
-                                .items_center()
-                                .gap(px(6.))
-                                .hover(|s| s.bg(colors.divider))
-                                .child(div().min_w_0().truncate().child(id))
-                                .child(div().flex_none().child(date))
-                                .child(div().flex_1())
-                                .child(div().flex_none().font_weight(FontWeight::BOLD).child(label))
-                                .on_click(cx.listener(
-                                    |view, _, w, cx| {
-                                        view.undo_due(w, cx);
-                                    },
-                                )),
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(4.))
+                                    .child(
+                                        div()
+                                            .id("schedule-target")
+                                            .test_support()
+                                            .aria_label(format!("{id} · {date}"))
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(4.))
+                                            .flex_1()
+                                            .min_w_0()
+                                            .child(div().min_w_0().truncate().child(id))
+                                            .child(div().flex_none().child(date)),
+                                    )
+                                    .child(
+                                        control(
+                                            "schedule-undo",
+                                            description.clone(),
+                                            &self.grid.handle("panel-schedule-undo", cx),
+                                            colors,
+                                        )
+                                        .tooltip(move |w, cx| {
+                                            Tooltip::new(description.clone()).build(w, cx)
+                                        })
+                                        .rounded(px(6.))
+                                        .p(px(2.))
+                                        .flex_none()
+                                        .hover(|s| s.bg(colors.divider))
+                                        .font_weight(FontWeight::BOLD)
+                                        .child(label)
+                                        .on_click(
+                                            cx.listener(|view, _, w, cx| {
+                                                view.undo_due(w, cx);
+                                            }),
+                                        ),
+                                    ),
                             )
                         }),
                 )

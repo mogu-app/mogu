@@ -60,7 +60,8 @@ fn split_survives_empty_day_navigation_detail_and_resize(cx: &mut TestAppContext
             assert!(w.find("list-API-1").label().unwrap().contains("유나"));
             w.click("list-API-1", cx);
             assert_eq!(w.find("panel-back").label(), Some("목록"));
-            assert!(w.try_find("detail-due").is_none());
+            assert!(w.try_find("panel-date").is_none());
+            assert_eq!(w.find("detail-due").label(), Some("2026. 12. 24.(목)"));
             assert!(w.try_find("panel-undated").is_none());
             assert!(w.try_find("panel-split").is_none());
             w.press("escape", cx);
@@ -128,6 +129,22 @@ fn split_survives_empty_day_navigation_detail_and_resize(cx: &mut TestAppContext
         w.click("panel-close", cx);
         w.click("issue-API-1", cx);
         assert!(w.try_find("panel-back").is_none());
+        assert!(w.try_find("panel-date").is_none());
+        assert_eq!(w.find("detail-due").label(), Some("Thu, Dec 24, 2026"));
     })
     .unwrap();
+}
+
+#[test]
+fn day_heading_abbreviates_weekdays_and_names_adjacent_years() {
+    use super::header::list_date;
+
+    let day = Date::from_ymd_opt(2026, 12, 23).unwrap();
+    assert_eq!(list_date(day, 2026, false, "ko"), "12월 23일 수요일");
+    assert_eq!(list_date(day, 2026, false, "en"), "Wednesday, Dec 23");
+    assert_eq!(list_date(day, 2026, true, "ko"), "12월 23일(수)");
+    assert_eq!(list_date(day, 2026, true, "en"), "Wed, Dec 23");
+    let first = Date::from_ymd_opt(2027, 1, 1).unwrap();
+    assert_eq!(list_date(first, 2026, true, "ko"), "2027년 1월 1일(금)");
+    assert_eq!(list_date(first, 2026, true, "en"), "Fri, Jan 1, 2027");
 }
