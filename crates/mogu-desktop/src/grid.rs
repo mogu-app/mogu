@@ -422,7 +422,9 @@ impl MonthView {
                 }
                 keys.insert(key.clone());
                 let row = self.grid.issue_row(date, issue, hidden, key, colors, cx);
-                let hint = issue.filter(|_| handle.is_focused(window));
+                // Returning focus after a pointer click must not open a keyboard hint.
+                let hint =
+                    issue.filter(|_| window.last_input_was_keyboard() && handle.is_focused(window));
                 items.push(row.when_some(hint, |row, i| {
                     row.child(deferred(
                         anchored()

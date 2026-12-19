@@ -108,6 +108,40 @@ fn unreadable_preferences_block_sign_in_and_saving_until_retry(cx: &mut TestAppC
 }
 
 #[gpui_kit::test]
+fn identical_display_names_have_the_same_disambiguator_in_the_picker_and_confirm(
+    cx: &mut TestAppContext,
+) {
+    let (_, app, second) = connected(cx);
+    second.0.lock().unwrap().workspace.as_mut().unwrap().name = demo::identity().workspace.name;
+    begin(&app, cx);
+    second.answer(cx, Ok(()));
+    app.click(cx, "workspace-switch");
+    let target = app.run(cx, |_, w, cx| {
+        let first = w
+            .find(("workspace-option", 0usize))
+            .label()
+            .unwrap()
+            .to_owned();
+        let second = w
+            .find(("workspace-option", 1usize))
+            .label()
+            .unwrap()
+            .to_owned();
+        assert_ne!(first, second);
+        w.press("escape", cx);
+        second
+    });
+    app.click(cx, "account");
+    app.click(cx, "disconnect");
+    app.run(cx, |_, w, cx| {
+        assert_eq!(w.find("disconnect-target").label(), Some(target.as_str()));
+        w.click("cancel", cx);
+        assert_eq!(w.find("disconnect").focused(), Some(true));
+    });
+    assert!(second.0.lock().unwrap().grant.is_some());
+}
+
+#[gpui_kit::test]
 fn workspace_switch_restores_only_its_filters_and_access(cx: &mut TestAppContext) {
     let (device, app, second) = connected(cx);
     app.december(cx);
@@ -145,6 +179,21 @@ fn workspace_switch_restores_only_its_filters_and_access(cx: &mut TestAppContext
     switch(&restored, cx, 0);
     switch(&restored, cx, 1);
     restored.click(cx, "account");
+    restored.click(cx, "disconnect");
+    restored.run(cx, |view, w, cx| {
+        let v = view.read(cx);
+        let who = v.board.identity().unwrap();
+        let target = w.find("disconnect-target");
+        let target = target.label().unwrap();
+        assert!(target.contains("Orchard") && target.contains(&who.viewer.name));
+        assert!(!target.contains("Mogu Demo"));
+        w.press("escape", cx);
+        assert_eq!(w.find("disconnect").focused(), Some(true));
+        assert_eq!(
+            view.read(cx).board.identity().unwrap().workspace.id,
+            "orchard"
+        );
+    });
     restored.click(cx, "disconnect");
     restored.click(cx, "continue");
     assert!(second.0.lock().unwrap().grant.is_none());

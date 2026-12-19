@@ -36,6 +36,22 @@ fn open(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<MonthView>) {
 }
 
 #[gpui_kit::test]
+fn pointer_close_restores_focus_without_the_keyboard_status_hint(cx: &mut TestAppContext) {
+    let (handle, _) = open(cx);
+    cx.update_window(handle, |_, w, cx| {
+        w.click("issue-API-1", cx);
+        w.click("panel-close", cx);
+        assert_eq!(w.find("issue-API-1").focused(), Some(true));
+        assert!(w.try_find("focused-status").is_none());
+        w.press("enter", cx);
+        w.press("escape", cx);
+        assert_eq!(w.find("issue-API-1").focused(), Some(true));
+        assert!(w.try_find("focused-status").is_some());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn overflow_list_and_keyboard_restore(cx: &mut TestAppContext) {
     let (handle, view) = open(cx);
     let top = cx

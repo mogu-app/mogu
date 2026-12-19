@@ -476,7 +476,9 @@ impl MonthView {
     }
 
     pub(super) fn access_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.access.browser.scope_details && self.access.step == Step::Form {
+        if self.access.browser.scope_details
+            && matches!(self.access.step, Step::Form | Step::Consent)
+        {
             self.access.browser.scope_details = false;
             window.focus(&self.access.scope_info, cx);
             cx.notify();
