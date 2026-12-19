@@ -56,6 +56,15 @@ fn month_heading(date: Date, language: &str) -> (String, String) {
     (title, label)
 }
 
+fn date_label(date: Date, language: &str) -> String {
+    if is_english(language) {
+        return date.format("%a, %b %-d, %Y").to_string();
+    }
+    let weekday =
+        ["일", "월", "화", "수", "목", "금", "토"][date.weekday().num_days_from_sunday() as usize];
+    format!("{}({weekday})", date.format("%Y. %m. %d."))
+}
+
 fn holiday_label(date: Date, language: &str) -> Option<SharedString> {
     use KoreanHoliday::*;
     korean_holidays(date)

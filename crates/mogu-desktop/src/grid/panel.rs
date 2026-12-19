@@ -291,13 +291,7 @@ impl MonthView {
         else {
             return div().into_any_element();
         };
-        let date = if is_english(&locale()) {
-            issue.due_date.format("%a, %b %-d, %Y").to_string()
-        } else {
-            let weekday = ["일", "월", "화", "수", "목", "금", "토"]
-                [issue.due_date.weekday().num_days_from_sunday() as usize];
-            format!("{} ({weekday})", issue.due_date.format("%Y년 %-m월 %-d일"))
-        };
+        let date = crate::date_label(issue.due_date, &locale());
         let fields = [
             ("due", tr("마감일", "Due date"), date.as_str()),
             (

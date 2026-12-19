@@ -1,9 +1,21 @@
-use super::{Accent, BUTTON, DAY, Date, Datelike, Mode, MonthView, month_heading, today};
+use super::{
+    Accent, BUTTON, DAY, Date, Datelike, Mode, MonthView, date_label, month_heading, today,
+};
 use gpui_kit::StatefulInteractiveElement;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{
     AnyWindowHandle, AppContext, Entity, Quad, TestAppContext, WindowOptions, px, size,
 };
+
+#[test]
+fn display_dates_keep_their_year_and_calendar_day() {
+    let date = Date::from_ymd_opt(2026, 12, 23).unwrap();
+    assert_eq!(date_label(date, "ko-KR"), "2026. 12. 23.(수)");
+    assert_eq!(date_label(date, "en-US"), "Wed, Dec 23, 2026");
+    let next = Date::from_ymd_opt(2027, 1, 1).unwrap();
+    assert_eq!(date_label(next, "ko"), "2027. 01. 01.(금)");
+    assert_eq!(date_label(next, "en"), "Fri, Jan 1, 2027");
+}
 
 const ACCENTS: [Accent; 6] = [
     Accent::ButterYellow,
