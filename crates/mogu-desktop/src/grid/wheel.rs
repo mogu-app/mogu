@@ -127,6 +127,12 @@ impl MonthView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // Beyond the panel's width limit, the drag can continue over the calendar.
+        if cx.has_active_drag() {
+            self.grid.wheel = Wheel::Idle;
+            cx.stop_propagation();
+            return;
+        }
         let action =
             self.grid
                 .wheel
