@@ -2,6 +2,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod access;
+mod compose;
 mod connection;
 mod credentials;
 mod demo;
@@ -29,6 +30,7 @@ struct MonthView {
     access: access::Access,
     local: sync::LocalSettings,
     filters: filters::FilterBar,
+    compose: compose::Composer,
     grid: grid::Grid,
     refresh_focus: FocusHandle,
     recover_focus: FocusHandle,
@@ -141,6 +143,7 @@ impl MonthView {
             access: access::Access::new(window, cx),
             local: sync::LocalSettings::default(),
             filters: filters::FilterBar::new(cx),
+            compose: compose::Composer::default(),
             grid: grid::Grid::default(),
             refresh_focus: cx.focus_handle().tab_stop(true),
             recover_focus: cx.focus_handle().tab_stop(true),
@@ -212,6 +215,7 @@ impl Render for MonthView {
             });
         }
         let colors = self.mode.resolve(window.appearance(), self.accent);
+        self.sync_composer();
         if !self.access.connected() {
             return self.access_screen(window, colors, cx);
         }
@@ -279,6 +283,7 @@ impl Render for MonthView {
                 .child(self.status(colors, cx))
             })
             .child(self.render_grid(window, colors, cx))
+            .children(self.compose_layer(window, colors, cx))
     }
 }
 
