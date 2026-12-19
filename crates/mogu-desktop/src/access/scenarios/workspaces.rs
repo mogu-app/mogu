@@ -108,6 +108,34 @@ fn unreadable_preferences_block_sign_in_and_saving_until_retry(cx: &mut TestAppC
 }
 
 #[gpui_kit::test]
+fn disconnect_identifies_a_long_workspace_at_minimum_size(cx: &mut TestAppContext) {
+    let (_device, app, second) = connected(cx);
+    let name = "Studio · 달력과 접근성 디자인을 담당하는 팀 · Workspace 2";
+    second.0.lock().unwrap().workspace.as_mut().unwrap().name = name.into();
+    begin(&app, cx);
+    second.answer(cx, Ok(()));
+    app.run(cx, |_, w, _| w.activate_window());
+    cx.simulate_window_resize(app.handle, size(px(640.), px(440.)));
+    cx.simulate_window_scale_factor_change(app.handle, 2.);
+    app.click(cx, "account");
+    app.run(cx, |v, w, cx| {
+        w.focus(&v.read(cx).access.settings.disconnect.clone(), cx)
+    });
+    app.click(cx, "disconnect");
+    app.run(cx, |view, w, cx| {
+        let target = w.find("disconnect-target");
+        assert!(target.label().unwrap().contains(name));
+        assert!(target.bounds().left() >= px(0.) && target.bounds().right() <= px(640.));
+        assert!(target.bounds().top() >= px(0.));
+        assert!(w.find("cancel").bounds().bottom() <= px(440.));
+        assert_eq!(w.find("cancel").focused(), Some(true));
+        w.press("escape", cx);
+        assert_eq!(view.read(cx).board.identity().unwrap().workspace.name, name);
+        assert_eq!(w.find("disconnect").focused(), Some(true));
+    });
+}
+
+#[gpui_kit::test]
 fn identical_display_names_have_the_same_disambiguator_in_the_picker_and_confirm(
     cx: &mut TestAppContext,
 ) {
