@@ -524,12 +524,6 @@ impl MonthView {
             .size_full()
             .p(px(theme::DAY_PADDING))
             .border_2()
-            .when(selected, |s| {
-                s.bg(Rgba {
-                    a: 0.06,
-                    ..colors.accent.fill
-                })
-            })
             .border_color(if selected {
                 colors.accent.stroke
             } else {
@@ -564,6 +558,10 @@ impl MonthView {
             colors,
         )
         .aria_selected(selected)
+        // Hover replaces the tint so the two backgrounds never stack behind text.
+        .when(current && selected, |s| {
+            s.bg(colors.accent.fill.alpha(0.06))
+        })
         .when(!current, |s| s.bg(colors.adjacent))
         .hover(|s| {
             s.bg(if current {
