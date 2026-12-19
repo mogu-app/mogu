@@ -13,6 +13,7 @@ gpui-kit.workspace = true
 mogu-calendar.workspace = true
 mogu-core.workspace = true
 mogu-linear.workspace = true
+mogu-oauth = { path = "../mogu-oauth" }
 mogu-platform.workspace = true
 zeroize.workspace = true
 serde.workspace = true
