@@ -121,6 +121,109 @@ fn preview(c: Palette) -> Div {
 }
 
 impl MonthView {
+    fn select_initial_scope(&mut self, edit: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.access.browser.initial_edit = edit;
+        let focus = if edit {
+            &self.access.scope_edit
+        } else {
+            &self.access.scope_read
+        };
+        window.focus(focus, cx);
+        cx.notify();
+    }
+
+    fn scope_picker(&self, colors: Palette, cx: &mut Context<Self>) -> Div {
+        let a = &self.access;
+        let read = tr(
+            "읽기(read) 권한만 요청해요. 편집은 나중에 켤 수 있어요.",
+            "Only read access is requested. You can enable editing later.",
+        );
+        let edit = tr(
+            "Mogu는 이슈 생성과 상태 변경에만 쓰기 권한을 써요. Linear의 read,issues:create 권한에는 이슈 조회·수정, 첨부 생성, 파일 업로드, 구독·해제도 포함돼요.",
+            "Mogu only creates issues and changes their status. Linear’s read,issues:create also allows reading and updating issues, adding attachments, file uploads, and subscribing or unsubscribing.",
+        );
+        let description = if a.browser.initial_edit { edit } else { read };
+        let option = |id: &'static str, label: &'static str, focus: &FocusHandle, editing: bool| {
+            let selected = a.browser.initial_edit == editing;
+            control(id, label, focus, colors)
+                .flex_1()
+                .rounded(px(10.))
+                .aria_selected(selected)
+                .aria_toggled(if selected {
+                    Toggled::True
+                } else {
+                    Toggled::False
+                })
+                .aria_description(if editing { edit } else { read })
+                .on_click(cx.listener(move |view, _, window, cx| {
+                    view.select_initial_scope(editing, window, cx);
+                }))
+                .child(
+                    Type::Button
+                        .apply(div())
+                        .h(px(BUTTON))
+                        .flex()
+                        .justify_center()
+                        .items_center()
+                        .gap(px(6.))
+                        .rounded(px(7.))
+                        .when(selected, |s| {
+                            s.bg(colors.surface)
+                                .shadow_sm()
+                                .child(Icon::new(IconName::Check).size(px(14.)))
+                        })
+                        .when(!selected, |s| {
+                            s.text_color(colors.muted)
+                                .hover(|s| s.text_color(colors.text))
+                        })
+                        .child(label),
+                )
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(GAP))
+            .child(
+                div()
+                    .flex()
+                    .rounded(px(11.))
+                    .bg(colors.subtle)
+                    .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
+                        let stroke = &event.keystroke;
+                        if event.prefer_character_input || stroke.modifiers.modified() {
+                            return;
+                        }
+                        match stroke.key.as_str() {
+                            "left" => view.select_initial_scope(false, window, cx),
+                            "right" => view.select_initial_scope(true, window, cx),
+                            _ => return,
+                        }
+                        cx.stop_propagation();
+                    }))
+                    .child(option(
+                        "scope-read",
+                        tr("조회만", "View only"),
+                        &a.scope_read,
+                        false,
+                    ))
+                    .child(option(
+                        "scope-edit",
+                        tr("조회 및 편집", "View and edit"),
+                        &a.scope_edit,
+                        true,
+                    )),
+            )
+            .child(
+                Type::Caption
+                    .apply(div())
+                    .id("scope-description")
+                    .test_support()
+                    .aria_label(description)
+                    .text_color(colors.muted)
+                    .child(description),
+            )
+    }
+
     pub(crate) fn access_screen(
         &self,
         window: &Window,
@@ -139,15 +242,14 @@ impl MonthView {
         let advanced = (form || consent) && a.browser.advanced;
         let needs_id = self.client_id().is_none() && !advanced;
         let can_configure = !a.browser_session() && !personal;
+        let choose_scope = form && can_configure && !a.browser.blocked;
         let waiting = stage == Step::Waiting;
         let busy = matches!(stage, Step::Deleting | Step::Checking);
         let heading = match stage {
             Step::Checking => tr("연결 확인 중…", "Checking connection…"),
             Step::Deleting => tr("연결 해제 중…", "Disconnecting…"),
             Step::Waiting => tr("브라우저에서 승인해 주세요", "Approve in your browser"),
-            Step::Consent if !a.browser_session() => {
-                tr("브라우저로 연결하기", "Connect in your browser")
-            }
+            Step::Consent if !a.browser_session() => tr("편집 권한 연결하기", "Connect to edit"),
             Step::Consent => tr("편집을 허용할까요?", "Allow editing?"),
             _ if leaving => tr("Linear 연결을 해제할까요?", "Disconnect Linear?"),
             _ if form && a.browser_session() => tr("연결을 확인해 주세요", "Check your connection"),
@@ -159,19 +261,15 @@ impl MonthView {
                 "승인 대기 중 · 5분 이내에 Linear에서 워크스페이스와 권한을 확인하세요.",
                 "Waiting for approval. Check the workspace and permissions in Linear within five minutes.",
             ),
-            Step::Consent if !a.browser_session() => tr(
-                "개인 키는 조회 전용입니다. 같은 계정과 워크스페이스로 읽기(read)를 승인한 뒤 편집 권한을 별도로 선택하세요.",
-                "Personal keys are read-only. Approve read access for the same user and workspace first, then choose whether to allow editing.",
-            ),
             Step::Consent => tr(
-                "read,issues:create는 이슈 조회·생성·수정, 첨부 생성, 파일 업로드, 구독·해제를 허용합니다. Mogu는 이슈 생성과 상태 변경에만 쓰기 권한을 씁니다. 승인 후 달력에서 다시 실행하세요.",
-                "read,issues:create allows reading, creating and updating issues, adding attachments, file uploads, and subscribing or unsubscribing. Mogu only writes new issues and status changes. After approval, repeat your action in the calendar.",
+                "같은 계정과 워크스페이스에서 조회와 편집을 함께 승인하세요. read,issues:create는 이슈 조회·생성·수정, 첨부 생성, 파일 업로드, 구독·해제를 허용합니다. Mogu는 이슈 생성과 상태 변경에만 쓰기 권한을 씁니다. 승인 후 달력에서 다시 실행하세요.",
+                "Approve viewing and editing for the same account and workspace. read,issues:create allows reading, creating and updating issues, adding attachments, file uploads, and subscribing or unsubscribing. Mogu only writes new issues and status changes. After approval, repeat your action in the calendar.",
             ),
             _ if leaving => tr(
                 "기기에 저장한 연결 정보와 개인 키, 불러온 이슈를 삭제합니다. Linear 이슈는 유지됩니다.",
                 "Removes saved connections, personal keys and loaded issues from this device. Linear issues stay unchanged.",
             ),
-            _ if busy => "",
+            _ if busy || (choose_scope && advanced) => "",
             _ if form && a.browser_session() => tr(
                 "저장된 권한으로 계정 확인을 다시 시도하거나 연결을 해제하세요.",
                 "Retry account verification with the saved grant or disconnect.",
@@ -201,9 +299,7 @@ impl MonthView {
             }
             _ if needs_id => tr("Client ID 설정", "Set up Client ID"),
             _ if a.browser.blocked || a.error.is_some() => tr("다시 시도", "Retry"),
-            Step::Consent if a.browser_session() => {
-                tr("편집 승인 요청 ↗", "Request editing access ↗")
-            }
+            Step::Consent => tr("편집 승인 요청 ↗", "Request editing access ↗"),
             _ => tr("Linear 연결하기 ↗", "Connect Linear ↗"),
         };
         let link = |id: &'static str, label: &'static str, focus: &FocusHandle| {
@@ -233,7 +329,7 @@ impl MonthView {
                         .on_click(cx.listener(|v, _, w, cx| v.show_advanced(w, cx))),
                 )
             })
-            .when(form && can_configure && !a.browser.blocked, |s| {
+            .when(choose_scope, |s| {
                 s.child(
                     link(
                         "personal",
@@ -243,6 +339,7 @@ impl MonthView {
                     .on_click(cx.listener(|v, _, w, cx| {
                         v.access.scroll.set_offset(point(px(0.), px(0.)));
                         v.access.browser.advanced = false;
+                        v.access.browser.initial_edit = false;
                         v.access.browser.personal = true;
                         v.access.error = None;
                         v.access.key.update(cx, |i, cx| i.focus(w, cx));
@@ -284,14 +381,15 @@ impl MonthView {
                     )
                 },
             );
+        let compact = window.viewport_size().height < px(560.);
         let body = div()
             .flex()
             .flex_none()
             .my_auto()
             .flex_col()
             .w_full()
-            .max_w(px(368.))
-            .gap(px(12.))
+            .max_w(px(if compact { 432. } else { 368. }))
+            .gap(px(if compact { 8. } else { 12. }))
             .child(
                 svg()
                     .data(include_bytes!(
@@ -300,7 +398,7 @@ impl MonthView {
                     .text_color(colors.logo)
                     .w(px(108.))
                     .h(px(34.))
-                    .mb(px(14.)),
+                    .mb(px(if compact { 0. } else { 14. })),
             )
             .child(
                 Type::Month
@@ -333,6 +431,7 @@ impl MonthView {
             "Removed locally. Check app revocation in Linear.",
         );
         let body = body
+            .when(choose_scope, |s| s.child(self.scope_picker(colors, cx)))
             .when(advanced, |s| {
                 s.child(Type::Caption.apply(div()).child(instructions))
                     .child(Type::Caption.apply(div()).child(mogu_oauth::REDIRECT_URI))
@@ -354,10 +453,6 @@ impl MonthView {
             .when_some(a.error.filter(|_| stage != Step::Confirm), |s, error| {
                 s.child(div().text_color(colors.error).child(explanation(error)))
             });
-        let read_only = tr(
-            "브라우저에서는 읽기 권한만 요청해요.",
-            "Browser sign-in requests read access only.",
-        );
         let privacy = tr(
             "표시 기간에 읽을 수 있는 이슈를 가져와 기기에서 필터링합니다. 인증 정보는 OS 보안 저장소에 보관합니다.",
             "Mogu fetches accessible issues for the visible dates and filters on this device. Credentials stay in the OS secure store.",
@@ -391,9 +486,6 @@ impl MonthView {
                     Type::Caption
                         .apply(div())
                         .text_color(colors.muted)
-                        .when(!personal && !a.browser_session(), |s| {
-                            s.child(div().child(read_only))
-                        })
                         .child(div().child(privacy)),
                 )
             })

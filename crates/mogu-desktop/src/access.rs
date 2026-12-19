@@ -41,6 +41,8 @@ pub(super) struct Access {
     id: Entity<InputState>,
     browser: oauth::Browser,
     scroll: ScrollHandle,
+    scope_read: FocusHandle,
+    scope_edit: FocusHandle,
     advanced: FocusHandle,
     personal: FocusHandle,
     remove: FocusHandle,
@@ -113,8 +115,22 @@ impl Access {
         let remove = link_focus();
         let change_language = link_focus();
         let secondary = link_focus();
+        let mut scope_focus = || {
+            let handle = cx.focus_handle().tab_stop(true);
+            let scroll = scroll.clone();
+            cx.on_focus(&handle, window, move |_, _, cx| {
+                scroll.set_offset(point(px(0.), px(0.)));
+                cx.notify();
+            })
+            .detach();
+            handle
+        };
+        let scope_read = scope_focus();
+        let scope_edit = scope_focus();
         Self {
             scroll,
+            scope_read,
+            scope_edit,
             id,
             browser: oauth::Browser::default(),
             advanced,

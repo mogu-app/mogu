@@ -184,8 +184,10 @@ impl Fixture {
         &self,
         _: Self,
         expected: Option<mogu_oauth::Account>,
-        edit: bool,
+        request: super::oauth::GrantRequest,
     ) -> mogu_oauth::Result<super::oauth::Pending> {
+        use super::oauth::GrantRequest;
+        let edit = request != GrantRequest::Read;
         if let Some(expected) = expected {
             assert!(
                 expected.workspace_id == demo::identity().workspace.id
@@ -194,6 +196,7 @@ impl Fixture {
         }
         let (sender, wait) = futures::channel::oneshot::channel();
         let mut state = self.0.lock().unwrap();
+        assert_eq!(request == GrantRequest::Upgrade, state.grant.is_some());
         state.approval = Some(sender);
         state.authorizations.push(edit);
         let device = self.clone();
@@ -746,7 +749,72 @@ fn browser_retry_and_approval_only_replace_the_session(cx: &mut TestAppContext) 
 }
 
 #[gpui_kit::test]
-fn personal_upgrade_requires_two_approvals_and_disconnect_removes_both(cx: &mut TestAppContext) {
+fn initial_scope_is_explicit_and_authorizes_once(cx: &mut TestAppContext) {
+    let (device, app) = start(cx);
+    app.run(cx, |view, w, cx| {
+        assert!(!view.read(cx).access.browser.initial_edit);
+        assert!(w.try_find("scope-read").is_some());
+        w.click("scope-edit", cx);
+    });
+    app.run(cx, |view, w, cx| {
+        assert!(view.read(cx).access.browser.initial_edit);
+        assert!(
+            w.find("scope-description")
+                .label()
+                .unwrap()
+                .contains("issues:create")
+        );
+        w.press("left", cx);
+        assert!(!view.read(cx).access.browser.initial_edit);
+        w.press("right", cx);
+        assert!(view.read(cx).access.browser.initial_edit);
+        assert!(device.0.lock().unwrap().authorizations.is_empty());
+    });
+    app.click(cx, "continue");
+    app.input_id(cx, "Example123");
+    app.run(cx, |view, _, cx| {
+        assert!(view.read(cx).access.step == Step::Waiting);
+        assert_eq!(device.0.lock().unwrap().authorizations, [true]);
+    });
+    device.answer(cx, Ok(()));
+    app.run(cx, |view, w, cx| {
+        let v = view.read(cx);
+        assert!(v.access.connected() && v.access.client.as_ref().unwrap().can_edit());
+        assert_eq!(device.0.lock().unwrap().authorizations, [true]);
+        assert!(w.try_find("scope-edit").is_none());
+    });
+    app.click(cx, "account");
+    app.click(cx, "disconnect");
+    app.click(cx, "continue");
+    app.run(cx, |view, _, cx| {
+        assert!(!view.read(cx).access.browser.initial_edit)
+    });
+}
+
+#[gpui_kit::test]
+fn initial_edit_denial_resets_to_read_without_automatic_retry(cx: &mut TestAppContext) {
+    let (device, app) = start(cx);
+    app.click(cx, "scope-edit");
+    app.click(cx, "continue");
+    app.input_id(cx, "Example123");
+    device.answer(cx, Err(mogu_oauth::Error::Denied));
+    app.run(cx, |view, w, cx| {
+        let v = view.read(cx);
+        assert!(v.access.step == Step::Form && !v.access.browser.initial_edit);
+        assert!(w.try_find("scope-read").is_some() && v.access.client.is_none());
+        assert_eq!(device.0.lock().unwrap().authorizations, [true]);
+    });
+    app.click(cx, "continue");
+    device.answer(cx, Ok(()));
+    app.run(cx, |view, _, cx| {
+        let v = view.read(cx);
+        assert!(v.access.connected() && !v.access.client.as_ref().unwrap().can_edit());
+        assert_eq!(device.0.lock().unwrap().authorizations, [true, false]);
+    });
+}
+
+#[gpui_kit::test]
+fn personal_upgrade_requires_one_approval_and_disconnect_removes_both(cx: &mut TestAppContext) {
     let (device, app) = start(cx);
     app.enter(cx, "fixture");
     app.click(cx, "account");
@@ -754,13 +822,8 @@ fn personal_upgrade_requires_two_approvals_and_disconnect_removes_both(cx: &mut 
     app.click(cx, "continue");
     app.input_id(cx, "Example123");
     device.answer(cx, Ok(()));
-    assert_eq!(device.0.lock().unwrap().authorizations, [false]);
-    app.run(cx, |view, w, cx| {
-        assert!(view.read(cx).access.step == Step::Consent);
-        w.click("continue", cx);
-    });
-    device.answer(cx, Ok(()));
-    assert_eq!(device.0.lock().unwrap().authorizations, [false, true]);
+    assert_eq!(device.0.lock().unwrap().authorizations, [true]);
+    app.run(cx, |view, _, cx| assert!(view.read(cx).access.connected()));
     app.run(cx, |_, w, _| w.remove_window());
     let reads = device.0.lock().unwrap().reads;
     let app = Session::open(cx, &device);
@@ -814,8 +877,33 @@ fn oauth_layout_and_scope_across_languages_and_modes(cx: &mut TestAppContext) {
                     });
                     w.render_frame(cx);
                     assert_eq!(w.try_find("preview").is_some(), width > 900.);
+                    assert_eq!(
+                        w.find("scope-read").label(),
+                        Some(if language == "ko" {
+                            "조회만"
+                        } else {
+                            "View only"
+                        })
+                    );
+                    assert_eq!(
+                        w.find("scope-edit").label(),
+                        Some(if language == "ko" {
+                            "조회 및 편집"
+                        } else {
+                            "View and edit"
+                        })
+                    );
+                    w.click("scope-read", cx);
+                    w.press("tab", cx);
+                    assert_eq!(w.find("scope-edit").focused(), Some(true));
+                    w.press("space", cx);
+                    assert!(view.read(cx).access.browser.initial_edit);
+                    w.render_frame(cx);
                     let button = w.find("continue").bounds();
                     assert!(button.origin.y >= px(0.) && button.bottom() <= px(height));
+                    w.press("shift-tab", cx);
+                    w.press("enter", cx);
+                    assert!(!view.read(cx).access.browser.initial_edit);
                     assert_eq!(
                         w.find("access-heading").label(),
                         Some(if language == "ko" {
@@ -828,7 +916,15 @@ fn oauth_layout_and_scope_across_languages_and_modes(cx: &mut TestAppContext) {
             }
         }
     }
+    cx.simulate_window_resize(app.handle, size(px(640.), px(440.)));
+    cx.simulate_window_scale_factor_change(app.handle, 2.);
+    app.click(cx, "scope-edit");
     app.click(cx, "advanced");
+    app.run(cx, |_, w, cx| {
+        let button = w.find("continue").bounds();
+        assert!(button.origin.y >= px(0.) && button.bottom() <= px(440.));
+        w.click("scope-read", cx);
+    });
     app.input_id(cx, "Example123");
     device.answer(cx, Ok(()));
     for language in ["en", "ko"] {

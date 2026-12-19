@@ -20,6 +20,13 @@ pub(super) struct Pending {
     pub finish: futures::future::BoxFuture<'static, Result<()>>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum GrantRequest {
+    Read,
+    InitialEdit,
+    Upgrade,
+}
+
 #[cfg(not(test))]
 impl Device {
     fn open(&self, id: &str) -> Result<(Session, bool)> {
@@ -32,12 +39,12 @@ impl Device {
         &self,
         session: Session,
         expected: Option<Account>,
-        edit: bool,
+        request: GrantRequest,
     ) -> Result<Pending> {
-        let auth = if edit {
-            session.begin_edit_after_consent()?
-        } else {
-            session.begin_read(expected)?
+        let auth = match request {
+            GrantRequest::Read => session.begin_read(expected)?,
+            GrantRequest::InitialEdit => session.begin_initial_edit_after_consent(expected)?,
+            GrantRequest::Upgrade => session.begin_edit_after_consent()?,
         };
         mogu_platform::open_authorization(auth.url())?;
         let cancel = auth.cancellation();
@@ -70,6 +77,7 @@ pub(super) struct Browser {
     session: Option<Session>,
     cancel: Option<Box<dyn FnOnce() + Send>>,
     pub advanced: bool,
+    pub(super) initial_edit: bool,
     pub personal: bool,
     pub blocked: bool,
     pub remote_warning: bool,
@@ -233,6 +241,15 @@ impl MonthView {
         self.request_lifetime = None;
         let expected = self.board.identity().map(account);
         let session = self.access.browser.session.clone();
+        let request = if session.is_some() {
+            GrantRequest::Upgrade
+        } else if self.access.step == Step::Consent
+            || (self.access.browser.initial_edit && !self.access.browser.blocked)
+        {
+            GrantRequest::InitialEdit
+        } else {
+            GrantRequest::Read
+        };
         let device = self.access.device();
         let epoch = self.board.epoch();
         let executor = cx.background_executor().clone();
@@ -240,11 +257,11 @@ impl MonthView {
         self.access.error = None;
         let open = executor.spawn(async move {
             if let Some(session) = session {
-                Ok((session, false, true, id))
+                Ok((session, false, id))
             } else {
                 device
                     .open(&id)
-                    .map(|(session, exists)| (session, exists, false, id))
+                    .map(|(session, exists)| (session, exists, id))
             }
         });
         cx.spawn_in(window, async move |view, cx| {
@@ -258,10 +275,10 @@ impl MonthView {
                         view.access.browser.blocked = true;
                         view.browser_failed(Failure::OAuth(e), window, cx);
                     }
-                    Ok((session, exists, edit, id)) => {
+                    Ok((session, exists, id)) => {
                         view.access.browser.blocked = false;
                         view.local.prefs.set_oauth_client_id(&id);
-                        view.launch_browser(session, expected, exists, edit, window, cx);
+                        view.launch_browser(session, expected, exists, request, window, cx);
                     }
                 }
             });
@@ -275,7 +292,7 @@ impl MonthView {
         session: Session,
         expected: Option<Account>,
         exists: bool,
-        edit: bool,
+        request: GrantRequest,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -293,7 +310,7 @@ impl MonthView {
                 }
                 let source = session.clone();
                 let auth = executor
-                    .spawn(async move { device.authorize(source, expected, edit) })
+                    .spawn(async move { device.authorize(source, expected, request) })
                     .await?;
                 let waiting = view
                     .update_in(cx, |view, window, cx| {
@@ -346,6 +363,7 @@ impl MonthView {
         self.access.error = None;
         self.access.step = Step::Checking;
         self.access.browser.session = Some(session.clone());
+        self.access.browser.initial_edit = false;
         let pending = cx.background_spawn(async move {
             let client = device.verify(session)?;
             let identity = client.identity().map_err(Failure::Linear)?;
@@ -384,6 +402,7 @@ impl MonthView {
     }
 
     fn browser_failed(&mut self, error: Failure, window: &mut Window, cx: &mut Context<Self>) {
+        self.access.browser.initial_edit = false;
         let connected = self.access.client.is_some();
         self.access.step = if connected { Step::Consent } else { Step::Form };
         if connected && self.board.loading() {
@@ -416,6 +435,7 @@ impl MonthView {
                 self.access.error = None;
                 self.access.browser.advanced = false;
                 self.access.browser.personal = false;
+                self.access.browser.initial_edit = false;
                 self.access.clear(window, cx);
                 self.access
                     .id
