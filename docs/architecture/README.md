@@ -30,7 +30,7 @@ Windows에서는 마지막 명령에 `py -3`을 사용할 수 있다. macOS에�
 
 ## 지속적 통합
 
-[Rust CI](../../.github/workflows/ci.yml)는 `main` 푸시, 풀 리퀘스트와 수동 실행 시 macOS와 Windows에서 각각 동작한다. 한쪽 검사가 실패해도 다른 쪽은 계속 실행한다. Rust stable과 잠금 파일을 사용하며 Linear 자격 증명은 필요 없다.
+[Rust CI](../../.github/workflows/ci.yml)는 `develop` 푸시, `main` 대상 PR과 수동 실행 시 macOS와 Windows에서 각각 동작한다. `main` 푸시에서는 [Release alpha](../../.github/workflows/main-release.yml)가 같은 검사를 호출하고 성공한 커밋의 설치본을 검증해 게시한다. 한쪽 검사가 실패해도 다른 쪽은 계속 실행한다. Rust stable과 잠금 파일을 사용하며 Linear 자격 증명은 필요 없다.
 
 ```sh
 cargo fmt --all -- --check

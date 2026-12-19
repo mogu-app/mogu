@@ -6,12 +6,20 @@
 
 [저장소 변수](https://docs.github.com/en/actions/concepts/workflows-and-actions/variables)는 기본적으로 로그에서 마스킹되지 않는다. 빌드 로그 노출을 줄이기 위해 [재사용 워크플로의 secrets 입력](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#jobsjob_idsecretssecret_id)으로 전달한다. 별도 저장소 시크릿은 필요 없다. 값은 배포 파일에서 확인할 수 있고 로그 마스킹도 완전히 보장되지 않는다. 형식만으로 비밀값을 구분할 수 없으므로 Client Secret, 개인 키, 토큰은 절대 입력하지 않는다.
 
-## 수동 실행
+## 자동 게시와 복구
+
+[Release alpha](../.github/workflows/main-release.yml)는 `main`에 릴리즈 PR을 스쿼시 병합할 때마다 푸시된 커밋을 대상으로 실행된다. 정규 출시와 핫픽스에 같은 절차를 적용한다. 버전은 병합 전에 올린다. [개발과 출시](../docs/WORKFLOW.md)에서 브랜치와 PR 규칙을 확인한다.
+
+1. 두 OS의 Rust CI가 성공하면 **Package alpha**에서 설치본을 만들고 새 러너에서 설치와 실행을 검증한다.
+2. 게시 작업에서만 저장소 쓰기 권한을 사용한다. 검증된 DMG·MSI와 각각의 SHA-256 파일만 받고 이름, 파일 수와 체크섬을 다시 대조한다. 기존 릴리즈와 초안을 확인하고 푸시된 SHA에 새 버전 태그를 만든 뒤 GitHub 사전 릴리즈로 게시한다.
+3. 완료 후 태그가 가리키는 커밋과 공개된 파일 4개를 대조한다. 게시가 실패하면 먼저 실행 로그, 해당 태그와 초안 유무를 확인한다. 태그와 초안이 모두 없으면 원래 **Release alpha** 실행을 다시 시도한다. 태그가 생겼거나 초안이 남았다면 자동 재시도는 중단된다. 같은 SHA의 검증된 산출물을 확인한 뒤 해당 버전의 게시를 수동으로 마무리한다. 다른 커밋의 태그나 기존 릴리즈는 변경하지 않는다.
+
+## 수동 설치 검사
 
 1. `tools/smoke.py`와 앱의 `--smoke-test` 지원(#23)을 통합하고 main의 Rust CI 결과를 확인한다. 루트 Cargo.toml의 `workspace.package.version`은 데스크톱이 상속한다. MSI가 구분할 수 있도록 게시할 때마다 세 숫자 중 하나를 올린다(최대 255.255.65535).
 2. GitHub Actions → **Package alpha** → **Run workflow**에서 main을 고르고 해당 커밋의 소문자 40자리 SHA를 입력한다. [수동 실행 이벤트](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_dispatch)의 ref와 SHA가 일치해야 빌드를 시작한다. 빌드 중 main이 바뀌어도 checkout은 실행 시점의 커밋을 사용한다.
 3. 두 빌드와 두 새 러너의 설치 검사가 모두 통과한 실행에서만 `verified-<sha>`를 받는다(3일). `transfer-*`는 빌드에서 검증 러너로 보내는 임시 파일이다(1일). 중간 파일 만료 시 전체를 다시 실행한다. 컴파일 캐시, 계정, 설정, 로그와 서명 키는 전달하지 않는다.
-4. 압축을 풀고 macOS에서 `shasum -a 256 -c *.sha256`으로 두 파일을 대조한다. Windows에서는 `Get-FileHash -Algorithm SHA256 *.msi,*.dmg` 결과를 각 파일의 `.sha256`과 대조한다. 담당자가 SHA와 버전을 재확인한 뒤 DMG, MSI와 각 체크섬만 수동 게시한다. 워크플로는 태그와 릴리스를 생성하지 않는다.
+4. 압축을 풀고 macOS에서 `shasum -a 256 -c *.sha256`으로 두 파일을 대조한다. Windows에서는 `Get-FileHash -Algorithm SHA256 *.msi,*.dmg` 결과를 각 파일의 `.sha256`과 대조한다. 수동으로 실행한 **Package alpha**는 태그와 릴리즈를 만들지 않는다.
 
 ## 로컬 검사
 
