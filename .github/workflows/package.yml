@@ -1,6 +1,11 @@
 name: Package alpha
 
 on:
+  workflow_call:
+    inputs:
+      sha:
+        required: true
+        type: string
   workflow_dispatch:
     inputs:
       sha:
@@ -20,7 +25,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Require the exact main commit selected at dispatch
+      - name: Require the exact main commit from the triggering event
         env:
           REQUESTED: ${{ inputs.sha }}
         run: |
