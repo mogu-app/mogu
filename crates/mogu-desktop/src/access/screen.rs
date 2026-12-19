@@ -1,55 +1,112 @@
 use super::*;
 
 fn preview(c: Palette) -> Div {
-    let issue = |id: &'static str, title: &'static str, color: u32| {
+    let month = mogu_calendar::Month::new(2026, 12).unwrap();
+    let dates = month.visible_dates().collect::<Vec<_>>();
+    let names = if is_english(&locale()) {
+        ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+    } else {
+        ["일", "월", "화", "수", "목", "금", "토"]
+    };
+    let violet = rgb(0x8873df);
+    let teal = rgb(0x35a48c);
+    let blue = rgb(0x558ce0);
+    let dot = |color, size| div().flex_none().size(px(size)).rounded_full().bg(color);
+    let day = |date: &Date| {
+        let current = month.contains(*date);
+        let sunday = date.weekday().num_days_from_sunday() == 0;
+        let n = if current { date.day() } else { 0 };
+        let marks: &[Rgba] = match n {
+            2 | 14 | 30 => &[violet],
+            8 | 22 => &[teal],
+            4 | 16 | 28 => &[blue],
+            10 => &[blue, teal],
+            24 => &[violet, blue],
+            _ => &[],
+        };
+        div()
+            .flex_1()
+            .flex()
+            .flex_col()
+            .items_center()
+            .h(px(42.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .size(px(28.))
+                    .when(sunday || n == 25, |s| s.text_color(c.holiday))
+                    .when(!current, |s| s.text_color(c.adjacent_text).opacity(0.65))
+                    .when(n == 24, |s| {
+                        s.rounded_full()
+                            .bg(rgb(0xffd84d))
+                            .text_color(rgb(0x161616))
+                            .font_weight(FontWeight::SEMIBOLD)
+                    })
+                    .child(date.day().to_string()),
+            )
+            .child(
+                div()
+                    .flex()
+                    .mt(px(2.))
+                    .gap(px(3.))
+                    .children(marks.iter().map(|&color| dot(color, 5.))),
+            )
+    };
+    let weekdays = Type::Caption
+        .apply(div())
+        .flex()
+        .mb(px(8.))
+        .text_color(c.muted)
+        .children(names.into_iter().enumerate().map(|(i, name)| {
+            div()
+                .flex_1()
+                .flex()
+                .justify_center()
+                .when(i == 0, |s| s.text_color(c.holiday))
+                .child(name)
+        }));
+    let issue = |id: &'static str, title: &'static str, color| {
         div()
             .flex()
             .items_center()
-            .gap(px(5.))
-            .mt(px(3.))
-            .child(div().flex_none().size(px(7.)).rounded_full().bg(rgb(color)))
-            .child(div().flex_none().text_color(c.muted).child(id))
+            .gap(px(10.))
+            .h(px(28.))
+            .child(dot(color, 8.))
+            .child(
+                Type::Caption
+                    .apply(div())
+                    .w(px(52.))
+                    .text_color(c.muted)
+                    .child(id),
+            )
             .child(div().truncate().child(title))
     };
-    let cell = |n: usize| {
-        div()
-            .h(px(105.))
-            .border_t_1()
-            .border_color(c.divider)
-            .p(px(8.))
-            .child(
-                Type::Date
-                    .apply(div())
-                    .flex()
-                    .gap(px(6.))
-                    .child(n.to_string())
-                    .when(n == 25, |s| {
-                        s.text_color(c.holiday).child(tr("성탄절", "Christmas"))
-                    }),
-            )
-            .when(n == 17, |s| {
-                s.child(issue("APP-14", tr("알림 설정", "Notifications"), 0xd98712))
-            })
-            .when(n == 24, |s| {
-                s.child(issue("API-1", tr("마감일 조회", "Due dates"), 0x8c939f))
-                    .child(issue("APP-1", tr("월간 화면", "Month view"), 0x8962e5))
-                    .child(issue("APP-2", "Prototype", 0x8c939f))
-            })
-    };
-    let day = |name: &'static str, n: usize| {
-        div()
-            .flex_1()
-            .min_w_0()
-            .when(n != 17, |s| s.border_l_1().border_color(c.divider))
-            .child(div().p(px(9.)).text_color(c.muted).child(name))
-            .child(cell(n))
-            .child(cell(n + 7))
-    };
-    let caption = tr("12월 월간 달력 예시", "Sample December calendar");
-    Type::Caption
-        .apply(div())
+    let agenda = div()
+        .mx(px(10.))
+        .mt(px(8.))
+        .pt(px(16.))
+        .border_t_1()
+        .border_color(c.divider)
+        .child(
+            Type::Button
+                .apply(div())
+                .mb(px(8.))
+                .child(tr("12월 24일 목요일", "Thursday, December 24")),
+        )
+        .child(issue(
+            "APP-24",
+            tr("월간 화면 다듬기", "Polish the month view"),
+            violet,
+        ))
+        .child(issue(
+            "API-18",
+            tr("알림 설정 검토", "Review notification settings"),
+            blue,
+        ));
+    div()
         .flex()
-        .flex_col()
         .items_center()
         .justify_center()
         .flex_1()
@@ -58,66 +115,33 @@ fn preview(c: Palette) -> Div {
         .bg(c.adjacent)
         .child(
             div()
-                .relative()
-                .w_full()
-                .max_w(px(500.))
-                .h(px(390.))
-                .flex()
-                .items_center()
-                .justify_center()
+                .id("preview")
+                .test_support()
+                .aria_label(tr("12월 월간 달력 예시", "Sample December calendar"))
+                .w(relative(0.88))
+                .max_w(px(396.))
+                .p(px(20.))
+                .rounded(px(18.))
+                .border_1()
+                .border_color(c.divider)
+                .bg(c.surface)
                 .child(
-                    div()
-                        .absolute()
-                        .size(px(384.))
-                        .rounded_full()
-                        .bg(rgb(0xffd84d)),
+                    Type::Month
+                        .apply(div())
+                        .ml(px(10.))
+                        .mb(px(16.))
+                        .text_size(px(21.))
+                        .line_height(px(30.))
+                        .child("2026. 12"),
                 )
-                .child(
-                    div()
-                        .id("preview")
-                        .test_support()
-                        .aria_label(caption)
-                        .relative()
-                        .w(relative(0.91))
-                        .rounded(px(14.))
-                        .border_1()
-                        .border_color(c.divider)
-                        .bg(c.surface)
-                        .shadow_lg()
-                        .overflow_hidden()
-                        .child(
-                            div()
-                                .flex()
-                                .p(px(14.))
-                                .items_center()
-                                .justify_between()
-                                .child(
-                                    Type::Month
-                                        .apply(div())
-                                        .text_size(px(20.))
-                                        .child("2026. 12"),
-                                )
-                                .child(
-                                    div()
-                                        .rounded_full()
-                                        .bg(c.subtle)
-                                        .px(px(10.))
-                                        .py(px(4.))
-                                        .child(tr("내 이슈", "My issues")),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .border_t_1()
-                                .border_color(c.divider)
-                                .child(day(tr("목", "Thu"), 17))
-                                .child(day(tr("금", "Fri"), 18))
-                                .child(day(tr("토", "Sat"), 19)),
-                        ),
-                ),
+                .child(weekdays)
+                .children(
+                    dates
+                        .chunks_exact(7)
+                        .map(|week| div().flex().children(week.iter().map(day))),
+                )
+                .child(agenda),
         )
-        .child(div().mt(px(12.)).text_color(c.muted).child(caption))
 }
 
 impl MonthView {
