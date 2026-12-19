@@ -170,6 +170,26 @@ impl Preferences {
         true
     }
 
+    /// Keep this file open from before loading preferences until the last save.
+    /// A second instance gets WouldBlock even when it uses a different OAuth slot.
+    pub fn acquire_writer() -> io::Result<std::fs::File> {
+        Self::acquire_writer_in(path()?.parent().ok_or(ErrorKind::InvalidInput)?)
+    }
+
+    fn acquire_writer_in(dir: &Path) -> io::Result<std::fs::File> {
+        std::fs::create_dir_all(dir)?;
+        // The preferences snapshot is atomically replaced. Lock a stable sibling
+        // and leave it in place when the OS releases the handle.
+        let file = std::fs::File::options()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(dir.join("preferences.lock"))?;
+        file.try_lock()?;
+        Ok(file)
+    }
+
     /// Call off the UI thread. Only an absent file means first launch.
     pub fn load() -> io::Result<Self> {
         Self::load_from(&path()?)

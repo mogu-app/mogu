@@ -209,6 +209,7 @@ mod tests {
 
     #[test]
     fn session_excludes_reopen_and_recovery_even_after_disconnect() {
+        let _serial = crate::LOCK_REOPEN_TESTS.lock().unwrap();
         const CHILD: &str = "MOGU_TEST_OAUTH_LOCK_DIR";
         if let Some(path) = std::env::var_os(CHILD) {
             assert!(matches!(lease(Path::new(&path), 0), Err(Error::Storage)));
@@ -240,6 +241,7 @@ mod tests {
 
     #[test]
     fn each_slot_exclusively_leases_a_distinct_credential() {
+        let _serial = crate::LOCK_REOPEN_TESTS.lock().unwrap();
         let dir = tempfile::tempdir().unwrap();
         let open = |slot| mock(dir.path(), slot);
         let legacy = open(0).unwrap();
