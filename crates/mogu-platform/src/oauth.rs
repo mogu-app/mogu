@@ -1,5 +1,8 @@
 //! Blocking OS adapters. Use from a worker and share one Session across clients.
+#[cfg(not(windows))]
 use keyring::{Entry, Error::NoEntry};
+#[cfg(windows)]
+use keyring_core::{Entry, Error::NoEntry, api::CredentialStoreApi};
 use mogu_oauth::{Error, Result, SecureStore, Session};
 use std::{fs::File, sync::Arc};
 use zeroize::Zeroizing;
@@ -57,19 +60,39 @@ fn lease(dir: &std::path::Path) -> Result<File> {
     Ok(file)
 }
 
+#[cfg(target_os = "macos")]
+fn native_entry() -> Result<Entry> {
+    let credential = keyring::macos::MacCredential::new_with_target(
+        None,
+        "dev.f1v3.mogu.linear.oauth",
+        "session",
+    )
+    .map_err(|_| Error::Storage)?;
+    Ok(Entry::new_with_credential(Box::new(credential)))
+}
+
+#[cfg(windows)]
+fn native_entry() -> Result<Entry> {
+    // The lease only covers this device. Never open the former roaming
+    // target, even if the same user profile supplies it on another machine.
+    let options = std::collections::HashMap::from([("persistence", "Local")]);
+    windows_native_keyring_store::Store::new()
+        .and_then(|store| {
+            store.build(
+                "dev.f1v3.mogu.linear.oauth",
+                "session-local",
+                Some(&options),
+            )
+        })
+        .map_err(|_| Error::Storage)
+}
+
 #[cfg(any(target_os = "macos", windows))]
 fn native_store() -> Result<Store> {
-    #[cfg(target_os = "macos")]
-    use keyring::macos::MacCredential as Native;
-    #[cfg(windows)]
-    use keyring::windows::WinCredential as Native;
-
     let dir = dirs::data_local_dir().ok_or(Error::Storage)?.join("Mogu");
     let lease = lease(&dir)?;
-    let credential = Native::new_with_target(None, "dev.f1v3.mogu.linear.oauth", "session")
-        .map_err(|_| Error::Storage)?;
     Ok(Store {
-        entry: Entry::new_with_credential(Box::new(credential)),
+        entry: native_entry()?,
         _lease: lease,
     })
 }
@@ -114,6 +137,12 @@ mod tests {
 
     fn mock(dir: &Path) -> Result<Store> {
         Ok(Store {
+            #[cfg(windows)]
+            entry: keyring_core::mock::Store::new()
+                .unwrap()
+                .build("fixture", "session", None)
+                .unwrap(),
+            #[cfg(not(windows))]
             entry: Entry::new_with_credential(Box::<keyring::mock::MockCredential>::default()),
             _lease: lease(dir)?,
         })
@@ -152,11 +181,25 @@ mod tests {
 
     #[test]
     fn session_excludes_reopen_and_recovery_even_after_disconnect() {
+        const CHILD: &str = "MOGU_TEST_OAUTH_LOCK_DIR";
+        if let Some(path) = std::env::var_os(CHILD) {
+            assert!(matches!(lease(Path::new(&path)), Err(Error::Storage)));
+            return;
+        }
         let dir = tempfile::tempdir().unwrap();
         let session = Session::open("client", mock(dir.path()).unwrap()).unwrap();
         assert!(matches!(mock(dir.path()), Err(Error::Storage)));
         session.disconnect().unwrap();
         assert!(matches!(mock(dir.path()), Err(Error::Storage)));
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "oauth::tests::session_excludes_reopen_and_recovery_even_after_disconnect",
+            ])
+            .env(CHILD, dir.path())
+            .status()
+            .unwrap();
+        assert!(child.success());
         drop(session);
         mock(dir.path()).unwrap().delete().unwrap();
         assert_eq!(
@@ -165,23 +208,6 @@ mod tests {
                 .len(),
             0
         );
-    }
-
-    #[test]
-    fn lease_excludes_another_process() {
-        const CHILD: &str = "MOGU_TEST_OAUTH_LOCK_DIR";
-        if let Some(path) = std::env::var_os(CHILD) {
-            assert!(matches!(lease(Path::new(&path)), Err(Error::Storage)));
-            return;
-        }
-        let dir = tempfile::tempdir().unwrap();
-        let _lease = lease(dir.path()).unwrap();
-        let child = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "oauth::tests::lease_excludes_another_process"])
-            .env(CHILD, dir.path())
-            .status()
-            .unwrap();
-        assert!(child.success());
     }
 
     #[test]

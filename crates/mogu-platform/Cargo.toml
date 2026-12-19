@@ -15,4 +15,10 @@ url.workspace = true
 dirs = "6"
 open = "5"
 zeroize.workspace = true
-keyring = { version = "3.6.3", features = ["apple-native", "windows-native"] }
+
+[target.'cfg(not(windows))'.dependencies]
+keyring = { version = "3.6.3", features = ["apple-native"] }
+
+[target.'cfg(windows)'.dependencies]
+keyring-core = "1.1"
+windows-native-keyring-store = { version = "1.1", default-features = false }
