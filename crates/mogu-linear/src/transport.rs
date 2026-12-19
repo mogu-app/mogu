@@ -69,8 +69,21 @@ pub(super) fn execute(
         })?;
     let mut envelope: Value = serde_json::from_slice(&bytes).map_err(|_| InvalidResponse)?;
     if let Some(errors) = envelope.get("errors") {
+        let errors = errors.as_array().ok_or(InvalidResponse)?;
+        // A resolver for a nested response field can fail *after* a write.
+        // Treat partial results as uncertain even for a field-level denial.
+        if payload["query"]
+            .as_str()
+            .is_some_and(|q| q.trim_start().starts_with("mutation "))
+            && (!envelope["data"].is_null()
+                || errors
+                    .iter()
+                    .any(|e| e["path"].as_array().is_some_and(|path| path.len() > 1)))
+        {
+            return Err(InvalidResponse);
+        }
         let mut failure = InvalidResponse;
-        for error in errors.as_array().ok_or(InvalidResponse)? {
+        for error in errors {
             let ext = &error["extensions"];
             for label in [&ext["code"], &ext["type"]] {
                 match label.as_str() {

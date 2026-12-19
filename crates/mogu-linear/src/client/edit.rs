@@ -139,7 +139,7 @@ impl LinearClient {
         if team_id.trim().is_empty() {
             return Err(InvalidResponse);
         }
-        let mut items = self.choices(STATES, "states", Some(team_id), |row| {
+        let items = self.choices(STATES, "states", Some(team_id), |row| {
             let state = named(row)?;
             // Linear's position is local to a type, not the whole workflow.
             let group = match required(row, "type")? {
@@ -149,11 +149,12 @@ impl LinearClient {
                 "started" => 3,
                 "completed" => 4,
                 "canceled" => 5,
-                "duplicate" => 6,
+                // This reserved type requires an existing duplicate relation.
+                "duplicate" => return Ok(None),
                 _ => 7,
             };
             let position = row["position"].as_f64().ok_or(InvalidResponse)?;
-            Ok((
+            Ok(Some((
                 group,
                 position,
                 WorkflowState {
@@ -161,8 +162,9 @@ impl LinearClient {
                     name: state.name,
                     color: row["color"].as_str().and_then(workflow_color),
                 },
-            ))
+            )))
         })?;
+        let mut items: Vec<_> = items.into_iter().flatten().collect();
         items.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.total_cmp(&b.1)));
         Ok(items.into_iter().map(|(_, _, state)| state).collect())
     }
