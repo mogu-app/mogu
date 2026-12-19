@@ -138,7 +138,9 @@ fn preview(c: Palette) -> Div {
                 .child(weekdays)
                 .children(
                     dates
-                        .chunks_exact(7)
+                        .as_chunks::<7>()
+                        .0
+                        .iter()
                         .map(|week| div().flex().children(week.iter().map(day))),
                 )
                 .child(agenda),
