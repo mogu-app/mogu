@@ -1085,8 +1085,20 @@ fn oauth_layout_and_scope_across_languages_and_modes(cx: &mut TestAppContext) {
                     v.request_edit_access(w, cx);
                 });
                 w.render_frame(cx);
-                assert_edit_disclosure(w.find("access-copy").label().unwrap(), language);
+                assert!(
+                    !w.find("access-copy")
+                        .label()
+                        .unwrap()
+                        .contains("issues:create")
+                );
+                assert!(!collapsed_scope_summary(w).is_empty());
                 assert_eq!(w.find("cancel").focused(), Some(true));
+                w.click("scope-info", cx);
+                assert_edit_disclosure(w.find("scope-details").label().unwrap(), language);
+                w.press("escape", cx);
+                assert!(w.try_find("scope-details").is_none());
+                assert_eq!(w.find("scope-info").focused(), Some(true));
+                assert!(view.read(cx).access.step == Step::Consent);
                 w.press("escape", cx);
                 assert!(view.read(cx).access.connected());
             });

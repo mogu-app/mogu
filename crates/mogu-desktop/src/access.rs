@@ -130,7 +130,9 @@ impl Access {
         let submit = cx.focus_handle().tab_stop(true);
         for focus in [submit.clone(), id.focus_handle(cx)] {
             cx.on_focus(&focus, window, |view, _, cx| {
-                if view.access.step == Step::Form && view.access.browser.scope_details {
+                if matches!(view.access.step, Step::Form | Step::Consent)
+                    && view.access.browser.scope_details
+                {
                     view.access.scroll.scroll_to_bottom();
                     cx.notify();
                 }
@@ -321,6 +323,7 @@ impl MonthView {
         }
         self.access.error = None;
         self.access.step = Step::Consent;
+        self.access.browser.scope_details = false;
         self.access.browser.advanced = false;
         window.focus(&self.access.secondary, cx);
         cx.notify();
