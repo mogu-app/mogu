@@ -8,6 +8,7 @@ mod smoke;
 mod source;
 #[cfg(test)]
 mod tests;
+mod transition;
 mod wheel;
 
 #[derive(Default)]
@@ -33,6 +34,7 @@ struct CellFocus {
 }
 
 struct Panel {
+    transition: transition::Transition,
     date: Date,
     entry: String,
     via_list: bool,
@@ -470,7 +472,9 @@ impl MonthView {
                     .track_scroll(&self.grid.scroll)
                     .child(content),
             )
-            .when(open, |s| s.child(self.panel(area, colors, cx)))
+            .when(open, |s| {
+                s.child(self.panel(area, window.viewport_size(), colors, cx))
+            })
     }
 
     fn cell(
