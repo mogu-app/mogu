@@ -647,6 +647,7 @@ fn popup_and_overlay_occlude_grid_scroll(cx: &mut TestAppContext) {
     cx.update_window(handle, |_, w, cx| {
         w.render_frame(cx);
         let down = ScrollDelta::Lines(point(0., -1.));
+        w.click("filter-toggle", cx);
         w.click("filter-project", cx);
         w.scroll("filter-done", down, cx);
         assert!(view.read(cx).calendar.month.contains(day()));

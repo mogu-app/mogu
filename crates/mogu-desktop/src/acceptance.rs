@@ -103,6 +103,7 @@ fn dense_and_empty_months(cx: &mut TestAppContext) {
     for (s, width, height) in [
         (1.25, 1440., 900.),
         (1.5, 1050., 730.),
+        (1.5, 960., 720.),
         (1.75, 800., 600.),
         (2., 640., 440.),
     ] {
@@ -123,8 +124,20 @@ fn dense_and_empty_months(cx: &mut TestAppContext) {
             let updated = window.find("updated").bounds();
             assert!(summary.left() >= window.find("next").bounds().right());
             assert!(updated.right() <= window.find("refresh").bounds().left());
-            if width < 880. {
+            if width < 980. {
                 assert!(summary.bottom() <= updated.top());
+            }
+            let filter = window.find("filter-toggle");
+            assert_eq!(
+                filter.label(),
+                Some(if english { "Filters" } else { "필터" })
+            );
+            assert!(filter.bounds().right() <= px(width));
+            if width >= 980. {
+                assert!(filter.bounds().right() <= window.find("refresh").bounds().left());
+                assert!(updated.right() <= window.find("mine").bounds().left());
+            } else {
+                assert!(filter.bounds().top() >= window.find("next").bounds().bottom());
             }
             // Adjacent rectangles can differ by a floating point rounding unit
             // when converted back from physical pixels at fractional DPI.
