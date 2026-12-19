@@ -1,0 +1,50 @@
+# Mogu와 Linear 연결하기
+
+v0.0.2 알파는 공용 OAuth Client ID를 포함하지 않습니다. **조회만 하려면 개인 키**, 이슈 생성과 상태 변경까지 필요하면 워크스페이스에서 등록한 **OAuth 앱**을 사용하세요. 데스크톱 앱에서만 연결합니다. 웹 데모는 가상 데이터를 사용합니다.
+
+## 개인 키로 조회
+
+1. Linear의 **Settings → Account → Security & Access**에서 [개인 API 키](https://linear.app/docs/api-and-webhooks)를 만드세요. **Read**와 필요한 팀만 선택하세요. 워크스페이스 정책에 따라 키 생성을 사용할 수 없을 수도 있습니다.
+2. Mogu에서 **개인 키로 조회**를 선택하고 키를 입력한 뒤 **연결**을 누르세요. 처음에는 이번 달 내 이슈가 보입니다.
+3. 기존 개인 키를 사용 중이면 그대로 조회할 수 있습니다. Mogu는 키에 더 넓은 권한이 있어도 이 방식으로 쓰기 요청을 보내지 않습니다.
+
+## 브라우저로 연결
+
+워크스페이스에서 이미 Mogu용 앱을 등록했다면 관리자에게 공개 **Client ID**만 받으세요. 앱 비밀값이나 개인 키는 Client ID 입력란에 넣지 마세요.
+
+1. Mogu의 **Client ID 설정** 또는 **고급 설정**을 열고 공개 Client ID를 입력합니다. 이 버전은 영문자와 숫자로 구성된 최대 24자의 ID를 지원합니다.
+2. **Linear 연결하기**를 누르고 브라우저에서 워크스페이스와 계정을 확인한 뒤 읽기 권한을 승인합니다. 승인 중에는 Mogu를 열어 두세요.
+3. 편집이 필요할 때 날짜 칸의 **+**, 상세의 **현재 상태**, 또는 **환경설정 → 편집 권한 요청**을 선택합니다. 개인 키로 연결 중이면 같은 계정과 워크스페이스의 읽기 승인을 먼저 진행합니다.
+4. 추가 권한을 승인한 뒤 달력에서 원하는 작업을 다시 실행합니다. 승인 자체로 이슈가 바뀌지 않습니다. 거절해도 조회는 계속할 수 있습니다.
+
+| 단계 | 요청 권한 | Mogu에서 사용하는 기능 |
+| --- | --- | --- |
+| 첫 연결 | `read` | 계정과 워크스페이스 확인, 표시 기간의 마감 이슈 조회, 기기에서 필터링 |
+| 선택적 편집 | `read,issues:create` | 팀별 선택 항목 조회, 새 이슈 생성, 상태 변경 및 실행 취소 |
+
+[Linear의 편집 권한](https://linear.app/developers/oauth-2-0-authentication)은 일반 이슈 수정, 첨부 생성, 파일·이미지 업로드, 구독과 구독 해제도 허용합니다. Mogu의 쓰기 동작은 이슈 생성과 상태 변경으로 한정됩니다. 이 권한 범위가 맞지 않으면 편집 승인을 건너뛰세요.
+
+### 관리자가 앱을 처음 등록할 때
+
+1. 앱을 소유할 워크스페이스에서 [Linear OAuth 앱 등록 화면](https://linear.app/settings/api/applications/new)을 엽니다. 조직의 앱 관리 권한이 필요합니다.
+2. 이름은 Mogu, 홈페이지는 [Mogu 저장소](https://github.com/mogu-app/mogu)로 지정합니다. 개발자 정보에는 실제 관리 주체를 기입하세요. 테스트할 때는 공개 범위를 해당 워크스페이스로 제한하세요.
+3. 승인 코드 방식과 아래 리디렉션 주소를 등록합니다. 주소 끝에 슬래시를 추가하지 마세요.
+
+   ```text
+   http://127.0.0.1:47821/oauth/callback
+   ```
+
+4. 저장 후 공개 Client ID만 앱 사용자에게 전달합니다. Mogu는 PKCE S256을 사용하며 클라이언트 비밀값을 요구하지 않습니다. 공유 전에 테스트용 계정에서 승인·취소와 재실행을 확인하세요.
+
+## 연결 해제와 오류 복구
+
+- 키와 토큰은 macOS 키체인 또는 Windows 자격 증명 관리자에 보관합니다. 공개 Client ID와 필터는 기기 설정에 저장합니다.
+- **환경설정 → 연결 해제**는 기기에 저장된 인증 정보와 해당 계정의 필터를 제거합니다. 삭제에 실패하면 다시 시도하세요. 연결 해제만으로 Linear의 개인 키가 폐기되지는 않습니다. 더 이상 사용하지 않는 키는 Linear에서도 삭제하세요.
+- 원격 승인 폐기는 네트워크 상태에 따라 실패할 수 있습니다. 필요하면 Linear에서 연결된 앱과 권한을 직접 확인하고 해제하세요.
+- 쓰기 도중 연결이 끊기면 먼저 새로고침하거나 원본을 확인하세요. 결과를 확인할 수 없는 요청은 자동으로 다시 보내지 않습니다. 실행 취소 직전 서버 상태를 확인하지만 확인과 저장 사이에 다른 사람이 변경할 수 있습니다.
+
+## English
+
+Select **Personal key** to view deadlines with a read-only Linear key. To edit, use **Set up Client ID** with the public ID of a Linear OAuth app registered for your workspace. This alpha ships without a shared ID. Register the exact loopback redirect URI above for an authorization code flow with PKCE. Keep secrets out of the ID field.
+
+Approve read access first. Editing is optional. Linear's `issues:create` scope also permits general issue updates, attachments, uploads and subscription changes. Mogu only creates issues and changes status. After granting access, repeat the action in the calendar. If a save is unconfirmed, refresh before trying again. Disconnect in Settings and check Linear if you also need to revoke the grant or delete the personal key.

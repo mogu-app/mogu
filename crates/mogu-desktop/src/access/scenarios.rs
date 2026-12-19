@@ -121,7 +121,7 @@ impl Fixture {
                             json!({
                                 "id": row.id, "identifier": row.identifier, "title": row.title,
                                 "dueDate": row.due_date.to_string(), "url": row.url,
-                                "team": named(&row.team), "state": {"name": row.state},
+                                "team": named(&row.team), "state": {"id": row.state_id, "name": row.state},
                                 "assignee": row.assignee.as_ref().map(named),
                                 "project": row.project.as_ref().map(named)
                             })
@@ -137,6 +137,8 @@ impl Fixture {
                 data["issues"] = json!({"nodes":rows, "pageInfo":{
                     "hasNextPage": more, "endCursor":more.then_some("page-two")
                 }});
+            } else if query.starts_with("query Teams(") {
+                data["teams"] = json!({"nodes":[],"pageInfo":{"hasNextPage":false}});
             } else {
                 assert!(query.starts_with("query Identity "));
                 if self.0.lock().unwrap().identity_failed {
@@ -993,5 +995,62 @@ fn edit_cancel_keeps_read_but_committed_grant_can_be_removed_after_identity_fail
         assert!(v.board.identity().is_none());
         assert!(device.0.lock().unwrap().grant.is_none());
         assert!(!device.marker().pending().unwrap());
+    });
+}
+
+#[gpui_kit::test]
+fn calendar_edit_entry_points_require_consent_and_a_fresh_action(cx: &mut TestAppContext) {
+    use gpui_kit::{ScrollDelta, point};
+    use mogu_calendar::Datelike;
+    let (device, app) = start(cx);
+    app.click(cx, "advanced");
+    app.input_id(cx, "Example123");
+    device.answer(cx, Ok(()));
+    app.december(cx);
+    let add = |w: &mut Window, cx: &mut App| {
+        w.hover(day(8).num_days_from_ce(), cx);
+        w.click("add-2026-12-08", cx);
+    };
+    app.run(cx, |view, w, cx| {
+        add(w, cx);
+        assert!(view.read(cx).access.step == Step::Consent);
+        assert!(w.try_find("composer").is_none());
+        w.click("cancel", cx);
+        w.click("issue-API-1", cx);
+        w.click("panel-state", cx);
+        assert!(view.read(cx).access.step == Step::Consent);
+        w.click("continue", cx);
+    });
+    device.answer(cx, Err(mogu_oauth::Error::Denied));
+    app.run(cx, |view, w, cx| {
+        assert!(!view.read(cx).access.client.as_ref().unwrap().can_edit());
+        assert!(view.read(cx).board.visible_issue("API-1").is_some());
+        if w.try_find("panel-close").is_some() {
+            w.click("panel-close", cx);
+        }
+        add(w, cx);
+        w.click("continue", cx);
+    });
+    device.answer(cx, Ok(()));
+    assert_eq!(device.0.lock().unwrap().authorizations, [false, true, true]);
+    app.run(cx, |view, w, cx| {
+        assert!(view.read(cx).access.client.as_ref().unwrap().can_edit());
+        assert!(w.try_find("composer").is_none());
+        assert!(view.read(cx).board.filters().is_mine("viewer"));
+        add(w, cx);
+    });
+    app.run(cx, |view, w, cx| {
+        assert!(w.try_find("composer").is_some());
+        w.scroll("composer", ScrollDelta::Lines(point(0., -1.)), cx);
+        assert!(view.read(cx).calendar.month.contains(day(8)));
+        w.click("compose-details", cx);
+        w.scroll(
+            ("compose-field", 3usize),
+            ScrollDelta::Lines(point(0., -1.)),
+            cx,
+        );
+        assert!(view.read(cx).calendar.month.contains(day(8)));
+        w.click("compose-close", cx);
+        assert!(w.try_find("composer").is_none());
     });
 }
