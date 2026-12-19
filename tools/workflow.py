@@ -3,6 +3,7 @@
 import json
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 
@@ -129,10 +130,27 @@ def publish(check):
     validated_push(commit, "develop", check)
 
 
+def desktop_version():
+    # Resolve the same inherited package version as packaging/package.py.
+    if not Path("Cargo.toml").is_file():
+        raise SystemExit("Missing workspace Cargo.toml.")
+    cargo = shutil.which("cargo") or output("rustup", "which", "cargo")
+    metadata = output(cargo, "metadata", "--locked", "--no-deps", "--format-version=1")
+    try:
+        packages = json.loads(metadata)["packages"]
+        version, = (p["version"] for p in packages if p["name"] == "mogu-desktop")
+    except (TypeError, KeyError, ValueError) as error:
+        raise SystemExit("Expected exactly one mogu-desktop package in Cargo metadata.") from error
+    return version
+
+
 def release(args, check):
     commit = develop_head()
     if not re.fullmatch(VERSION, args.version):
         raise SystemExit("Expected a release version such as v0.1.0.")
+    version = desktop_version()
+    if args.version != f"v{version}":
+        raise SystemExit(f"Release {args.version} does not match mogu-desktop v{version}.")
     branch = "release/" + args.version
     repo = repository()
     fetch("main", "develop")
