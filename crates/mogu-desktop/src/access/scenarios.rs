@@ -138,6 +138,8 @@ impl Fixture {
                 data["issues"] = json!({"nodes":rows, "pageInfo":{
                     "hasNextPage": more, "endCursor":more.then_some("page-two")
                 }});
+            } else if query.starts_with("query Undated(") {
+                data["issues"] = json!({"nodes":[],"pageInfo":{"hasNextPage":false}});
             } else if query.starts_with("query Teams(") {
                 data["teams"] = json!({"nodes":[],"pageInfo":{"hasNextPage":false}});
             } else {
@@ -478,6 +480,10 @@ fn grid_filters_and_original_share_the_same_snapshot(cx: &mut TestAppContext) {
         for id in ["list-API-1", "list-APP-1", "list-APP-2", "list-APP-3"] {
             assert!(w.try_find(id).is_some());
         }
+        for _ in 0..3 {
+            w.press("down", cx);
+        }
+        assert_eq!(w.find("list-APP-3").focused(), Some(true));
         w.click("list-APP-3", cx);
         assert_eq!(w.find("detail-state").label(), Some("Done"));
         w.click("panel-close", cx);
@@ -1289,6 +1295,11 @@ fn calendar_edit_entry_points_require_consent_and_a_fresh_action(cx: &mut TestAp
         assert!(view.read(cx).access.step == Step::Consent);
         assert!(w.try_find("composer").is_none());
         w.click("cancel", cx);
+        w.click(day(8).num_days_from_ce(), cx);
+        w.click("panel-new", cx);
+        assert!(view.read(cx).access.step == Step::Consent);
+        assert!(w.try_find("composer").is_none());
+        w.click("cancel", cx);
         w.click("issue-API-1", cx);
         w.click("panel-state", cx);
         assert!(view.read(cx).access.step == Step::Consent);
@@ -1325,5 +1336,11 @@ fn calendar_edit_entry_points_require_consent_and_a_fresh_action(cx: &mut TestAp
         assert!(view.read(cx).calendar.month.contains(day(8)));
         w.click("compose-close", cx);
         assert!(w.try_find("composer").is_none());
+        w.click(day(8).num_days_from_ce(), cx);
+        w.click("panel-new", cx);
+        assert!(w.try_find("composer").is_some());
+        w.click("compose-close", cx);
+        assert_eq!(w.find("panel-new").focused(), Some(true));
+        assert_eq!(view.read(cx).calendar.selected, Some(day(8)));
     });
 }
