@@ -78,7 +78,10 @@ fn split_survives_empty_day_navigation_detail_and_resize(cx: &mut TestAppContext
             cx.notify();
         });
         w.render_frame(cx);
-        assert!(view.read(cx).grid.overlay);
+        assert_eq!(
+            w.find("calendar-scroll").bounds().right(),
+            w.find("day-panel").bounds().left()
+        );
         assert_eq!(w.find("panel-split").label(), Some("Undated list height"));
         assert!(height(w) < preferred);
         assert!(

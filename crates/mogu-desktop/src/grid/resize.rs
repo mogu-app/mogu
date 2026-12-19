@@ -1,12 +1,12 @@
 use super::*;
 use gpui_kit::{base::InteractiveElementExt, component::resizable::resize_handle};
+use mogu_calendar::{MIN_PANEL_WIDTH, PANEL_WIDTH, panel_max_width};
 
 const STEP: Pixels = px(16.);
 
 #[derive(Clone, Copy)]
 pub(super) struct PanelLayout {
     pub width: Pixels,
-    pub overlay: bool,
     min: Pixels,
     max: Pixels,
 }
@@ -21,20 +21,12 @@ impl Render for ResizePanel {
 }
 
 impl PanelLayout {
-    pub(super) fn new(available: Pixels, cell: u32, preferred: Option<Pixels>) -> Self {
-        // The layout breakpoint must not move under the pointer while dragging.
-        // Limit only the rendered width when the window shrinks.
-        let default = px(PANEL_WIDTH as f32);
-        let overlay = !panel_fits(f32::from(available) as u32, cell);
-        let max = if overlay {
-            (available - px(48.)).max(default).min(available)
-        } else {
-            available - px(cell as f32 * 7.)
-        };
-        let min = px(280.).min(max);
+    pub(super) fn new(available: Pixels, preferred: Option<Pixels>) -> Self {
+        // Constrain the rendered width only. Issue labels never move the divider.
+        let max = px(panel_max_width(f32::from(available) as u32) as f32);
+        let min = px(MIN_PANEL_WIDTH as f32).min(max);
         Self {
-            width: preferred.unwrap_or(default).clamp(min, max),
-            overlay,
+            width: preferred.unwrap_or(px(PANEL_WIDTH as f32)).clamp(min, max),
             min,
             max,
         }
