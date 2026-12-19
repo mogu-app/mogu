@@ -29,33 +29,10 @@ jobs:
 
   build:
     needs: guard
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-15, windows-2025]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 120
-    env:
-      CARGO_INCREMENTAL: "0"
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - run: rustup toolchain install stable --profile minimal
-      - run: cargo build --release --locked -p mogu-desktop
-      - run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} packaging/package.py build
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: transfer-${{ matrix.os }}
-          include-hidden-files: true
-          path: |
-            .scratch/release/Mogu-*.dmg
-            .scratch/release/Mogu-*.msi
-            .scratch/release/Mogu-*.sha256
-          if-no-files-found: error
-          retention-days: 1
-          compression-level: 0
-          overwrite: true
+    uses: ./.github/workflows/build-alpha.yml
+    # Pass the public repository variable as a masked input to the build runner.
+    secrets:
+      MOGU_LINEAR_CLIENT_ID: ${{ vars.MOGU_LINEAR_CLIENT_ID }}
 
   verify:
     needs: build
