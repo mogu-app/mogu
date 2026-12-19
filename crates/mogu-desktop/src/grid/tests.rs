@@ -4,6 +4,7 @@ use gpui_kit::{
     AnyWindowHandle, App, AppContext, Entity, InputEvent, ScrollDelta, ScrollEvent, TestAppContext,
     TouchPhase, Window, WindowOptions, point, px, size,
 };
+use std::time::Duration;
 
 fn day() -> Date {
     Date::from_ymd_opt(2026, 12, 24).unwrap()
@@ -492,7 +493,9 @@ fn wheel_round_trip_rejects_old_results_and_restores_keyboard_focus(cx: &mut Tes
         let january = december.next().unwrap();
         let old = view.update(cx, |v, _| v.board.request(december.range()).unwrap());
         w.click("issue-API-1", cx);
-        w.scroll("calendar-scroll", ScrollDelta::Lines(point(0., -3.)), cx);
+        for _ in 0..4 {
+            w.scroll("calendar-scroll", ScrollDelta::Lines(point(0., -0.75)), cx);
+        }
         let v = view.read(cx);
         assert_eq!(v.calendar.month, january);
         assert!(v.calendar.selected.is_none() && v.grid.panel.is_none());
@@ -501,8 +504,14 @@ fn wheel_round_trip_rejects_old_results_and_restores_keyboard_focus(cx: &mut Tes
             w.find(january.first().num_days_from_ce()).focused(),
             Some(true)
         );
+        // Exactly one January request between the two test requests.
+        let probe = view.update(cx, |v, _| v.board.request(january.range()).unwrap());
+        assert_eq!(probe.generation, old.generation + 2);
         w.scroll("calendar-scroll", ScrollDelta::Lines(point(0., 1.)), cx);
-        view.update(cx, |v, cx| v.receive(old, Ok(vec![]), w, cx));
+        view.update(cx, |v, cx| {
+            v.receive(probe, Ok(vec![]), w, cx);
+            v.receive(old, Ok(vec![]), w, cx);
+        });
         assert_eq!(view.read(cx).calendar.month, december);
         assert_eq!(view.read(cx).board.count(december), 5);
         w.click("next", cx);
@@ -559,4 +568,31 @@ fn popup_and_overlay_occlude_grid_scroll(cx: &mut TestAppContext) {
         assert!(view.read(cx).calendar.month.contains(day()));
     })
     .unwrap();
+}
+
+#[gpui_kit::test]
+fn wheel_burst_stays_inside_grid_until_a_pause(cx: &mut TestAppContext) {
+    let (handle, view) = open(cx);
+    cx.simulate_window_resize(handle, size(px(800.), px(400.)));
+    let wheel = |cx: &mut TestAppContext, lines| {
+        cx.update_window(handle, |_, w, cx| {
+            w.scroll("calendar-scroll", ScrollDelta::Lines(point(0., lines)), cx);
+            view.read(cx).calendar.month
+        })
+        .unwrap()
+    };
+    let december = mogu_calendar::Month::new(2026, 12).unwrap();
+    assert_eq!(wheel(cx, -100.), december);
+    for _ in 0..4 {
+        cx.executor().advance_clock(Duration::from_millis(60));
+        assert_eq!(wheel(cx, -0.75), december);
+    }
+    cx.executor().advance_clock(Duration::from_millis(200));
+    assert_eq!(wheel(cx, -0.75), december.next().unwrap());
+    assert_eq!(wheel(cx, -0.75), december.next().unwrap());
+    cx.update_window(handle, |_, _, cx| {
+        assert_eq!(view.read(cx).grid.scroll.offset().y, px(0.));
+    })
+    .unwrap();
+    assert_eq!(wheel(cx, 0.75), december);
 }
