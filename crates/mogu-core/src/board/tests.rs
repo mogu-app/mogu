@@ -312,3 +312,29 @@ fn confirmed_schedule_supersedes_stale_reads_and_obeys_the_current_filters() {
     b.reconcile_due_date("f", Some(new));
     assert!(b.issues().is_empty());
 }
+
+#[test]
+fn confirmed_state_survives_an_old_read_and_failed_refresh() {
+    let mut board = board(None);
+    publish(&mut board, sample());
+    let old = board.request(december().range()).unwrap();
+    let mut updated = issue("a", "APP-10", None, None);
+    updated.state = "Review".into();
+    updated.state_id = Some("qa".into());
+    updated.state_color = Some(0x8056c7);
+    let date = updated.due_date;
+    board.reconcile_state(updated);
+    assert!(!board.finish(old, Ok(sample()), UNIX_EPOCH));
+    let next = board.request(december().range()).unwrap();
+    assert!(board.finish(next, Err(LoadError::Network), UNIX_EPOCH));
+    let current = board.visible_issue("a").unwrap();
+    assert_eq!(current.state, "Review");
+    assert_eq!(current.state_id.as_deref(), Some("qa"));
+    assert_eq!(current.state_color, Some(0x8056c7));
+    assert!(
+        board
+            .on_day(date)
+            .iter()
+            .any(|i| i.id == "a" && i.state == "Review")
+    );
+}

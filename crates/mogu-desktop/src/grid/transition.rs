@@ -10,6 +10,7 @@ mod tests;
 #[derive(Default)]
 pub(super) struct Transition {
     picker: Option<Picker>,
+    saving: Option<Arc<WorkflowState>>,
     feedback: Option<Feedback>,
 }
 
@@ -24,14 +25,11 @@ struct Picker {
 struct Change {
     expected: Issue,
     target: WorkflowState,
-    undo: bool,
 }
 
 enum Feedback {
     LoadingFailed(LoadError),
     MissingCurrent,
-    Saving(Arc<WorkflowState>),
-    Saved(Box<Change>),
     Failed(LoadError, Box<Change>),
     Reconcile(EditError),
 }
@@ -244,10 +242,10 @@ impl MonthView {
             self.refresh(window, cx);
             return;
         }
-        let Some(previous) = current.state_id.clone().filter(|id| !id.trim().is_empty()) else {
+        let Some(previous) = current.state_id.as_ref().filter(|id| !id.trim().is_empty()) else {
             return;
         };
-        if previous == change.target.id {
+        if previous == &change.target.id {
             return;
         }
         let epoch = self.board.epoch();
@@ -255,7 +253,8 @@ impl MonthView {
         self.grid
             .pending_states
             .insert(change.expected.id.clone(), token.clone());
-        panel.transition.feedback = Some(Feedback::Saving(token.clone()));
+        panel.transition.feedback = None;
+        panel.transition.saving = Some(token.clone());
         window.focus(&self.grid.handle("panel-state", cx), cx);
         cx.notify();
         let pending = cx.background_spawn(async move {
@@ -283,24 +282,24 @@ impl MonthView {
                 let refresh = !matches!(result, Err(EditError::Rejected(_)));
                 if let Some(panel) = &mut view.grid.panel
                     && panel.detail.as_ref() == Some(&change.expected.id)
-                    && matches!(&panel.transition.feedback,
-                        Some(Feedback::Saving(active)) if Arc::ptr_eq(active, &token))
+                    && panel
+                        .transition
+                        .saving
+                        .as_ref()
+                        .is_some_and(|active| Arc::ptr_eq(active, &token))
                 {
-                    panel.transition.feedback = Some(match result {
-                        Ok(issue) => Feedback::Saved(Box::new(Change {
-                            expected: issue,
-                            target: WorkflowState {
-                                id: previous,
-                                name: change.expected.state,
-                                color: change.expected.state_color,
-                            },
-                            undo: !change.undo,
-                        })),
+                    panel.transition.saving = None;
+                    panel.transition.feedback = match &result {
+                        Ok(_) => None,
                         Err(EditError::Rejected(error)) => {
-                            Feedback::Failed(error, Box::new(change))
+                            Some(Feedback::Failed(*error, Box::new(change)))
                         }
-                        Err(error) => Feedback::Reconcile(error),
-                    });
+                        Err(error) => Some(Feedback::Reconcile(*error)),
+                    };
+                }
+                if let Ok(issue) = result {
+                    view.board.reconcile_state(issue);
+                    view.grid_changed(window, cx);
                 }
                 if refresh {
                     view.refresh(window, cx);

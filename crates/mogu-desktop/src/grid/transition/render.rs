@@ -29,13 +29,8 @@ impl Transition {
             .state_id
             .as_deref()
             .is_none_or(|v| v.trim().is_empty());
-        let pending = view
-            .grid
-            .pending_states
-            .get(&issue.id)
-            .cloned()
-            .map(Feedback::Saving);
-        let saving = pending.is_some();
+        let pending = view.grid.pending_states.get(&issue.id);
+        let progress = tr("저장 중…", "Saving…");
         let label = tr("상태", "Status");
         let face = div()
             .flex()
@@ -73,7 +68,7 @@ impl Transition {
                     )
                 });
         }
-        let icon = if saving {
+        let icon = if pending.is_some() {
             IconName::RefreshCw
         } else if self.picker.is_some() {
             IconName::ChevronUp
@@ -82,7 +77,10 @@ impl Transition {
         };
         let button = control(
             "panel-state",
-            format!("{label} · {}", issue.state),
+            match pending {
+                Some(target) => format!("{label} · {} · {} {progress}", issue.state, target.name),
+                None => format!("{label} · {}", issue.state),
+            },
             trigger,
             colors,
         )
@@ -95,6 +93,15 @@ impl Transition {
         .on_click(cx.listener(|v, _, w, cx| v.open_picker(w, cx)))
         .child(
             face.font_weight(FontWeight::MEDIUM)
+                .when(pending.is_some(), |s| {
+                    s.child(
+                        Type::Caption
+                            .apply(div())
+                            .flex_none()
+                            .text_color(colors.muted)
+                            .child(progress),
+                    )
+                })
                 .child(Icon::new(icon).size(px(14.))),
         );
         let anchor = div().relative().flex_1().min_w_0().child(button).when_some(
@@ -132,10 +139,11 @@ impl Transition {
                 )
             },
         );
-        field.child(row.child(anchor)).when_some(
-            pending.as_ref().or(self.feedback.as_ref()),
-            |s, feedback| s.child(feedback.render(issue, action, colors, cx)),
-        )
+        field
+            .child(row.child(anchor))
+            .when_some(self.feedback.as_ref(), |s, feedback| {
+                s.child(feedback.render(issue, action, colors, cx))
+            })
     }
 }
 
@@ -201,7 +209,6 @@ impl Picker {
                         let change = Change {
                             expected: menu.expected.clone(),
                             target: menu.rows[index].0.clone(),
-                            undo: false,
                         };
                         v.close_picker(w, cx);
                         if !checked {
@@ -266,8 +273,8 @@ impl Feedback {
         cx: &mut Context<MonthView>,
     ) -> impl IntoElement + use<> {
         let retry = tr("다시 시도", "Retry");
-        let refresh = Some((tr("새로고침", "Refresh"), Action::Refresh));
-        let (message, action) = match self {
+        let refresh = (tr("새로고침", "Refresh"), Action::Refresh);
+        let (message, (label, action)) = match self {
             Self::MissingCurrent => (
                 tr(
                     "현재 상태가 팀 목록에 없습니다. 새로고침하거나 Linear에서 확인하세요.",
@@ -276,33 +283,6 @@ impl Feedback {
                 .to_owned(),
                 refresh,
             ),
-            Self::Saving(target) => (
-                format!(
-                    "{}{}{}",
-                    tr("", "Changing to "),
-                    target.name,
-                    tr("(으)로 변경하는 중…", "…")
-                ),
-                None,
-            ),
-            Self::Saved(c) => {
-                let action = if !same_state(issue, &c.expected) {
-                    refresh
-                } else if c.undo {
-                    Some((tr("실행 취소", "Undo"), Action::Save(c.clone())))
-                } else {
-                    None
-                };
-                let msg = if is_english(&locale()) {
-                    format!("{} changed to {}", issue.identifier, c.expected.state)
-                } else {
-                    format!(
-                        "{} 상태를 {}(으)로 변경했어요.",
-                        issue.identifier, c.expected.state
-                    )
-                };
-                (msg, action)
-            }
             Self::Failed(err, c) => (
                 format!(
                     "{} · {} {}",
@@ -311,7 +291,7 @@ impl Feedback {
                     reason(*err)
                 ),
                 if same_state(issue, &c.expected) {
-                    Some((retry, Action::Save(c.clone())))
+                    (retry, Action::Save(c.clone()))
                 } else {
                     refresh
                 },
@@ -322,7 +302,7 @@ impl Feedback {
                     tr("상태를 불러오지 못했어요.", "Could not load statuses."),
                     reason(*err)
                 ),
-                Some((retry, Action::Open)),
+                (retry, Action::Open),
             ),
             Self::Reconcile(err) => (
                 if *err == EditError::Conflict {
@@ -340,7 +320,13 @@ impl Feedback {
                 refresh,
             ),
         };
-        let saved = matches!(self, Self::Saved(_));
+        // A refresh can finish between mouse-down and mouse-up. Keep
+        // GPUI's pressed state local to the original operation.
+        let id = match &action {
+            Action::Open => "panel-reload-states",
+            Action::Refresh => "panel-refresh",
+            Action::Save(_) => "panel-retry",
+        };
         Type::Caption
             .apply(div())
             .id("state-feedback")
@@ -353,42 +339,19 @@ impl Feedback {
             .rounded(px(8.))
             .bg(colors.subtle)
             .text_color(colors.error)
-            .when(saved, |s| {
-                s.bg(colors.text)
-                    .text_color(colors.surface)
-                    .child(Icon::new(IconName::Check).size(px(14.)))
-            })
-            .when_some(
-                if let Self::Saving(target) = self {
-                    Some(target.color)
-                } else {
-                    None
-                },
-                |s, color| s.text_color(colors.muted).child(dot(color, colors)),
-            )
             .child(div().flex_1().min_w_0().child(message))
-            .when_some(action, |s, (label, action)| {
-                // A refresh can finish between mouse-down and mouse-up. Keep
-                // GPUI's pressed state local to the original operation.
-                let id = match &action {
-                    Action::Open => "panel-reload-states",
-                    Action::Refresh => "panel-refresh",
-                    Action::Save(c) if c.undo => "panel-undo",
-                    Action::Save(_) => "panel-retry",
-                };
-                s.child(
-                    control(id, label, focus, colors)
-                        .flex_none()
-                        .rounded(px(6.))
-                        .bg(colors.surface)
-                        .text_color(colors.text)
-                        .on_click(cx.listener(move |v, _, w, cx| match &action {
-                            Action::Open => v.open_picker(w, cx),
-                            Action::Save(c) => v.save_state(*c.clone(), w, cx),
-                            Action::Refresh => v.refresh(w, cx),
-                        }))
-                        .child(label),
-                )
-            })
+            .child(
+                control(id, label, focus, colors)
+                    .flex_none()
+                    .rounded(px(6.))
+                    .bg(colors.surface)
+                    .text_color(colors.text)
+                    .on_click(cx.listener(move |v, _, w, cx| match &action {
+                        Action::Open => v.open_picker(w, cx),
+                        Action::Save(c) => v.save_state(*c.clone(), w, cx),
+                        Action::Refresh => v.refresh(w, cx),
+                    }))
+                    .child(label),
+            )
     }
 }
