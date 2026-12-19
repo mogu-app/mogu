@@ -13,9 +13,9 @@ class SiteDeploymentTests(unittest.TestCase):
         config = Path(__file__).resolve().parents[1] / "site" / "vercel.json"
         command = json.loads(config.read_text(encoding="utf-8"))["ignoreCommand"]
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory) / "source"
             site = root / "site"
-            site.mkdir()
+            site.mkdir(parents=True)
 
             def git(*args):
                 return subprocess.check_output(
@@ -29,9 +29,9 @@ class SiteDeploymentTests(unittest.TestCase):
                 git("commit", "-qm", "fixture")
                 return git("rev-parse", "HEAD")
 
-            def check(previous, expected):
+            def check(previous, expected, cwd=site):
                 result = subprocess.run(
-                    ["sh", "-c", command], cwd=site, capture_output=True, text=True,
+                    ["sh", "-c", command], cwd=cwd, capture_output=True, text=True,
                     env={**os.environ, "VERCEL_GIT_PREVIOUS_SHA": previous},
                 )
                 self.assertEqual(result.returncode, expected, result.stderr)
@@ -43,11 +43,15 @@ class SiteDeploymentTests(unittest.TestCase):
             commit(root / "Cargo.toml", "app")
             check(first, 0)
             check("", 0)
-            missing = "f" * 40
-            check(missing, 0)
             second = commit(site / "index.html", "two")
-            check(missing, 1)
             commit(root / "Cargo.toml", "new app")
             check(first, 1)
             check(second, 0)
-            check(missing, 0)
+            commit(root / "Cargo.toml", "latest app")
+            # The clone contains only app commits. Both earlier deploys are in origin.
+            shallow = Path(directory) / "shallow"
+            git("clone", "-q", "--depth=2", root.as_uri(), str(shallow))
+            check(first, 1, shallow / "site")
+            check(second, 0, shallow / "site")
+            # If the previous deploy is unavailable even in origin, allow a build.
+            check("f" * 40, 1, shallow / "site")
