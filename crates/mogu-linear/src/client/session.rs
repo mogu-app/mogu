@@ -69,7 +69,7 @@ impl Binding {
             client.disconnect();
             return Err(Unauthorized);
         }
-        if client.disconnected.load(Ordering::Acquire) || !self.source.current(access) {
+        if client.disconnected.load(Ordering::Acquire) {
             return Err(Unauthorized);
         }
         Ok(())
@@ -100,31 +100,45 @@ impl Binding {
         }
         for attempt in 0..=1 {
             self.validate(client, &access)?;
+            // A stale revision can mean another request rotated this token.
+            // Verify the connection via refresh before reusing any replacement.
+            // Preflight and response races share one retry with HTTP 401.
+            if !self.source.current(&access) {
+                if read && attempt == 0 {
+                    access = self.source.refresh(&access).map_err(on_failure)?;
+                    continue;
+                }
+                return Err(InvalidResponse);
+            }
             let result =
                 crate::transport::execute(&client.send, access.token(), true, payload.clone());
             if client.disconnected.load(Ordering::Acquire) {
                 return Err(if read { Unauthorized } else { InvalidResponse });
             }
-            if read && attempt == 0 && matches!(result, Err(Unauthorized)) {
+            let stale = !self.source.current(&access);
+            if !read {
+                // A submitted write may already have committed.
+                return if stale { Err(InvalidResponse) } else { result };
+            }
+            if attempt == 0 && (matches!(result, Err(Unauthorized)) || (stale && result.is_ok())) {
                 access = self.source.refresh(&access).map_err(on_failure)?;
                 continue;
             }
-            if !self.source.current(&access) {
-                // A submitted write may already have committed.
-                return Err(if read { Unauthorized } else { InvalidResponse });
+            if stale {
+                // Repeated rotation is not evidence that the user signed out.
+                return Err(InvalidResponse);
             }
             let data = result?;
             let account = access.account();
-            if read
-                && (required(&data["viewer"], "id")? != account.user_id
-                    || required(&data["organization"], "id")? != account.workspace_id)
+            if required(&data["viewer"], "id")? != account.user_id
+                || required(&data["organization"], "id")? != account.workspace_id
             {
                 client.disconnect();
                 return Err(Unauthorized);
             }
             return Ok(data);
         }
-        Err(Unauthorized)
+        Err(InvalidResponse)
     }
 }
 
