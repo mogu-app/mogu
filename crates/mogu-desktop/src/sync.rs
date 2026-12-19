@@ -66,6 +66,20 @@ fn start_writer(
     sender
 }
 
+#[derive(IntoElement)]
+struct RefreshFace {
+    label: &'static str,
+    hint: Option<filters::KeyboardHint>,
+    colors: Palette,
+}
+
+impl RenderOnce for RefreshFace {
+    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
+        let face = button_face(self.label, Some(IconName::RefreshCw), self.colors);
+        face.when_some(self.hint, |face, hint| hint.attach(face, window))
+    }
+}
+
 impl MonthView {
     pub(super) fn restore(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         #[cfg(not(test))]
@@ -321,7 +335,10 @@ impl MonthView {
             .when(!compact, |row| row.child(self.scope_bar(colors, cx)))
             .child(
                 control("refresh", hint.clone(), &self.refresh_focus, colors)
-                    .tooltip(move |w, cx| Tooltip::new(hint.clone()).build(w, cx))
+                    .tooltip({
+                        let tooltip = hint.clone();
+                        move |w, cx| Tooltip::new(tooltip.clone()).build(w, cx)
+                    })
                     .rounded(px(12.))
                     .flex_none()
                     .hover(|s| s.bg(colors.subtle))
@@ -331,7 +348,16 @@ impl MonthView {
                             view.refresh(window, cx);
                         }
                     }))
-                    .child(button_face(refresh, Some(IconName::RefreshCw), colors)),
+                    .child(RefreshFace {
+                        label: refresh,
+                        colors,
+                        hint: previous.map(|_| filters::KeyboardHint {
+                            id: "refresh-details",
+                            details: hint,
+                            focus: self.refresh_focus.clone(),
+                            colors,
+                        }),
+                    }),
             )
     }
 

@@ -194,6 +194,8 @@ fn unavailable_selection_can_be_removed_and_session_change_closes_menu(cx: &mut 
         assert_eq!(w.find("filter-project").focused(), Some(true));
         w.click("filter-assignee", cx);
         assert!(w.find(option(0)).label().unwrap().contains("유나"));
+        w.click(option(1), cx);
+        assert!(w.find("filter-toggle").label().unwrap().contains("미지정"));
         view.update(cx, |v, cx| {
             let epoch = v.board.begin_session();
             let mut identity = demo::identity();
@@ -205,6 +207,7 @@ fn unavailable_selection_can_be_removed_and_session_change_closes_menu(cx: &mut 
         w.render_frame(cx);
         assert!(w.try_find("filter-menu").is_none());
         assert!(w.try_find("filter-assignee").is_none());
+        assert_eq!(w.find("filter-toggle").label(), Some("필터"));
         w.click("filter-toggle", cx);
         w.click("filter-assignee", cx);
         assert!(w.find(option(0)).label().unwrap().contains("Other"));
@@ -259,6 +262,12 @@ fn duplicate_names_and_keyboard_scrolling_at_minimum_size(cx: &mut TestAppContex
                 .board
                 .filters()
                 .projects
+                .contains("project-13")
+        );
+        assert!(
+            w.find("filter-toggle")
+                .label()
+                .unwrap()
                 .contains("project-13")
         );
         w.press("escape", cx);
@@ -458,9 +467,14 @@ fn long_conditions_and_stale_time_fit_the_english_toolbar(cx: &mut TestAppContex
             }
             v.receive(key, Ok(issues), w, cx);
             v.demo = false;
-            w.focus(&v.filters.toggle, cx);
         });
         w.render_frame(cx);
+        w.click("filter-toggle", cx);
+        w.click("filter-toggle", cx);
+        assert_eq!(w.find("filter-toggle").focused(), Some(true));
+        assert!(w.try_find("filter-details").is_none());
+        w.press("enter", cx);
+        w.press("escape", cx);
         let hint = w.find("filter-details");
         let label = hint.label().unwrap();
         assert!(
@@ -537,6 +551,23 @@ fn outside_ids_and_custom_assignees_can_be_cleared(cx: &mut TestAppContext) {
         w.render_frame(cx);
         w.click("recover", cx);
         assert!(view.read(cx).board.filters().is_all());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn keyboard_refresh_hint_disappears_on_mouse_input(cx: &mut TestAppContext) {
+    let (handle, _) = collapsed(cx);
+    cx.simulate_window_resize(handle, size(px(1100.), px(600.)));
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        w.click("filter-toggle", cx);
+        w.press("escape", cx);
+        w.press("tab", cx);
+        assert_eq!(w.find("refresh").focused(), Some(true));
+        assert_eq!(w.find("refresh-details").label(), w.find("refresh").label());
+        w.click("refresh", cx);
+        assert!(w.try_find("refresh-details").is_none());
     })
     .unwrap();
 }

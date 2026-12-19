@@ -12,6 +12,12 @@ enum Field {
     Project,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Choices {
+    Selected,
+    Menu,
+}
+
 struct Choice {
     id: String,
     name: String,
@@ -68,31 +74,42 @@ impl Field {
         board: &Board,
         undated: &[mogu_core::UndatedIssue],
         viewer: &Named,
+        choices: Choices,
     ) -> Vec<Choice> {
-        let mut names = BTreeMap::new();
-        for item in board
+        let selected = self.selected(board.filters());
+        let candidates = board
             .issues()
             .iter()
             .filter_map(|i| self.value(i))
             .chain(undated.iter().filter_map(|i| self.value(i)))
-        {
-            names.insert(item.id.as_str(), item.name.as_str());
+            .chain((self == Self::Assignee).then_some(viewer))
+            .map(|item| (item.id.as_str(), item.name.as_str()))
+            .chain((self != Self::Team).then_some((UNASSIGNED, tr("미지정", "Unassigned"))));
+
+        // Keep the collapsed summary proportional in storage and sorting to the
+        // selection. A second borrowed pass detects collisions with unselected IDs.
+        let mut names = BTreeMap::new();
+        for (id, name) in candidates.clone() {
+            if choices == Choices::Menu || selected.contains(id) {
+                names.insert(id, name);
+            }
         }
-        if self == Self::Assignee {
-            names.insert(&viewer.id, &viewer.name);
+        let mut labels = BTreeMap::new();
+        for (&id, &name) in &names {
+            labels.insert(name, Some(id));
         }
-        if self != Self::Team {
-            names.insert(UNASSIGNED, tr("미지정", "Unassigned"));
-        }
-        let mut counts = BTreeMap::new();
-        for &name in names.values() {
-            *counts.entry(name).or_insert(0) += 1;
+        for (id, name) in candidates {
+            if let Some(unique) = labels.get_mut(name)
+                && *unique != Some(id)
+            {
+                *unique = None;
+            }
         }
         let mut rows = Vec::new();
         for (id, name) in &names {
             let label = if self == Self::Assignee && *id == viewer.id {
                 format!("{} · {name}", tr("본인", "Me"))
-            } else if counts[name] > 1 {
+            } else if labels[name].is_none() {
                 format!("{name} · {id}")
             } else {
                 name.to_string()
@@ -111,7 +128,7 @@ impl Field {
             )
         });
         // Preferences store IDs only. Keep absent choices removable in empty months.
-        for (index, id) in self.selected(board.filters()).iter().enumerate() {
+        for (index, id) in selected.iter().enumerate() {
             if !names.contains_key(id.as_str()) {
                 let abbreviated = id.chars().count() > 12;
                 rows.push(Choice {
@@ -287,9 +304,7 @@ fn face(label: SharedString, selected: bool, colors: Palette) -> Div {
 struct FilterSummary {
     first: String,
     count: usize,
-    details: String,
-    focus: FocusHandle,
-    colors: Palette,
+    hint: KeyboardHint,
 }
 
 impl RenderOnce for FilterSummary {
@@ -306,28 +321,44 @@ impl RenderOnce for FilterSummary {
                 row = row.child(format!("+{}", self.count - 1));
             }
         }
-        row.when(self.focus.is_focused(window), |row| {
-            row.child(deferred(
-                anchored()
-                    .offset(point(px(0.), px(BUTTON)))
-                    .snap_to_window_with_margin(px(GAP))
-                    .child(
-                        Type::Caption
-                            .apply(div())
-                            .id("filter-details")
-                            .test_support()
-                            .aria_label(self.details.clone())
-                            .max_w(px(380.))
-                            .max_h(px(280.))
-                            .overflow_y_scroll()
-                            .p(px(GAP))
-                            .rounded(px(GAP))
-                            .bg(self.colors.text)
-                            .text_color(self.colors.surface)
-                            .child(self.details),
-                    ),
-            ))
-        })
+        self.hint.attach(row, window)
+    }
+}
+
+pub(super) struct KeyboardHint {
+    pub id: &'static str,
+    pub details: String,
+    pub focus: FocusHandle,
+    pub colors: Palette,
+}
+
+impl KeyboardHint {
+    pub(super) fn attach(self, row: Div, window: &Window) -> Div {
+        row.when(
+            window.last_input_was_keyboard() && self.focus.is_focused(window),
+            |row| {
+                row.child(deferred(
+                    anchored()
+                        .offset(point(px(0.), px(BUTTON)))
+                        .snap_to_window_with_margin(px(GAP))
+                        .child(
+                            Type::Caption
+                                .apply(div())
+                                .id(self.id)
+                                .test_support()
+                                .aria_label(self.details.clone())
+                                .max_w(px(380.))
+                                .max_h(px(280.))
+                                .overflow_y_scroll()
+                                .p(px(GAP))
+                                .rounded(px(GAP))
+                                .bg(self.colors.text)
+                                .text_color(self.colors.surface)
+                                .child(self.details),
+                        ),
+                ))
+            },
+        )
     }
 }
 
@@ -385,11 +416,14 @@ impl MonthView {
             {
                 continue;
             }
-            for row in field.options(&self.board, self.schedule.rows(), &account.viewer) {
-                if selected.contains(&row.id) {
-                    details.push_str(&format!(" · {} {}", field.button().1, row.description()));
-                    first.get_or_insert(row.name);
-                }
+            for row in field.options(
+                &self.board,
+                self.schedule.rows(),
+                &account.viewer,
+                Choices::Selected,
+            ) {
+                details.push_str(&format!(" · {} {}", field.button().1, row.description()));
+                first.get_or_insert(row.name);
             }
         }
         let hint = details.clone();
@@ -484,9 +518,12 @@ impl MonthView {
                             Some(first) => s.child(FilterSummary {
                                 first,
                                 count,
-                                details,
-                                focus: self.filters.toggle.clone(),
-                                colors,
+                                hint: KeyboardHint {
+                                    id: "filter-details",
+                                    details,
+                                    focus: self.filters.toggle.clone(),
+                                    colors,
+                                },
                             }),
                             None => s.child(title),
                         }),
@@ -567,7 +604,16 @@ impl MonthView {
         let viewer = &self.board.identity().unwrap().viewer;
         let mine = field == Field::Assignee && self.board.filters().is_mine(&viewer.id);
         let rows = if open || (selected.len() == 1 && !mine) {
-            field.options(&self.board, self.schedule.rows(), viewer)
+            field.options(
+                &self.board,
+                self.schedule.rows(),
+                viewer,
+                if open {
+                    Choices::Menu
+                } else {
+                    Choices::Selected
+                },
+            )
         } else {
             Vec::new()
         };
@@ -605,7 +651,12 @@ impl MonthView {
             let Some(identity) = view.board.identity() else {
                 return;
             };
-            let items = field.options(&view.board, view.schedule.rows(), &identity.viewer);
+            let items = field.options(
+                &view.board,
+                view.schedule.rows(),
+                &identity.viewer,
+                Choices::Menu,
+            );
             let first = items
                 .iter()
                 .position(|r| field.selected(view.board.filters()).contains(&r.id))
