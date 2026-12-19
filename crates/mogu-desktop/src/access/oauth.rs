@@ -4,6 +4,9 @@ use mogu_core::Identity;
 use mogu_oauth::{Account, Error, Result};
 use mogu_platform::Preferences;
 
+mod switch;
+pub(super) use switch::Workspaces;
+
 #[cfg(not(test))]
 type Session = Arc<mogu_oauth::Session>;
 #[cfg(test)]
@@ -11,7 +14,7 @@ type Session = scenarios::Fixture;
 
 #[cfg(not(test))]
 #[derive(Clone, Default)]
-struct Device;
+struct Device(u64);
 #[cfg(test)]
 use scenarios::Fixture as Device;
 
@@ -30,7 +33,7 @@ pub(super) enum GrantRequest {
 #[cfg(not(test))]
 impl Device {
     fn open(&self, id: &str) -> Result<(Session, bool)> {
-        let session = mogu_platform::open_oauth(id)?;
+        let session = mogu_platform::open_oauth_slot(id, self.0)?;
         let exists = session.has_credentials()?;
         Ok((session, exists))
     }
@@ -65,7 +68,7 @@ impl Device {
         if let Some(session) = session {
             return Ok(session.disconnect()?.is_none_or(|job| job.revoke().is_ok()));
         }
-        mogu_platform::remove_oauth()?;
+        mogu_platform::remove_oauth_slot(self.0)?;
         Ok(false)
     }
 }
@@ -95,10 +98,14 @@ impl Drop for Browser {
 
 impl Access {
     fn device(&self) -> Device {
+        self.device_for(self.workspaces.slot)
+    }
+
+    fn device_for(&self, slot: u64) -> Device {
         #[cfg(not(test))]
-        return Device;
+        return Device(slot);
         #[cfg(test)]
-        self.fixture.clone()
+        self.fixture.slot(slot)
     }
 
     pub(super) fn browser_session(&self) -> bool {
@@ -158,6 +165,9 @@ impl MonthView {
     pub(crate) fn restore_connection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.access.error = None;
         self.access.checking();
+        self.access.workspaces.slot = self.local.prefs.active_slot;
+        let slot = self.access.workspaces.slot;
+        let cached = self.access.workspaces.sessions.remove(&slot);
         let marker = self.access.marker();
         let id = self.client_id();
         let device = self.access.device();
@@ -168,6 +178,9 @@ impl MonthView {
             {
                 return Err(Failure::Credentials(StorageError::Delete));
             }
+            if let Some(session) = cached {
+                return Ok(Some(session));
+            }
             let (session, exists) = open_store(&device, id.as_deref()).map_err(Failure::OAuth)?;
             Ok(exists.then_some(session))
         });
@@ -176,7 +189,11 @@ impl MonthView {
             let _ = view.update_in(cx, |view, window, cx| {
                 view.access.form();
                 match result {
-                    Ok(None) => view.authenticate(true, window, cx),
+                    Ok(None) if slot == 0 => view.authenticate(true, window, cx),
+                    Ok(None) => {
+                        view.access.error = Some(Failure::OAuth(Error::Reauthorize));
+                        window.focus(&view.access.submit, cx);
+                    }
                     Ok(Some(session)) => view.verify_session(session, window, cx),
                     Err(error) => {
                         match error {
@@ -242,11 +259,22 @@ impl MonthView {
             return;
         };
 
+        if (self.local.prefs.workspace_slots.len() > 1 || self.local.prefs.pending_slot.is_some())
+            && self.client_id().is_some_and(|old| old != id)
+        {
+            self.access.error = Some(Failure::OAuth(Error::ClientId));
+            cx.notify();
+            return;
+        }
         self.access.browser.scope_details = false;
         // An accepted scope change invalidates the in-flight read binding.
         // Replace this read after the outcome, including on cancellation.
         self.request_lifetime = None;
-        let expected = self.board.identity().map(account);
+        let expected = self
+            .board
+            .identity()
+            .map(account)
+            .or_else(|| self.saved_account(self.access.workspaces.slot));
         let session = self.access.browser.session.clone();
         let request = if session.is_some() {
             GrantRequest::Upgrade
@@ -370,7 +398,12 @@ impl MonthView {
         }
         let epoch = self.board.epoch();
         let device = self.access.device();
-        let expected = self.access.browser.pending_account.clone();
+        let expected = self
+            .access
+            .browser
+            .pending_account
+            .clone()
+            .or_else(|| self.saved_account(self.access.workspaces.slot));
         self.access.browser.advanced = false;
         self.access.browser.personal = false;
         self.access.error = None;

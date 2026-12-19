@@ -159,7 +159,7 @@ impl MonthView {
         cx.notify();
     }
 
-    fn scope_picker(&self, colors: Palette, cx: &mut Context<Self>) -> Div {
+    pub(super) fn scope_picker(&self, colors: Palette, cx: &mut Context<Self>) -> Div {
         let a = &self.access;
         let expanded = a.browser.scope_details;
         let read = tr("이슈와 마감일을 확인해요.", "View issues and due dates.");
@@ -362,8 +362,8 @@ impl MonthView {
                 "Approve viewing and editing for the same account and workspace. read,issues:create allows reading, creating and updating issues, adding attachments, file uploads, and subscribing or unsubscribing. Mogu only creates issues, changes status and sets or clears due dates. After approval, repeat your action in the calendar.",
             ),
             _ if leaving => tr(
-                "기기에 저장한 연결 정보와 개인 키, 불러온 이슈를 삭제합니다. Linear 이슈는 유지됩니다.",
-                "Removes saved connections, personal keys and loaded issues from this device. Linear issues stay unchanged.",
+                "현재 워크스페이스의 연결과 필터를 이 기기에서 삭제합니다. 다른 연결과 Linear 이슈는 유지됩니다.",
+                "Removes this workspace connection and filters from the device. Other connections and Linear issues stay unchanged.",
             ),
             _ if busy || choose_scope => "",
             _ if form && a.browser_session() => tr(
@@ -416,7 +416,12 @@ impl MonthView {
         } else {
             tr("취소", "Cancel")
         };
-        let remove = if a.browser_session() || a.browser.blocked {
+        let registered = self
+            .local
+            .prefs
+            .workspace_slots
+            .contains_key(&a.workspaces.slot);
+        let remove = if a.browser_session() || a.browser.blocked || (registered && !a.saved_key) {
             tr("연결 해제", "Disconnect")
         } else {
             tr("저장한 키 삭제", "Remove saved key")
@@ -432,7 +437,7 @@ impl MonthView {
                         .on_click(cx.listener(|v, _, w, cx| v.show_advanced(w, cx))),
                 )
             })
-            .when(choose_scope, |s| {
+            .when(choose_scope && self.access.workspaces.slot == 0, |s| {
                 s.child(
                     link(
                         "personal",
@@ -465,7 +470,7 @@ impl MonthView {
                 )
             })
             .when(
-                form && (a.saved_key || a.browser_session() || a.browser.blocked),
+                form && (registered || a.saved_key || a.browser_session() || a.browser.blocked),
                 |s| {
                     s.child(link("remove-key", remove, &a.remove).on_click(cx.listener(
                         |v, _, w, cx| {
@@ -621,6 +626,11 @@ impl MonthView {
                 },
             )
             .child(links)
+            .when(
+                form && (self.local.prefs.workspace_slots.len() > 1
+                    || self.local.prefs.pending_slot.is_some()),
+                |s| s.child(self.workspace_control(colors, cx)),
+            )
             .when(!choose_scope && !leaving && !busy, |s| {
                 s.child(
                     Type::Caption
@@ -661,5 +671,6 @@ impl MonthView {
                     .child(body),
             )
             .when(wide && !leaving, |s| s.child(preview(colors)))
+            .children(self.workspace_menu(window, colors, cx))
     }
 }

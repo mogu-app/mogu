@@ -40,6 +40,7 @@ pub(super) struct Access {
     key: Entity<InputState>,
     id: Entity<InputState>,
     browser: oauth::Browser,
+    workspaces: oauth::Workspaces,
     scroll: ScrollHandle,
     scope_read: FocusHandle,
     scope_edit: FocusHandle,
@@ -60,10 +61,14 @@ pub(super) struct Access {
 
 impl Access {
     fn marker(&self) -> std::io::Result<DisconnectMarker> {
+        self.marker_for(self.workspaces.slot)
+    }
+
+    fn marker_for(&self, slot: u64) -> std::io::Result<DisconnectMarker> {
         #[cfg(not(test))]
-        return DisconnectMarker::local();
+        return DisconnectMarker::for_slot(slot);
         #[cfg(test)]
-        Ok(self.fixture.marker())
+        Ok(self.fixture.marker_for(slot))
     }
 
     pub fn new(window: &mut Window, cx: &mut Context<MonthView>) -> Self {
@@ -146,6 +151,7 @@ impl Access {
             scope_info,
             id,
             browser: oauth::Browser::default(),
+            workspaces: oauth::Workspaces::new(cx),
             advanced,
             personal,
             remove,
@@ -169,6 +175,10 @@ impl Access {
         self.step == Step::Connected
     }
 
+    pub fn remote_warning(&self) -> bool {
+        self.browser.remote_warning
+    }
+
     pub fn changing_grant(&self) -> bool {
         self.client.is_some() && matches!(self.step, Step::Waiting | Step::Checking)
     }
@@ -182,6 +192,8 @@ impl Access {
     }
 
     pub fn expire(&mut self, error: LoadError, window: &mut Window, cx: &mut Context<MonthView>) {
+        self.workspaces.dismiss();
+        self.browser.remote_warning = false;
         self.cancel_browser();
         if let Some(client) = self.client.take() {
             client.disconnect();
@@ -326,6 +338,7 @@ impl MonthView {
         if self.demo
             || self.access.step != Step::Form
             || self.access.browser_session()
+            || self.access.workspaces.slot != 0
             || self.access.browser.blocked
         {
             return;
@@ -346,6 +359,7 @@ impl MonthView {
         self.access.retry_saved = false;
         self.access.step = Step::Checking;
         let epoch = self.board.begin_session();
+        let expected = self.local.prefs.workspace_slots.get(&0).cloned();
         let marker = self.access.marker();
         let executor = cx.background_executor().clone();
         #[cfg(test)]
@@ -373,6 +387,11 @@ impl MonthView {
                             #[cfg(test)]
                             let client = Arc::new(fixture.client(key));
                             let identity = client.identity()?;
+                            if expected.is_some_and(|(workspace, user)| {
+                                workspace != identity.workspace.id || user != identity.viewer.id
+                            }) {
+                                return Err(LoadError::Unauthorized);
+                            }
                             Ok((client, identity))
                         })
                         .await
@@ -443,7 +462,8 @@ impl MonthView {
         self.request_lifetime = None;
         let epoch = self.board.begin_session();
         let saved = self.local.prefs.filters(&identity);
-        if self.local.prefs.select_account(&identity) {
+        let changed = self.remember_workspace(&identity);
+        if self.local.prefs.select_account(&identity) || changed {
             self.persist(cx);
         }
         self.board.attach(epoch, identity, saved);
@@ -466,6 +486,16 @@ impl MonthView {
         let marker = self.access.marker();
         let marked = marker.as_ref().is_ok_and(|m| m.begin().is_ok());
         let cleared = self.clear_account();
+        let mut remaining = self.local.prefs.clone();
+        remaining
+            .workspace_slots
+            .remove(&self.access.workspaces.slot);
+        remaining.active_slot = remaining
+            .workspace_slots
+            .keys()
+            .next()
+            .copied()
+            .unwrap_or_default();
         let epoch = self.board.begin_session();
         self.calendar.selected = None;
         self.grid_changed(window, cx);
@@ -478,10 +508,15 @@ impl MonthView {
         self.access.step = Step::Deleting;
         self.access.error = None;
         self.access.clear(window, cx);
-        #[cfg(not(test))]
-        let removal = remove_key(cx);
-        #[cfg(test)]
-        let removal = self.access.fixture.remove(cx);
+        let removal = if self.access.workspaces.slot == 0 {
+            #[cfg(not(test))]
+            let task = remove_key(cx);
+            #[cfg(test)]
+            let task = self.access.fixture.remove(cx);
+            task
+        } else {
+            Task::ready(Ok(()))
+        };
         let executor = cx.background_executor().clone();
         cx.spawn_in(window, async move |view, cx| {
             let remote = browser.await;
@@ -492,6 +527,16 @@ impl MonthView {
                 remote.map_err(|_| StorageError::Delete)?;
                 removal.await?;
                 if !cleared.ok_or(StorageError::Delete)?.await.unwrap_or(false) || !marked {
+                    return Err(StorageError::Delete);
+                }
+                // Keep the marker and the original registry available for retry
+                // until both the OS and the updated registry are durable.
+                let saved = view
+                    .update(cx, |v, _| v.enqueue_snapshot(remaining.clone()))
+                    .ok()
+                    .flatten()
+                    .ok_or(StorageError::Delete)?;
+                if !saved.await.unwrap_or(false) {
                     return Err(StorageError::Delete);
                 }
                 executor
@@ -513,7 +558,15 @@ impl MonthView {
                         view.access.saved_key = false;
                         view.access.retry_saved = false;
                         view.access.from_form = false;
-                        window.focus(&view.access.submit, cx);
+                        view.local.prefs = remaining;
+                        view.access
+                            .workspaces
+                            .forget_active(view.local.prefs.active_slot);
+                        if !view.local.prefs.workspace_slots.is_empty() {
+                            view.restore_connection(window, cx);
+                        } else {
+                            window.focus(&view.access.submit, cx);
+                        }
                     }
                     Err(error) => {
                         view.access.browser.remote_warning = warn;
@@ -530,6 +583,9 @@ impl MonthView {
     }
 
     pub(super) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.access.workspaces.showing() {
+            return;
+        }
         self.access.step = Step::Settings;
         window.focus(&self.access.settings.close, cx);
         cx.notify();

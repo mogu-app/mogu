@@ -260,6 +260,9 @@ impl Render for MonthView {
             .when(self.board.identity().is_some(), |row| {
                 row.child(self.sync_bar(compact, colors, cx))
             })
+            .when(!self.demo && self.board.identity().is_some(), |s| {
+                s.child(self.workspace_control(colors, cx))
+            })
             .child(self.account_control(colors, cx));
 
         let calendar = Type::Body.apply(div().font(theme::system_font()));
@@ -306,6 +309,7 @@ impl Render for MonthView {
             })
             .child(self.render_grid(window, colors, cx))
             .children(self.compose_layer(window, colors, cx))
+            .children(self.workspace_menu(window, colors, cx))
     }
 }
 
@@ -345,6 +349,22 @@ fn main() {
     ) else {
         eprintln!("Unsupported Mogu test or preview options.");
         std::process::exit(2);
+    };
+    // A second process may have a different active slot. Serialize the entire
+    // read/modify/write lifetime, including the final preference queue drain.
+    let _writer = if matches!(launch, Launch::Normal) {
+        match mogu_platform::Preferences::acquire_writer() {
+            Ok(lease) => Some(lease),
+            Err(error) => {
+                eprintln!(
+                    "Could not open the Mogu settings. Close other Mogu windows and retry ({:?}).",
+                    error.kind()
+                );
+                std::process::exit(1);
+            }
+        }
+    } else {
+        None
     };
     gpui_kit::application()
         .with_assets(gpui_kit::assets::Assets)

@@ -1,0 +1,335 @@
+use super::{Fixture, Named, Session, TestAppContext, TestWindowExt, day, demo, px, size, start};
+
+fn connected(cx: &mut TestAppContext) -> (Fixture, Session, Fixture) {
+    let (device, app) = start(cx);
+    app.click(cx, "advanced");
+    app.input_id(cx, "Example123");
+    device.answer(cx, Ok(()));
+    let second = device.slot(1);
+    second.0.lock().unwrap().workspace = Some(Named {
+        id: "orchard".into(),
+        name: "Orchard".into(),
+    });
+    (device, app, second)
+}
+
+fn begin(app: &Session, cx: &mut TestAppContext, edit: bool) {
+    app.click(cx, "workspace-switch");
+    app.click(cx, "workspace-add");
+    if edit {
+        app.click(cx, "scope-edit");
+    }
+    app.click(cx, "workspace-connect");
+}
+
+fn switch(app: &Session, cx: &mut TestAppContext, slot: usize) {
+    app.click(cx, "workspace-switch");
+    app.run(cx, |_, w, cx| w.click(("workspace-option", slot), cx));
+}
+
+#[gpui_kit::test]
+fn workspace_switch_restores_only_its_filters_and_access(cx: &mut TestAppContext) {
+    let (device, app, second) = connected(cx);
+    app.december(cx);
+    app.click(cx, "all");
+    app.run(cx, |_, w, cx| w.click(day(12).num_days_from_ce(), cx));
+    let epoch = app.run(cx, |view, _, cx| view.read(cx).board.epoch());
+    begin(&app, cx, true);
+    assert_eq!(second.0.lock().unwrap().authorizations, [true]);
+    second.answer(cx, Ok(()));
+    app.run(cx, |view, w, cx| {
+        let v = view.read(cx);
+        let who = v.board.identity().unwrap();
+        assert_eq!(who.workspace.id, "orchard");
+        assert!(v.board.epoch() > epoch);
+        assert!(v.calendar.selected.is_none() && w.try_find("day-panel").is_none());
+        assert_eq!(v.calendar.month.first(), day(1));
+        assert!(v.board.filters().is_mine(&who.viewer.id));
+        assert!(v.access.client.as_ref().unwrap().can_edit());
+    });
+    switch(&app, cx, 0);
+    app.run(cx, |view, _, cx| {
+        let v = view.read(cx);
+        assert!(v.board.identity() == Some(&demo::identity()));
+        assert!(v.board.filters().is_all());
+        assert!(!v.access.client.as_ref().unwrap().can_edit());
+    });
+    switch(&app, cx, 1);
+    let restored = Session::open(cx, &device);
+    restored.run(cx, |view, _, cx| {
+        assert_eq!(
+            view.read(cx).board.identity().unwrap().workspace.id,
+            "orchard"
+        )
+    });
+    switch(&restored, cx, 0);
+    switch(&restored, cx, 1);
+    restored.click(cx, "account");
+    restored.click(cx, "disconnect");
+    restored.click(cx, "continue");
+    assert!(second.0.lock().unwrap().grant.is_none());
+    assert!(device.0.lock().unwrap().grant.is_some());
+    restored.run(cx, |view, _, cx| {
+        let v = view.read(cx);
+        assert!(v.board.identity() == Some(&demo::identity()));
+        assert!(v.board.filters().is_all());
+        assert_eq!(v.local.prefs.workspace_slots.len(), 1);
+    });
+}
+
+#[gpui_kit::test]
+fn workspace_cancel_duplicate_and_denial_preserve_calendar(cx: &mut TestAppContext) {
+    let (device, app, second) = connected(cx);
+    let epoch = app.run(cx, |view, _, cx| view.read(cx).board.epoch());
+    begin(&app, cx, false);
+    assert_eq!(second.0.lock().unwrap().authorizations, [false]);
+    app.click(cx, "workspace-close");
+    begin(&app, cx, true);
+    second.answer(cx, Err(mogu_oauth::Error::Denied));
+    app.click(cx, "workspace-close");
+    second.0.lock().unwrap().workspace = None;
+    begin(&app, cx, false);
+    second.answer(cx, Ok(()));
+    app.run(cx, |view, w, cx| {
+        let v = view.read(cx);
+        assert!(w.try_find("workspace-error").is_some());
+        assert!(v.board.identity() == Some(&demo::identity()));
+        assert_eq!(v.board.epoch(), epoch);
+        assert_eq!(v.local.prefs.workspace_slots.len(), 1);
+        assert!(v.local.prefs.pending_slot.is_none());
+        assert!(device.0.lock().unwrap().grant.is_some());
+        assert!(second.0.lock().unwrap().grant.is_none());
+        w.press("escape", cx);
+        assert!(w.try_find("workspace-menu").is_none());
+    });
+}
+
+#[gpui_kit::test]
+fn workspace_pending_recovery_only_after_verification(cx: &mut TestAppContext) {
+    let (device, app, second) = connected(cx);
+    second.0.lock().unwrap().identity_failed = true;
+    begin(&app, cx, false);
+    second.answer(cx, Ok(()));
+    assert_eq!(device.0.lock().unwrap().prefs.pending_slot, Some(1));
+    let restored = Session::open(cx, &device);
+    restored.run(cx, |view, _, cx| {
+        assert!(view.read(cx).board.identity() == Some(&demo::identity()))
+    });
+    second.0.lock().unwrap().identity_failed = false;
+    restored.click(cx, "workspace-switch");
+    restored.click(cx, "workspace-add");
+    restored.run(cx, |view, _, cx| {
+        assert_eq!(
+            view.read(cx).board.identity().unwrap().workspace.id,
+            "orchard"
+        )
+    });
+    assert_eq!(second.0.lock().unwrap().authorizations, [false]);
+    assert!(device.0.lock().unwrap().prefs.pending_slot.is_none());
+    switch(&restored, cx, 0);
+    second.0.lock().unwrap().workspace = None;
+    switch(&restored, cx, 1);
+    restored.run(cx, |view, w, cx| {
+        assert!(view.read(cx).board.identity() == Some(&demo::identity()));
+        assert!(w.try_find("workspace-error").is_some());
+    });
+}
+
+#[gpui_kit::test]
+fn workspace_toolbar_and_permission_picker_fit_small_window(cx: &mut TestAppContext) {
+    let (_, app, second) = connected(cx);
+    cx.simulate_window_resize(app.handle, size(px(640.), px(440.)));
+    second.0.lock().unwrap().workspace.as_mut().unwrap().name = "A long workspace name ".repeat(10);
+    begin(&app, cx, false);
+    second.answer(cx, Ok(()));
+    app.run(cx, |_, w, cx| {
+        for id in ["workspace-switch", "account", "refresh"] {
+            let bounds = w.find(id).bounds();
+            assert!(bounds.right() <= px(640.) && bounds.left() >= px(0.));
+        }
+        w.click("workspace-switch", cx);
+        w.press("escape", cx);
+        assert!(w.try_find("workspace-menu").is_none());
+    });
+}
+use mogu_calendar::Datelike;
+
+#[gpui_kit::test]
+fn workspace_personal_key_survives_adding_and_removing_oauth(cx: &mut TestAppContext) {
+    let (device, app) = start(cx);
+    app.enter(cx, "fixture");
+    let second = device.slot(1);
+    second.0.lock().unwrap().workspace = Some(Named {
+        id: "orchard".into(),
+        name: "Orchard".into(),
+    });
+    app.click(cx, "workspace-switch");
+    app.click(cx, "workspace-add");
+    app.run(cx, |view, w, cx| {
+        view.read(cx)
+            .access
+            .id
+            .clone()
+            .update(cx, |input, cx| input.set_value("Example123", w, cx));
+        w.click("workspace-connect", cx);
+    });
+    second.answer(cx, Ok(()));
+    switch(&app, cx, 0);
+    app.run(cx, |view, _, cx| {
+        let v = view.read(cx);
+        assert!(v.board.identity() == Some(&demo::identity()));
+        assert!(v.access.saved_key && !v.access.browser_session());
+    });
+    switch(&app, cx, 1);
+    app.click(cx, "account");
+    app.click(cx, "disconnect");
+    app.click(cx, "continue");
+    app.run(cx, |view, _, cx| {
+        assert!(view.read(cx).board.identity() == Some(&demo::identity()))
+    });
+    assert!(device.0.lock().unwrap().key.is_some());
+    assert!(second.0.lock().unwrap().grant.is_none());
+}
+
+#[gpui_kit::test]
+fn workspace_failed_active_login_still_allows_return_to_original(cx: &mut TestAppContext) {
+    let (device, app, second) = connected(cx);
+    begin(&app, cx, false);
+    second.answer(cx, Ok(()));
+    second.0.lock().unwrap().verify_failed = true;
+    let restored = Session::open(cx, &device);
+    restored.run(cx, |view, _, cx| {
+        assert!(view.read(cx).board.identity().is_none())
+    });
+    switch(&restored, cx, 0);
+    restored.run(cx, |view, _, cx| {
+        let v = view.read(cx);
+        assert!(v.board.identity() == Some(&demo::identity()));
+        assert_eq!(v.local.prefs.active_slot, 0);
+        assert!(v.access.connected());
+    });
+    assert!(second.0.lock().unwrap().grant.is_some());
+}
+
+#[gpui_kit::test]
+fn workspace_deletion_marker_and_retry_target_only_the_active_slot(cx: &mut TestAppContext) {
+    let (device, app, second) = connected(cx);
+    begin(&app, cx, false);
+    second.answer(cx, Ok(()));
+    second.0.lock().unwrap().oauth_delete_failed = true;
+    app.click(cx, "account");
+    app.click(cx, "disconnect");
+    app.click(cx, "continue");
+    assert!(!device.marker().pending().unwrap());
+    assert!(device.marker_for(1).pending().unwrap());
+    assert_eq!(device.0.lock().unwrap().prefs.active_slot, 1);
+    let restored = Session::open(cx, &device);
+    restored.run(cx, |view, _, cx| {
+        let v = view.read(cx);
+        assert!(v.board.identity().is_none() && v.access.step == super::Step::DeleteFailed);
+    });
+    second.0.lock().unwrap().oauth_delete_failed = false;
+    restored.click(cx, "continue");
+    assert!(!device.marker_for(1).pending().unwrap());
+    restored.run(cx, |view, _, cx| {
+        assert!(view.read(cx).board.identity() == Some(&demo::identity()))
+    });
+    assert!(device.0.lock().unwrap().grant.is_some());
+    assert!(second.0.lock().unwrap().grant.is_none());
+}
+
+#[gpui_kit::test]
+fn workspace_stored_personal_key_must_still_match_its_owner(cx: &mut TestAppContext) {
+    let (device, app) = start(cx);
+    app.enter(cx, "fixture");
+    device.0.lock().unwrap().key = crate::credentials::parse_key("other");
+    let restored = Session::open(cx, &device);
+    restored.run(cx, |view, _, cx| {
+        let v = view.read(cx);
+        assert!(v.board.identity().is_none() && v.board.issues().is_empty());
+        assert_eq!(
+            v.local.prefs.workspace_slots[&0].1,
+            demo::identity().viewer.id
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn workspace_pending_can_be_cancelled_and_forgotten_without_touching_active(
+    cx: &mut TestAppContext,
+) {
+    let (device, app, second) = connected(cx);
+    second.0.lock().unwrap().identity_failed = true;
+    begin(&app, cx, false);
+    second.answer(cx, Ok(()));
+    second.0.lock().unwrap().identity_failed = false;
+    app.run(cx, |_, w, cx| {
+        w.click("workspace-add", cx);
+        w.click("workspace-close", cx);
+    });
+    app.run(cx, |view, w, cx| {
+        assert!(view.read(cx).board.identity() == Some(&demo::identity()));
+        assert!(w.try_find("workspace-menu").is_none());
+    });
+    second.0.lock().unwrap().verify_failed = true;
+    app.click(cx, "workspace-switch");
+    app.click(cx, "workspace-forget-pending");
+    assert!(device.0.lock().unwrap().prefs.pending_slot.is_none());
+    assert!(device.0.lock().unwrap().grant.is_some());
+    assert!(second.0.lock().unwrap().grant.is_none());
+    second.0.lock().unwrap().verify_failed = false;
+    app.click(cx, "workspace-close");
+    begin(&app, cx, false);
+    second.answer(cx, Ok(()));
+    app.run(cx, |view, _, cx| {
+        assert_eq!(
+            view.read(cx).board.identity().unwrap().workspace.id,
+            "orchard"
+        )
+    });
+}
+
+#[gpui_kit::test]
+fn workspace_manage_expired_inactive_connection_without_removing_current(cx: &mut TestAppContext) {
+    let (device, app, second) = connected(cx);
+    app.click(cx, "all");
+    begin(&app, cx, false);
+    second.answer(cx, Ok(()));
+    switch(&app, cx, 0);
+    second.0.lock().unwrap().verify_failed = true;
+    switch(&app, cx, 1);
+    app.click(cx, "workspace-manage");
+    second.0.lock().unwrap().revoke_failed = true;
+    app.click(cx, "remove-key");
+    app.click(cx, "continue");
+    app.run(cx, |view, w, cx| {
+        let v = view.read(cx);
+        assert!(v.board.identity() == Some(&demo::identity()) && v.board.filters().is_all());
+        assert!(w.try_find("disconnect-warning").is_some());
+    });
+    assert!(device.0.lock().unwrap().grant.is_some());
+    assert!(second.0.lock().unwrap().grant.is_none());
+}
+
+#[gpui_kit::test]
+fn workspace_failed_registry_save_leaves_marker_for_retry(cx: &mut TestAppContext) {
+    let (device, app, second) = connected(cx);
+    begin(&app, cx, false);
+    second.answer(cx, Ok(()));
+    app.run(cx, |view, w, cx| {
+        view.update(cx, |v, cx| {
+            v.local
+                .use_test_writer(cx, |p| p.workspace_slots.contains_key(&1))
+        });
+        w.click("account", cx);
+        w.click("disconnect", cx);
+        w.click("continue", cx);
+    });
+    assert!(second.0.lock().unwrap().grant.is_none());
+    assert!(device.marker_for(1).pending().unwrap());
+    let retry = Session::open(cx, &device);
+    retry.click(cx, "continue");
+    assert!(!device.marker_for(1).pending().unwrap());
+    assert_eq!(device.0.lock().unwrap().prefs.active_slot, 0);
+    assert_eq!(device.0.lock().unwrap().prefs.workspace_slots.len(), 1);
+}

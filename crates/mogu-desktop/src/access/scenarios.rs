@@ -18,6 +18,8 @@ use std::sync::{
 
 #[derive(Default)]
 struct State {
+    slots: std::collections::HashMap<u64, Fixture>,
+    workspace: Option<Named>,
     key: Option<Key>,
     reads: usize,
     grant: Option<mogu_linear::OAuthAccess>,
@@ -60,9 +62,26 @@ fn named(row: &Named) -> Value {
 }
 
 impl Fixture {
+    pub(super) fn slot(&self, slot: u64) -> Self {
+        if slot == 0 {
+            return self.clone();
+        }
+        self.0
+            .lock()
+            .unwrap()
+            .slots
+            .entry(slot)
+            .or_default()
+            .clone()
+    }
+
     pub(super) fn marker(&self) -> mogu_platform::DisconnectMarker {
+        self.marker_for(0)
+    }
+
+    pub(super) fn marker_for(&self, slot: u64) -> mogu_platform::DisconnectMarker {
         let dir = self.1.get_or_init(|| tempfile::tempdir().unwrap());
-        mogu_platform::DisconnectMarker::in_directory(dir.path())
+        mogu_platform::DisconnectMarker::in_directory_for_slot(dir.path(), slot)
     }
 
     pub(super) fn remove(&self, cx: &App) -> Task<Result<(), StorageError>> {
@@ -89,6 +108,9 @@ impl Fixture {
             let query = body["query"].as_str().unwrap();
             assert!(query.starts_with("query ") && !query.contains("mutation"));
             let mut identity = demo::identity();
+            if let Some(workspace) = self.0.lock().unwrap().workspace.clone() {
+                identity.workspace = workspace;
+            }
             match key.as_str() {
                 "fixture" => (),
                 "other" => identity.viewer.id = "alex".into(),
@@ -1345,3 +1367,5 @@ fn calendar_edit_entry_points_require_consent_and_a_fresh_action(cx: &mut TestAp
         assert_eq!(view.read(cx).calendar.selected, Some(day(8)));
     });
 }
+
+mod workspaces;

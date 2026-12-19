@@ -81,11 +81,18 @@ impl MonthView {
     }
 
     pub(super) fn enqueue_save(&mut self) -> Option<oneshot::Receiver<bool>> {
+        self.enqueue_snapshot(self.local.prefs.clone())
+    }
+
+    pub(super) fn enqueue_snapshot(
+        &mut self,
+        prefs: Preferences,
+    ) -> Option<oneshot::Receiver<bool>> {
         let writer = self.local.writer.as_ref()?;
         let (reply, result) = oneshot::channel();
         self.local.revision += 1;
         // A closed writer drops the reply and the receiver reports failure.
-        let _ = writer.unbounded_send((self.local.prefs.clone(), reply));
+        let _ = writer.unbounded_send((prefs, reply));
         Some(result)
     }
 
@@ -110,6 +117,23 @@ impl MonthView {
         self.request_lifetime = None;
         if let Some(identity) = self.board.identity() {
             self.local.prefs.clear_filters(identity);
+        } else if let Some((workspace, user)) = self
+            .local
+            .prefs
+            .workspace_slots
+            .get(&self.local.prefs.active_slot)
+            .cloned()
+        {
+            self.local.prefs.clear_filters(&mogu_core::Identity {
+                workspace: mogu_core::Named {
+                    id: workspace,
+                    name: String::new(),
+                },
+                viewer: mogu_core::Named {
+                    id: user,
+                    name: String::new(),
+                },
+            });
         } else {
             self.local.prefs.clear_last_filters();
         }
@@ -280,6 +304,10 @@ impl MonthView {
             Type::Caption
                 .apply(div())
                 .text_color(colors.muted)
+                .when(self.access.remote_warning(),|s|s.child(
+                    div().id("disconnect-warning").test_support().px(px(24.)).text_color(colors.warning)
+                        .child(tr("이전 연결을 기기에서 삭제했습니다. Linear에서 해당 앱 권한 해제를 확인하세요.",
+                            "Previous connection removed locally. Check its app permissions in Linear."))))
                 .when(self.local.warning, |s| {
                     s.child(div().px(px(24.)).text_color(colors.warning).child(tr(
                         "기기 설정을 읽거나 저장하지 못했습니다.",
