@@ -1075,6 +1075,9 @@ fn oauth_layout_and_scope_across_languages_and_modes(cx: &mut TestAppContext) {
     assert_eq!(device.0.lock().unwrap().authorizations, [InitialEdit]);
     app.run(cx, |_, w, _| w.remove_window());
     let (device, app) = legacy_read(cx);
+    app.run(cx, |_, w, _| w.activate_window());
+    cx.simulate_window_resize(app.handle, size(px(640.), px(440.)));
+    cx.simulate_window_scale_factor_change(app.handle, 2.);
     for language in ["en", "ko"] {
         for mode in ["light", "dark"] {
             app.run(cx, |view, w, cx| {
@@ -1101,6 +1104,25 @@ fn oauth_layout_and_scope_across_languages_and_modes(cx: &mut TestAppContext) {
                 assert!(view.read(cx).access.step == Step::Consent);
                 w.press("escape", cx);
                 assert!(view.read(cx).access.connected());
+                view.update(cx, |v, cx| v.request_edit_access(w, cx));
+                w.render_frame(cx);
+                w.click("scope-info", cx);
+            });
+            app.run(cx, |_, w, cx| {
+                w.press("tab", cx);
+            });
+            app.run(cx, |view, w, cx| {
+                assert_eq!(w.find("continue").focused(), Some(true));
+                assert!(
+                    w.find("continue").bounds().bottom() <= px(440.),
+                    "approval {:?} scroll {:?} max {:?}",
+                    w.find("continue").bounds(),
+                    view.read(cx).access.scroll.offset(),
+                    view.read(cx).access.scroll.max_offset()
+                );
+                w.click("cancel", cx);
+                assert!(view.read(cx).access.connected());
+                assert!(!view.read(cx).access.browser.scope_details);
             });
         }
     }
