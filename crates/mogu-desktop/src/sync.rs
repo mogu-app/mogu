@@ -244,6 +244,7 @@ impl MonthView {
                             .child(time)
                     })),
             )
+            .when(!compact, |row| row.child(self.scope_bar(colors, cx)))
             .child(
                 control("refresh", refresh, &self.refresh_focus, colors)
                     .rounded(px(12.))

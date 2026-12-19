@@ -126,6 +126,18 @@ fn dense_and_empty_months(cx: &mut TestAppContext) {
             if width < 880. {
                 assert!(summary.bottom() <= updated.top());
             }
+            let filter = window.find("filter-toggle");
+            assert_eq!(
+                filter.label(),
+                Some(if english { "Filters" } else { "필터" })
+            );
+            assert!(filter.bounds().right() <= px(width));
+            if width >= 980. {
+                assert!(filter.bounds().right() <= window.find("refresh").bounds().left());
+                assert!(updated.right() <= window.find("mine").bounds().left());
+            } else {
+                assert!(filter.bounds().top() >= window.find("next").bounds().bottom());
+            }
             // Adjacent rectangles can differ by a floating point rounding unit
             // when converted back from physical pixels at fractional DPI.
             let physical = |p: gpui_kit::Pixels| (f32::from(p) * s).round();
