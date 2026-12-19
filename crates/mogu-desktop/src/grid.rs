@@ -313,6 +313,13 @@ impl MonthView {
                     ))
                 }));
             }
+            if self.access.client.is_some() {
+                let key = format!("add-{}", dates[index]);
+                if self.grid.handle(&key, cx).is_focused(window) {
+                    focused = Some(index);
+                }
+                keys.insert(key);
+            }
             if self.day_focus[index].is_focused(window) {
                 focused = Some(index)
             }
@@ -525,7 +532,7 @@ impl MonthView {
             })
             .child(date.day().to_string());
         let face = Type::Date
-            .apply(div())
+            .apply(div().group("day-face"))
             .size_full()
             .p(px(theme::DAY_PADDING))
             .border_2()
@@ -553,6 +560,54 @@ impl MonthView {
                                 .tooltip(move |window, cx| {
                                     Tooltip::new(label.clone()).build(window, cx)
                                 }),
+                        )
+                    })
+                    .when(self.access.client.is_some(), |row| {
+                        let key = format!("add-{date}");
+                        let handle = self.grid.focus[&key].clone().tab_stop(!self.grid.overlay);
+                        let label = format!("{} · {date}", tr("새 이슈", "New issue"));
+                        row.child(div().flex_1()).child(
+                            div()
+                                .id(SharedString::from(key))
+                                .role(Role::Button)
+                                .test_support()
+                                .aria_label(label.clone())
+                                .track_focus(&handle)
+                                .tooltip(move |w, cx| Tooltip::new(label.clone()).build(w, cx))
+                                .flex_none()
+                                .size(px(26.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(7.))
+                                .border_2()
+                                .border_color(transparent_black())
+                                .text_color(colors.muted)
+                                .when(!selected, |s| {
+                                    s.opacity(0.).group_hover("day-face", |s| s.opacity(1.))
+                                })
+                                .hover(|s| {
+                                    s.bg(colors.accent.fill)
+                                        .text_color(colors.accent.foreground)
+                                })
+                                .focus_visible(|s| s.opacity(1.).border_color(colors.focus))
+                                .on_click(cx.listener(move |view, event: &ClickEvent, w, cx| {
+                                    cx.stop_propagation();
+                                    if !view.access.client.as_ref().is_some_and(|c| c.can_edit()) {
+                                        view.request_edit_access(w, cx);
+                                        return;
+                                    }
+                                    view.grid.panel = None;
+                                    view.calendar.selected = Some(date);
+                                    view.open_composer(
+                                        date,
+                                        event.position(),
+                                        handle.clone(),
+                                        w,
+                                        cx,
+                                    );
+                                }))
+                                .child(Icon::new(IconName::Plus).size(px(16.))),
                         )
                     }),
             );

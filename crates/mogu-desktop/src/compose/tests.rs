@@ -1,0 +1,291 @@
+use super::Datelike;
+use super::{Arc, Date, LinearClient, LoadError, MonthView, Phase, set_locale};
+use gpui_kit::Focusable;
+use gpui_kit::test::TestWindowExt;
+use gpui_kit::{
+    AnyWindowHandle, App, AppContext, Entity, EntityInputHandler, TestAppContext, Window,
+    WindowOptions, px, size,
+};
+use mogu_linear::OAuthAccess;
+use serde_json::{Value, json};
+use std::sync::Mutex;
+
+#[derive(Default)]
+struct Traffic {
+    writes: Vec<Value>,
+    refreshes: usize,
+    fail_write: bool,
+    fail_read: bool,
+}
+
+struct Session {
+    window: AnyWindowHandle,
+    view: Entity<MonthView>,
+    traffic: Arc<Mutex<Traffic>>,
+}
+
+fn page(nodes: Value) -> Value {
+    json!({"nodes":nodes,"pageInfo":{"hasNextPage":false}})
+}
+
+fn open_date(w: &mut Window, cx: &mut App) {
+    w.hover(
+        Date::from_ymd_opt(2026, 12, 8).unwrap().num_days_from_ce(),
+        cx,
+    );
+    w.click("add-2026-12-08", cx);
+}
+
+impl Session {
+    fn new(cx: &mut TestAppContext) -> Self {
+        let traffic = Arc::new(Mutex::new(Traffic::default()));
+        let log = traffic.clone();
+        let client = LinearClient::offline_oauth(OAuthAccess::Issues, move |body| {
+            let mut log = log.lock().unwrap();
+            let mut data = json!({"viewer":{"id":"me","name":"Viewer"},"organization":{"id":"org","name":"Workspace"}});
+            let team = &body["variables"]["team"];
+            let mut owner = json!({"id":team,"name":"Team"});
+            match body["query"]
+                .as_str()
+                .unwrap()
+                .split_whitespace()
+                .nth(1)
+                .unwrap()
+                .split('(')
+                .next()
+                .unwrap()
+            {
+                "Teams" => {
+                    if log.fail_read {
+                        return Err(LoadError::Network);
+                    }
+                    data["teams"] = page(json!([{"id":"a","name":"A"},{"id":"b","name":"B"}]));
+                }
+                "Members" => {
+                    owner["members"] = page(if team == "a" {
+                        json!([{"id":"me","name":"Viewer"}])
+                    } else {
+                        json!([])
+                    })
+                }
+                "States" => {
+                    owner["states"] =
+                        page(json!([{"id":"todo","name":"Todo","type":"unstarted","position":0}]))
+                }
+                "Projects" => owner["projects"] = page(json!([{"id":"p","name":"Project"}])),
+                "CreateIssue" => {
+                    log.writes.push(body["variables"]["input"].clone());
+                    if log.fail_write {
+                        return Err(LoadError::Network);
+                    }
+                    data["issueCreate"] = json!({"success":true,"issue":{
+                        "id":"one","identifier":"TEST-1","title":"한글","dueDate":"2026-12-08",
+                        "team":{"id":"a","name":"A"},"state":{"id":"todo","name":"Todo"},
+                        "assignee":null,"project":{"id":"p","name":"Project"},"url":"https://linear.app/test/issue/TEST-1"
+                    }});
+                }
+                "Calendar" => {
+                    log.refreshes += 1;
+                    data["issues"] = page(json!([]));
+                }
+                _ => (),
+            }
+            data["team"] = owner;
+            Ok(json!({"data":data}))
+        });
+        let identity = client.identity().unwrap();
+        let (window, view) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            set_locale("ko");
+            gpui_kit::open_window(WindowOptions::default(), cx, |w, cx| {
+                cx.new(|cx| {
+                    let mut view = MonthView::new(Date::from_ymd_opt(2026, 12, 8).unwrap(), w, cx);
+                    view.access.show_test_calendar();
+                    view.access.client = Some(Arc::new(client));
+                    let epoch = view.board.begin_session();
+                    assert!(view.board.attach(epoch, identity, None));
+                    view
+                })
+            })
+            .unwrap()
+        });
+        cx.simulate_window_resize(window, size(px(1100.), px(780.)));
+        Self {
+            window,
+            view,
+            traffic,
+        }
+    }
+
+    fn run(
+        &self,
+        cx: &mut TestAppContext,
+        action: impl FnOnce(&Entity<MonthView>, &mut Window, &mut App),
+    ) {
+        cx.run_until_parked();
+        cx.update_window(self.window, |_, w, cx| {
+            w.render_frame(cx);
+            action(&self.view, w, cx);
+        })
+        .unwrap();
+    }
+
+    fn start(&self, cx: &mut TestAppContext) {
+        self.run(cx, |_, w, cx| open_date(w, cx));
+        self.run(cx, |v, w, cx| {
+            let input = v.read(cx).compose.draft.as_ref().unwrap().title.clone();
+            input.update(cx, |field, cx| {
+                field.replace_and_mark_text_in_range(None, "한", Some(1..1), w, cx)
+            });
+            w.press("enter", cx);
+            input.update(cx, |field, cx| field.set_value("한글", w, cx));
+            w.click(("compose-field", 0usize), cx);
+            w.click(("compose-option", 0usize), cx);
+        });
+    }
+}
+
+#[gpui_kit::test]
+fn expand_preserves_fields_and_submits_once(cx: &mut TestAppContext) {
+    let app = Session::new(cx);
+    app.start(cx);
+    app.run(cx, |v, w, cx| {
+        let draft = v.read(cx).compose.draft.as_ref().unwrap();
+        assert_eq!(draft.assignee.as_deref(), Some("me"));
+        w.click(("compose-field", 1usize), cx);
+        w.click(("compose-option", 0usize), cx);
+        w.click(("compose-field", 2usize), cx);
+        w.press("down", cx);
+        w.press("enter", cx);
+        w.click("compose-details", cx);
+        let draft = v.read(cx).compose.draft.as_ref().unwrap();
+        assert!(draft.expanded);
+        assert_eq!(draft.state.as_deref(), Some("todo"));
+        assert_eq!(draft.title.read(cx).value().as_ref(), "한글");
+        draft
+            .description
+            .clone()
+            .update(cx, |input, cx| input.set_value("메모", w, cx));
+    });
+    cx.simulate_window_resize(app.window, size(px(640.), px(440.)));
+    cx.simulate_window_scale_factor_change(app.window, 2.);
+    app.run(cx, |_, w, cx| {
+        assert!(app.traffic.lock().unwrap().writes.is_empty());
+        w.click(("compose-field", 3usize), cx);
+        w.click(("compose-option", 1usize), cx);
+        w.click("compose-submit", cx);
+        w.click("compose-submit", cx);
+    });
+    app.run(cx, |v, w, cx| {
+        let log = app.traffic.lock().unwrap();
+        let expected = json!({
+            "title":"한글","stateId":"todo","teamId":"a","dueDate":"2026-12-08",
+            "assigneeId":null,"projectId":"p","description":"메모"
+        });
+        assert_eq!(log.writes, vec![expected]);
+        assert_eq!(log.refreshes, 1);
+        assert!(w.find("compose-notice").label().unwrap().contains("필터"));
+        assert!(v.read(cx).board.filters().is_mine("me"));
+    });
+}
+
+#[gpui_kit::test]
+fn cancel_retry_and_unconfirmed_write(cx: &mut TestAppContext) {
+    let app = Session::new(cx);
+    app.traffic.lock().unwrap().fail_read = true;
+    app.run(cx, |_, w, cx| open_date(w, cx));
+    app.run(cx, |_, w, cx| {
+        app.traffic.lock().unwrap().fail_read = false;
+        w.click("compose-retry", cx);
+    });
+    app.run(cx, |v, w, cx| {
+        w.press("escape", cx);
+        assert!(v.read(cx).compose.draft.is_none());
+        assert_eq!(w.find("add-2026-12-08").focused(), Some(true));
+        assert!(app.traffic.lock().unwrap().writes.is_empty());
+    });
+    app.start(cx);
+    app.run(cx, |_, w, cx| {
+        w.click(("compose-field", 2usize), cx);
+        w.click(("compose-option", 1usize), cx);
+        w.click(("compose-field", 0usize), cx);
+        w.click(("compose-option", 1usize), cx);
+    });
+    app.run(cx, |v, w, cx| {
+        let draft = v.read(cx).compose.draft.as_ref().unwrap();
+        assert!(draft.assignee.is_none() && draft.state.is_none());
+        app.traffic.lock().unwrap().fail_write = true;
+        w.click("compose-submit", cx);
+    });
+    app.run(cx, |v, w, cx| {
+        let draft = v.read(cx).compose.draft.as_ref().unwrap();
+        assert!(draft.phase == Phase::Unconfirmed);
+        assert_eq!(draft.title.read(cx).value().as_ref(), "한글");
+        v.update(cx, |v, cx| v.submit_composer(w, cx));
+        w.click("compose-refresh", cx);
+    });
+    app.run(cx, |_, _, _| {
+        let log = app.traffic.lock().unwrap();
+        assert_eq!(log.writes.len(), 1);
+        assert_eq!(log.refreshes, 1);
+    });
+}
+
+#[gpui_kit::test]
+fn new_session_discards_draft_and_pending_response(cx: &mut TestAppContext) {
+    let app = Session::new(cx);
+    app.run(cx, |v, w, cx| {
+        open_date(w, cx);
+        v.update(cx, |v, cx| {
+            v.board.begin_session();
+            v.access.form();
+            cx.notify();
+        });
+    });
+    app.run(cx, |v, _, cx| assert!(v.read(cx).compose.draft.is_none()));
+}
+
+#[gpui_kit::test]
+fn quick_form_requires_explicit_submit_even_after_composition(cx: &mut TestAppContext) {
+    let app = Session::new(cx);
+    app.run(cx, |v, w, cx| {
+        v.update(cx, |v, cx| {
+            v.mode = super::Mode::Dark;
+            cx.notify();
+        });
+        w.render_frame(cx);
+        open_date(w, cx);
+    });
+    app.run(cx, |v, w, cx| {
+        let d = v.read(cx).compose.draft.as_ref().unwrap();
+        assert!(d.title.focus_handle(cx).is_focused(w));
+        w.press("tab", cx);
+        assert_eq!(w.find(("compose-field", 0usize)).focused(), Some(true));
+        w.press("enter", cx);
+        w.press("enter", cx);
+    });
+    app.run(cx, |v, w, cx| {
+        w.click("compose-submit", cx);
+        assert_eq!(
+            w.find("compose-message").label().unwrap(),
+            "제목을 입력해 주세요."
+        );
+        let input = v.read(cx).compose.draft.as_ref().unwrap().title.clone();
+        input.update(cx, |field, cx| {
+            field.replace_and_mark_text_in_range(None, "한글", Some(2..2), w, cx)
+        });
+        w.press("enter", cx);
+        input.update(cx, |field, cx| {
+            field.replace_text_in_range(None, "한글", w, cx)
+        });
+        w.press("enter", cx);
+        assert!(v.read(cx).compose.draft.as_ref().unwrap().phase != Phase::Sending);
+        w.click("compose-submit", cx);
+    });
+    app.run(cx, |_, _, _| {
+        let log = app.traffic.lock().unwrap();
+        assert_eq!(log.writes.len(), 1);
+        assert_eq!(log.writes[0]["assigneeId"], "me");
+        assert!(log.writes[0].get("stateId").is_none());
+    });
+}
