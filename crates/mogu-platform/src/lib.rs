@@ -7,7 +7,7 @@ mod preferences;
 
 pub use issue::open_issue;
 pub use oauth::{open_authorization, open_oauth, open_oauth_slot, remove_oauth, remove_oauth_slot};
-pub use preferences::{DisconnectMarker, Preferences};
+pub use preferences::{DisconnectMarker, Preferences, parse_accent_hex};
 
 // A concurrent process launch can temporarily retain another test's file
 // descriptors before exec. Keep that window out of immediate lock-reopen tests.

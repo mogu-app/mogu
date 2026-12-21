@@ -20,6 +20,7 @@ pub enum Accent {
     Lime,
     Lavender,
     Monochrome,
+    Custom(u32),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -48,6 +49,23 @@ pub struct Palette {
 }
 
 impl Highlight {
+    fn custom(fill: Rgba, surface: Rgba, text: Rgba) -> Self {
+        let foreground = if contrast(fill, rgb(0xffffff)) >= 4.5 {
+            rgb(0xffffff)
+        } else {
+            rgb(0)
+        };
+        let mut stroke = fill;
+        while contrast(stroke, surface) < 3.0 {
+            stroke = stroke.blend(text.alpha(0.1));
+        }
+        Self {
+            fill,
+            foreground,
+            stroke,
+        }
+    }
+
     pub fn apply(self, cx: &mut gpui_kit::App) {
         gpui_kit::component::Theme::update(cx, |theme| {
             theme.primary = self.fill.into();
@@ -79,10 +97,20 @@ impl Mode {
             Accent::Lime => (0xc1f45c, 0x51741a),
             Accent::Lavender => (0xb8a1ff, 0x7051ad),
             Accent::Monochrome => (if dark { 0xffffff } else { 0 }, 0),
+            Accent::Custom(value) => (value, value),
         };
         let text = color(0x222322, 0xf7f7f5);
+        let surface = color(0xffffff, 0x1b1c1e);
+        let highlight = match accent {
+            Accent::Custom(_) => Highlight::custom(rgb(fill), surface, text),
+            _ => Highlight {
+                fill: rgb(fill),
+                foreground: rgb(if fill == 0 { 0xffffff } else { 0x161616 }),
+                stroke: color(stroke, fill),
+            },
+        };
         Palette {
-            surface: color(0xffffff, 0x1b1c1e),
+            surface,
             subtle: color(0xf5f5f3, 0x292a2d),
             text,
             muted: color(0x676966, 0xb6b7ba),
@@ -95,11 +123,7 @@ impl Mode {
             error: color(0xad292f, 0xff979b),
             focus: text,
             logo: color(0, 0xffffff),
-            accent: Highlight {
-                fill: rgb(fill),
-                foreground: rgb(if fill == 0 { 0xffffff } else { 0x161616 }),
-                stroke: color(stroke, fill),
-            },
+            accent: highlight,
         }
     }
 }

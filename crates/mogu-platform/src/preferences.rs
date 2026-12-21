@@ -18,6 +18,15 @@ const ACCENTS: &[&str] = &[
     "monochrome",
 ];
 
+/// A stored custom accent is an opaque #RRGGBB, never a signed number or alpha.
+pub fn parse_accent_hex(value: &str) -> Option<u32> {
+    let hex = value.strip_prefix('#')?;
+    if hex.len() != 6 || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+    u32::from_str_radix(hex, 16).ok()
+}
+
 fn choice<'a>(value: Option<&'a str>, options: &'a [&str]) -> &'a str {
     value.filter(|v| options.contains(v)).unwrap_or(options[0])
 }
