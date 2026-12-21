@@ -29,6 +29,7 @@ pub(super) struct Settings {
     pub(super) close: FocusHandle,
     modes: [FocusHandle; 3],
     accents: [FocusHandle; 6],
+    picker: picker::Picker,
     languages: [FocusHandle; 2],
     edit: FocusHandle,
     pub(super) disconnect: FocusHandle,
@@ -43,11 +44,12 @@ impl Settings {
             .apply(cx);
         let scroll = ScrollHandle::new();
         let close = cx.focus_handle().tab_stop(true);
+        let picker = picker::Picker::new(window, cx);
         let mut focus = |section| {
             let handle = cx.focus_handle().tab_stop(true);
             let scroll = scroll.clone();
             cx.on_focus(&handle, window, move |_, _, cx| {
-                if section == 3 {
+                if section == 4 {
                     scroll.scroll_to_bottom();
                 } else {
                     scroll.scroll_to_item(section);
@@ -59,13 +61,18 @@ impl Settings {
         };
         Self {
             close,
+            picker,
             modes: std::array::from_fn(|_| focus(0)),
             accents: std::array::from_fn(|_| focus(1)),
-            languages: std::array::from_fn(|_| focus(2)),
-            edit: focus(3),
-            disconnect: focus(3),
+            languages: std::array::from_fn(|_| focus(3)),
+            edit: focus(4),
+            disconnect: focus(4),
             scroll,
         }
+    }
+
+    pub(super) fn reset_picker(&mut self) {
+        self.picker.draft = None;
     }
 }
 
@@ -167,6 +174,7 @@ impl MonthView {
     }
 
     fn close_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.access.settings.reset_picker();
         self.access
             .settings
             .scroll
@@ -184,22 +192,24 @@ impl MonthView {
             WindowAppearance::Light
         };
         let close = tr("닫기", "Close");
-        let section = |id: &'static str, label: &'static str| {
+        let heading = |id: &'static str, label: &'static str| {
+            Type::Button
+                .apply(div())
+                .id(id)
+                .role(Role::Heading)
+                .aria_label(label)
+                .child(label)
+        };
+        let section = |id, label| {
             div()
                 .flex_none()
                 .flex()
                 .flex_col()
                 .gap(px(GAP))
                 .py(px(12.))
-                .child(
-                    Type::Button
-                        .apply(div())
-                        .id(id)
-                        .role(Role::Heading)
-                        .aria_label(label)
-                        .child(label),
-                )
+                .child(heading(id, label))
         };
+        let preview = settings.picker.preview(colors, appearance);
         let segments = |count| {
             div()
                 .grid()
@@ -225,6 +235,7 @@ impl MonthView {
                 .on_click(cx.listener(move |view, _, window, cx| {
                     let prefs = &mut view.local.prefs;
                     if accent.is_some() {
+                        view.access.settings.reset_picker();
                         prefs.accent = id.into();
                     } else if matches!(id, "ko" | "en") {
                         prefs.language = id.into();
@@ -259,7 +270,7 @@ impl MonthView {
                             id,
                             tr(ko, en),
                             &settings.accents[i],
-                            accent == self.accent,
+                            settings.picker.draft.is_none() && accent == self.accent,
                             Some(accent),
                         )
                     }),
@@ -286,7 +297,27 @@ impl MonthView {
             .overflow_y_scroll()
             .track_scroll(&settings.scroll)
             .child(section("settings-theme", tr("테마", "Theme")).child(modes))
-            .child(section("settings-accent", tr("강조색", "Accent color")).child(accents))
+            .child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .flex_col()
+                    .py(px(4.))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(heading("settings-accent", tr("강조색", "Accent color")))
+                            .child(self.custom_toggle(preview, cx)),
+                    )
+                    .child(accents),
+            )
+            // Keep an empty slot when collapsed so keyboard scrolling always
+            // targets the same section index.
+            .child(div().when_some(settings.picker.draft, |row, draft| {
+                row.child(self.custom_editor(draft, preview, cx))
+            }))
             .child(section("settings-language", tr("언어", "Language")).child(languages))
             .child(
                 section(
@@ -314,6 +345,8 @@ impl MonthView {
                 if event.keystroke.key == "escape" {
                     if view.access.step == Step::Confirm {
                         view.cancel_disconnect(window, cx);
+                    } else if view.access.settings.picker.draft.is_some() {
+                        view.dismiss_picker(window, cx);
                     } else {
                         view.close_settings(window, cx);
                     }
@@ -361,6 +394,7 @@ impl MonthView {
 }
 
 mod connection;
+mod picker;
 
 #[cfg(test)]
 mod tests;

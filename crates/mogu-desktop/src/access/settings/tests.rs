@@ -348,3 +348,206 @@ fn failed_save_retains_choice_and_warns_in_small_window(cx: &mut TestAppContext)
     })
     .unwrap();
 }
+
+fn replace_hex(window: &mut Window, cx: &mut gpui_kit::App, text: &str) {
+    window.press(
+        if cfg!(target_os = "macos") {
+            "cmd-a"
+        } else {
+            "ctrl-a"
+        },
+        cx,
+    );
+    window.input(text, cx);
+    window.render_frame(cx);
+}
+
+#[gpui_kit::test]
+fn custom_preview_is_cancellable_and_never_overwrites_a_preset(cx: &mut TestAppContext) {
+    let (handle, view) = open(cx, Preferences::default(), true);
+    cx.simulate_window_resize(handle, size(px(900.), px(920.)));
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        w.click("account", cx);
+        assert_eq!(w.find("custom-accent").label(), Some("사용자 지정"));
+        assert!(w.try_find("accent-picker").is_none());
+        w.click("custom-accent", cx);
+        assert_eq!(w.find("custom-accent").selected(), Some(true));
+        assert_eq!(w.find("butter-yellow").selected(), Some(false));
+        w.click("accent-hex", cx);
+        for bad in ["#abc", "#09FF0000", "12345g", "한글"] {
+            replace_hex(w, cx, bad);
+            assert!(w.try_find("accent-error").is_some(), "{bad}");
+            w.press("enter", cx);
+            w.click("accent-done", cx);
+            assert!(w.try_find("accent-picker").is_some());
+            assert_eq!(view.read(cx).accent, Accent::ButterYellow);
+            w.click("accent-hex", cx);
+        }
+        replace_hex(w, cx, "#4263eB");
+        assert!(w.try_find("accent-error").is_none());
+        assert_eq!(view.read(cx).accent, Accent::ButterYellow);
+        w.press("escape", cx);
+        assert_eq!(w.find("custom-accent").focused(), Some(true));
+        assert!(w.try_find("accent-picker").is_none());
+        assert_eq!(w.find("butter-yellow").selected(), Some(true));
+        w.click("custom-accent", cx);
+        w.press("left", cx);
+        w.click("custom-accent", cx);
+        assert!(w.try_find("accent-picker").is_none());
+        assert_eq!(view.read(cx).accent, Accent::ButterYellow);
+        w.click("custom-accent", cx);
+        w.click("lime", cx);
+        assert!(w.try_find("accent-picker").is_none());
+        assert_eq!(view.read(cx).accent, Accent::Lime);
+        w.click("custom-accent", cx);
+        w.press("down", cx);
+        w.click("settings-close", cx);
+        w.click("account", cx);
+        assert_eq!(w.find("lime").selected(), Some(true));
+        assert!(w.try_find("accent-picker").is_none());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn custom_color_pointer_drags_clamp_and_sync_both_controls(cx: &mut TestAppContext) {
+    use gpui_kit::point;
+    let (handle, view) = open(cx, Preferences::default(), true);
+    cx.simulate_window_resize(handle, size(px(860.), px(920.)));
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        w.click("account", cx);
+        w.click("custom-accent", cx);
+        let sv = w.find("accent-sv").bounds();
+        let hue = w.find("accent-hue").bounds();
+        assert!(sv.bottom() <= hue.top() && hue.bottom() <= w.find("accent-done").bounds().top());
+        w.drag(
+            sv.center(),
+            point(sv.right() + px(20.), sv.top() - px(20.)),
+            cx,
+        );
+        w.click("accent-hue", cx);
+        w.click("accent-done", cx);
+        assert_eq!(view.read(cx).accent, Accent::Custom(0x00ffff));
+        w.click("custom-accent", cx);
+        w.drag(hue.center(), point(hue.left() - px(20.), sv.top()), cx);
+        w.press("enter", cx);
+        assert_eq!(view.read(cx).accent, Accent::Custom(0xff0000));
+        w.click("custom-accent", cx);
+        w.click("accent-sv", cx);
+        w.click("accent-done", cx);
+        assert_eq!(view.read(cx).accent, Accent::Custom(0x804040));
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn custom_accent_keyboard_in_short_english_window_and_restart(cx: &mut TestAppContext) {
+    if !isolated_locale("custom_accent_keyboard_in_short_english_window_and_restart") {
+        return;
+    }
+    let saved = Arc::new(Mutex::new(Preferences::default()));
+    let output = saved.clone();
+    let mut prefs = Preferences::default();
+    prefs.language = "en".into();
+    prefs.mode = "dark".into();
+    let (handle, view) = open(cx, prefs, false);
+    cx.simulate_window_resize(handle, size(px(640.), px(440.)));
+    cx.simulate_window_scale_factor_change(handle, 2.);
+    cx.update_window(handle, |_, w, _| w.activate_window())
+        .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, w, cx| {
+        view.update(cx, |view, cx| {
+            view.local.use_test_writer(cx, move |prefs| {
+                *output.lock().unwrap() = prefs.clone();
+                true
+            });
+            view.access.show_test_calendar();
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click("account", cx);
+        assert_eq!(w.find("custom-accent").label(), Some("Custom"));
+        w.click("custom-accent", cx);
+        assert_eq!(w.find("accent-sv").focused(), Some(true));
+        let area = w.find("settings-scroll").bounds();
+        for id in ["accent-sv", "accent-hue", "accent-hex", "accent-done"] {
+            let bounds = w.find(id).bounds();
+            assert!(
+                bounds.top() >= area.top() && bounds.bottom() <= area.bottom(),
+                "{id} {bounds:?} {area:?}"
+            );
+        }
+        w.press("left", cx);
+        w.press("down", cx);
+        w.press("tab", cx);
+        assert_eq!(w.find("accent-hue").focused(), Some(true));
+        w.press("right", cx);
+        w.press("tab", cx);
+        replace_hex(w, cx, "4263eB");
+        assert!(w.try_find("accent-error").is_none());
+        w.press("enter", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        let area = w.find("settings-scroll").bounds();
+        assert_eq!(view.read(cx).accent, Accent::Custom(0x4263eb));
+        assert_eq!(w.find("custom-accent").focused(), Some(true));
+        assert!(w.try_find("accent-picker").is_none());
+        assert!(w.find("custom-accent").bounds().top() >= area.top());
+        w.click("light", cx);
+        assert_eq!(w.find("custom-accent").selected(), Some(true));
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let prefs = saved.lock().unwrap().clone();
+    assert_eq!(prefs.accent, "#4263EB");
+    let (_, view) = open(cx, prefs, false);
+    cx.update(|cx| assert_eq!(view.read(cx).accent, Accent::Custom(0x4263eb)));
+}
+
+#[gpui_kit::test]
+fn custom_color_drag_keeps_hue_and_saturation_even_at_black(cx: &mut TestAppContext) {
+    use gpui_kit::point;
+    let (handle, view) = open(cx, Preferences::default(), true);
+    cx.simulate_window_resize(handle, size(px(860.), px(920.)));
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        w.click("account", cx);
+        w.click("custom-accent", cx);
+        let sv = w.find("accent-sv").bounds();
+        w.drag(
+            sv.center(),
+            point(sv.right() + px(14.), sv.bottom() + px(8.)),
+            cx,
+        );
+        let hue = w.find("accent-hue").bounds();
+        w.drag(
+            hue.center(),
+            point(hue.right() + px(14.), hue.center().y),
+            cx,
+        );
+    })
+    .unwrap();
+    // Flush InputEvent::Change before testing the two controls at the edges.
+    cx.run_until_parked();
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        let sv = w.find("accent-sv").bounds();
+        let marker = w.find("accent-sv-marker").bounds().center();
+        assert!((sv.right() - marker.x - px(4.)).abs() <= px(1.));
+        assert!((sv.bottom() - marker.y - px(4.)).abs() <= px(1.));
+        let hue = w.find("accent-hue").bounds();
+        let marker = w.find("accent-hue-marker").bounds().center();
+        assert!((hue.right() - marker.x - px(4.)).abs() <= px(1.));
+        w.press("shift-tab", cx);
+        w.press("up", cx);
+        w.press("enter", cx);
+        assert_eq!(view.read(cx).accent, Accent::Custom(0x030000));
+    })
+    .unwrap();
+}
