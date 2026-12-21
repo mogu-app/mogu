@@ -92,16 +92,15 @@ impl MonthView {
     pub(super) fn dismiss_picker(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let settings = &mut self.access.settings;
         settings.reset_picker();
-        settings.scroll.scroll_to_item(1);
         w.focus(&settings.picker.toggle, cx);
+        // The collapsed theme and accent rows fit together even at minimum height.
+        settings.scroll.scroll_to_item(0);
         cx.notify();
     }
 
     fn apply_custom(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let picker = &self.access.settings.picker;
-        let in_settings = self.access.step == Step::Settings
-            || (self.access.step == Step::Confirm && !self.access.from_form);
-        if picker.draft.is_none() || !in_settings {
+        if picker.draft.is_none() || !self.access.in_settings() {
             return;
         }
         let Some(value) = picker.value(cx) else {
@@ -220,7 +219,7 @@ impl MonthView {
                             .child(
                                 Input::new(&picker.hex)
                                     .aria_label(tr("강조색 HEX", "Accent HEX"))
-                                    .h(px(44.))
+                                    .min_h(px(44.))
                                     .prefix(prefix),
                             ),
                     )
@@ -243,7 +242,12 @@ impl MonthView {
                             .when(valid, |s| {
                                 s.on_click(cx.listener(|view, _, w, cx| view.apply_custom(w, cx)))
                             })
-                            .when(!valid, |s| s.cursor_default().aria_description(error))
+                            .when(!valid, |s| {
+                                s.cursor_default().aria_description(format!(
+                                    "{} · {error}",
+                                    tr("사용할 수 없음", "Disabled")
+                                ))
+                            })
                             .child(button_face(label, None, colors).w(px(80.)).h(px(44.)).when(
                                 !valid,
                                 |s| {

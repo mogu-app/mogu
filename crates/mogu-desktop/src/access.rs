@@ -59,6 +59,10 @@ pub(super) struct Access {
 }
 
 impl Access {
+    fn in_settings(&self) -> bool {
+        self.step == Step::Settings || (self.step == Step::Confirm && !self.from_form)
+    }
+
     fn marker(&self) -> std::io::Result<DisconnectMarker> {
         self.marker_for(self.workspaces.slot)
     }
@@ -588,6 +592,7 @@ impl MonthView {
         }
         // The native menu can leave the state picker open with a pending response.
         self.dismiss_state_menu();
+        self.access.settings.reset_for_open();
         self.access.step = Step::Settings;
         window.focus(&self.access.settings.close, cx);
         cx.notify();

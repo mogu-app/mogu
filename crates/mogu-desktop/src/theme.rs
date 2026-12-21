@@ -70,13 +70,16 @@ fn visible_ink<const N: usize>(
     text
 }
 
-const DAY_TINT: f32 = 0.06;
+fn selected_surface(surface: Rgba, fill: Rgba) -> Rgba {
+    let opacity = if luminance(surface) > 0.5 { 0.06 } else { 0.17 };
+    surface.blend(fill.alpha(opacity))
+}
 
 impl Palette {
     /// Keep both ordinary and drop-target dates readable, including holidays.
     pub fn day_tint(self, current: bool) -> Rgba {
         if current {
-            self.surface.blend(self.accent.fill.alpha(DAY_TINT))
+            selected_surface(self.surface, self.accent.fill)
         } else {
             self.adjacent
         }
@@ -95,7 +98,7 @@ impl Palette {
 }
 
 impl Highlight {
-    fn custom<const N: usize>(fill: Rgba, text: Rgba, backgrounds: [Rgba; N]) -> Self {
+    fn custom<const N: usize>(fill: Rgba, text: Rgba, dark: bool, backgrounds: [Rgba; N]) -> Self {
         let foreground = if contrast(fill, rgb(0xffffff)) >= contrast(fill, rgb(0)) {
             rgb(0xffffff)
         } else {
@@ -104,7 +107,8 @@ impl Highlight {
         Self {
             fill,
             foreground,
-            stroke: visible_ink(fill, text, backgrounds, 3.),
+            // A thin selection outline needs a lighter variant on dark gray.
+            stroke: visible_ink(fill, text, backgrounds, if dark { 6. } else { 3. }),
         }
     }
 
@@ -150,12 +154,13 @@ impl Mode {
             Accent::Custom(_) => Highlight::custom(
                 rgb(fill),
                 text,
+                dark,
                 [
                     surface,
                     subtle,
                     adjacent,
                     card,
-                    surface.blend(rgb(fill).alpha(DAY_TINT)),
+                    selected_surface(surface, rgb(fill)),
                 ],
             ),
             _ => Highlight {

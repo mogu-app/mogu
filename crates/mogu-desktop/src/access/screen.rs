@@ -242,7 +242,7 @@ impl MonthView {
     ) -> Div {
         let a = &self.access;
         let stage = a.step;
-        if stage == Step::Settings || (stage == Step::Confirm && !a.from_form) {
+        if a.in_settings() {
             return self.settings_screen(colors, cx);
         }
         let form = stage == Step::Form;
@@ -556,10 +556,7 @@ impl MonthView {
                         .child(
                             button_face(label, None, colors)
                                 .h(px(44.))
-                                .when(connecting, |s| {
-                                    s.border_color(colors.accent.fill)
-                                        .hover(|s| s.opacity(0.88))
-                                }),
+                                .when(connecting, |s| s.hover(|s| s.border_color(colors.focus))),
                         ),
                 )
             })

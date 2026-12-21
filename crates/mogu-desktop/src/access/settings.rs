@@ -71,7 +71,13 @@ impl Settings {
         }
     }
 
-    pub(super) fn reset_picker(&mut self) {
+    // Editing consent and expired connections can bypass close_settings.
+    pub(super) fn reset_for_open(&mut self) {
+        self.reset_picker();
+        self.scroll.set_offset(point(px(0.), px(0.)));
+    }
+
+    fn reset_picker(&mut self) {
         self.picker.draft = None;
     }
 }
@@ -175,10 +181,6 @@ impl MonthView {
 
     fn close_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.access.settings.reset_picker();
-        self.access
-            .settings
-            .scroll
-            .set_offset(point(px(0.), px(0.)));
         self.access.step = Step::Connected;
         window.focus(&self.access.secondary, cx);
         cx.notify();
@@ -341,6 +343,11 @@ impl MonthView {
             .items_center()
             .bg(colors.surface)
             .text_color(colors.text)
+            .capture_key_down(|event, window, cx| {
+                if cx.has_active_drag() && event.keystroke.key == "escape" {
+                    cx.stop_active_drag(window);
+                }
+            })
             .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
                 if event.keystroke.key == "escape" {
                     if view.access.step == Step::Confirm {

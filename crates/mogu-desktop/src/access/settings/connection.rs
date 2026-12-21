@@ -115,11 +115,13 @@ impl MonthView {
             let cancel = tr("취소", "Cancel");
             row.child(
                 action("cancel", cancel, &settings.edit)
+                    .aria_description(self.disconnect_target())
                     .on_click(cx.listener(|view, _, w, cx| view.cancel_disconnect(w, cx)))
                     .child(action_face(cancel, colors)),
             )
             .child(
                 action("continue", disconnect, &settings.disconnect)
+                    .aria_description(self.disconnect_target())
                     .on_click(cx.listener(|view, event: &ClickEvent, window, cx| {
                         // The first and final actions can sit under the same pointer.
                         if view.access.step != Step::Confirm || view.access.from_form {

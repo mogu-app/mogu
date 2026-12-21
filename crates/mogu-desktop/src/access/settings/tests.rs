@@ -551,3 +551,114 @@ fn custom_color_drag_keeps_hue_and_saturation_even_at_black(cx: &mut TestAppCont
     })
     .unwrap();
 }
+
+#[gpui_kit::test]
+fn escape_cancels_disconnect_before_an_unfinished_color_in_a_short_window(cx: &mut TestAppContext) {
+    let (handle, view) = open(cx, Preferences::default(), false);
+    cx.simulate_window_resize(handle, size(px(640.), px(440.)));
+    cx.update_window(handle, |_, w, _| w.activate_window())
+        .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, w, cx| {
+        view.update(cx, |v, cx| {
+            let epoch = v.board.begin_session();
+            v.board.attach(epoch, crate::demo::identity(), None);
+            v.access.client = Some(Arc::new(LinearClient::offline_oauth(
+                OAuthAccess::ReadOnly,
+                |_| panic!("settings must not send any requests"),
+            )));
+            v.access.show_test_calendar();
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click("account", cx);
+        w.click("custom-accent", cx);
+        w.press("left", cx);
+        let area = w.find("settings-scroll").bounds();
+        let hex = w.find("accent-hex").bounds();
+        assert!(hex.size.height >= px(44.));
+        // Use the actual tab chain down to the connection row.
+        for _ in 0..16 {
+            if w.find("disconnect").focused() == Some(true) {
+                break;
+            }
+            w.press("tab", cx);
+        }
+        assert_eq!(w.find("disconnect").focused(), Some(true));
+        w.press("enter", cx);
+        w.render_frame(cx);
+        assert!(w.find("access-copy").bounds().bottom() <= area.bottom());
+        assert_eq!(w.find("cancel").focused(), Some(true));
+        w.press("escape", cx);
+        assert_eq!(w.find("disconnect").focused(), Some(true));
+        assert!(w.try_find("accent-picker").is_some());
+        w.press("escape", cx);
+        w.render_frame(cx);
+        assert_eq!(w.find("custom-accent").focused(), Some(true));
+        assert!(w.find("custom-accent").bounds().top() >= area.top());
+        assert!(w.try_find("accent-picker").is_none());
+        assert_eq!(view.read(cx).accent, Accent::ButterYellow);
+        w.click("custom-accent", cx);
+        view.update(cx, |v, cx| v.request_edit_access(w, cx));
+        w.render_frame(cx);
+        w.click("cancel", cx);
+        w.click("account", cx);
+        assert!(w.try_find("accent-picker").is_none());
+        assert!(w.find("system").bounds().top() >= area.top());
+        assert_eq!(view.read(cx).accent, Accent::ButterYellow);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn escape_during_a_color_drag_releases_the_pointer_without_committing(cx: &mut TestAppContext) {
+    use gpui_kit::{InputEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, point};
+    let (handle, view) = open(cx, Preferences::default(), true);
+    cx.simulate_window_resize(handle, size(px(810.), px(930.)));
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        w.click("account", cx);
+        w.click("custom-accent", cx);
+        let from = w.find("accent-sv").bounds().center();
+        let position = from + point(px(40.), px(10.));
+        let button = MouseButton::Left;
+        w.dispatch_event(
+            MouseDownEvent {
+                position: from,
+                button,
+                click_count: 1,
+                ..Default::default()
+            }
+            .to_platform_input(),
+            cx,
+        );
+        w.render_frame(cx);
+        w.dispatch_event(
+            MouseMoveEvent {
+                position,
+                pressed_button: Some(button),
+                ..Default::default()
+            }
+            .to_platform_input(),
+            cx,
+        );
+        w.render_frame(cx);
+        assert!(cx.has_active_drag());
+        w.press("escape", cx);
+        assert!(!cx.has_active_drag());
+        w.dispatch_event(
+            MouseUpEvent {
+                button,
+                position,
+                click_count: 1,
+                ..Default::default()
+            }
+            .to_platform_input(),
+            cx,
+        );
+        w.render_frame(cx);
+        assert!(w.try_find("accent-picker").is_none());
+        assert_eq!(view.read(cx).accent, Accent::ButterYellow);
+    })
+    .unwrap();
+}

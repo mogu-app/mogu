@@ -501,7 +501,10 @@ fn holiday_and_issue_contrast_on_painted_day_backgrounds(cx: &mut TestAppContext
                             let expected = match (date == new_year, hovered, selected) {
                                 (true, false, _) => p.adjacent,
                                 (false, true, _) => p.subtle,
-                                (false, false, true) => p.surface.blend(p.accent.fill.alpha(0.06)),
+                                (false, false, true) => {
+                                    let opacity = if mode == Mode::Dark { 0.17 } else { 0.06 };
+                                    p.surface.blend(p.accent.fill.alpha(opacity))
+                                }
                                 _ => p.surface,
                             };
                             let case = format!(
