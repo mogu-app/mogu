@@ -382,3 +382,56 @@ fn writer_excludes_other_processes_across_slot_switches_and_replacement() {
     let _next_writer = Preferences::acquire_writer_in(dir).unwrap();
     assert_eq!(Preferences::load_from(&path).unwrap().active_slot, 1);
 }
+
+#[test]
+fn custom_accent_round_trips_without_losing_leading_zeros_or_account_filters() {
+    let (_dir, path) = fixture();
+    let who = identity("sample", "viewer");
+    let mut prefs = Preferences::default();
+    prefs.set_filters(&who, Filters::default());
+    for value in ["#00abCd", "#000000", "#FFFFFF", "#4263eb", "lavender"] {
+        prefs.accent = value.into();
+        prefs.save_to(&path).unwrap();
+        let expected = if value.starts_with('#') {
+            value.to_ascii_uppercase()
+        } else {
+            value.to_owned()
+        };
+        let doc: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(doc["accent"], expected);
+        let restored = Preferences::load_from(&path).unwrap();
+        assert_eq!(restored.accent, expected);
+        assert!(restored.filters(&who).unwrap().is_all());
+    }
+}
+
+#[test]
+fn only_full_opaque_hex_values_are_accepted_in_preferences() {
+    assert_eq!(parse_accent_hex("#00aBcD"), Some(0xabcd));
+    let (_dir, path) = fixture();
+    let mut prefs = Preferences::default();
+    prefs.save_to(&path).unwrap();
+    let mut doc: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    doc["accent"] = json!("#AaBbCc");
+    fs::write(&path, doc.to_string()).unwrap();
+    assert_eq!(Preferences::load_from(&path).unwrap().accent, "#AABBCC");
+    for invalid in [
+        "",
+        "#123",
+        "123456",
+        "#+12345",
+        "#ff123400",
+        "#12345Z",
+        "#123한",
+        "#001122 ",
+    ] {
+        assert!(parse_accent_hex(invalid).is_none());
+        doc["accent"] = json!(invalid);
+        fs::write(&path, doc.to_string()).unwrap();
+        assert_eq!(Preferences::load_from(&path).unwrap().accent, ACCENTS[0]);
+        prefs.accent = invalid.to_owned();
+        prefs.save_to(&path).unwrap();
+        let stored: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(stored["accent"], ACCENTS[0]);
+    }
+}
