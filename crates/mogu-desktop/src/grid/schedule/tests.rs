@@ -11,6 +11,8 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 use std::sync::Mutex;
 
+mod dated;
+
 fn day(n: u32) -> Date {
     Date::from_ymd_opt(2026, 12, n).unwrap()
 }
@@ -33,7 +35,7 @@ struct Fixture {
 }
 
 impl Fixture {
-    fn new(cx: &mut TestAppContext, access: OAuthAccess) -> Self {
+    fn calendar(cx: &mut TestAppContext, access: OAuthAccess) -> Self {
         let server = Arc::new(Mutex::new(Server::default()));
         let fake = server.clone();
         let client = LinearClient::offline_oauth(access, move |req| {
@@ -101,11 +103,15 @@ impl Fixture {
             .unwrap()
         });
         cx.simulate_window_resize(handle, size(px(1550.), px(960.)));
-        let f = Self {
+        Self {
             handle,
             view,
             server,
-        };
+        }
+    }
+
+    fn new(cx: &mut TestAppContext, access: OAuthAccess) -> Self {
+        let f = Self::calendar(cx, access);
         f.run(cx, |w, cx| w.click(day(21).num_days_from_ce(), cx));
         f
     }
@@ -147,12 +153,9 @@ fn drag_other_day_preserves_selection_and_undo_restores_null(cx: &mut TestAppCon
     });
 }
 
-#[gpui_kit::test]
-fn escape_then_release_and_drops_outside_calendar_never_write(cx: &mut TestAppContext) {
-    let f = Fixture::new(cx, OAuthAccess::Issues);
+fn escape_then_release(f: &Fixture, source: &'static str, cx: &mut TestAppContext) {
     f.run(cx, |w, cx| {
-        w.drag_to("undated-APP-18", "month-heading", cx);
-        let from = w.find("undated-APP-18").bounds().center();
+        let from = w.find(source).bounds().center();
         let position = w.find(day(23).num_days_from_ce()).bounds().center();
         let button = MouseButton::Left;
         for event in [
@@ -217,6 +220,13 @@ fn escape_then_release_and_drops_outside_calendar_never_write(cx: &mut TestAppCo
         w.render_frame(cx);
         assert!(w.try_find("day-panel").is_some());
     });
+}
+
+#[gpui_kit::test]
+fn escape_then_release_and_drops_outside_calendar_never_write(cx: &mut TestAppContext) {
+    let f = Fixture::new(cx, OAuthAccess::Issues);
+    f.run(cx, |w, cx| w.drag_to("undated-APP-18", "month-heading", cx));
+    escape_then_release(&f, "undated-APP-18", cx);
     cx.simulate_window_resize(f.handle, size(px(810.), px(720.)));
     f.run(cx, |w, cx| {
         assert_eq!(
