@@ -123,6 +123,10 @@ fn personal_keys_and_read_grants_never_submit_even_with_valid_input() {
             Some(EditError::Rejected(Forbidden))
         );
         assert_eq!(
+            client.move_due_date(&item, range().first).err(),
+            Some(EditError::Rejected(Forbidden))
+        );
+        assert_eq!(
             client.clear_due_date(&item).err(),
             Some(EditError::Rejected(Forbidden))
         );

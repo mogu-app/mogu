@@ -317,13 +317,31 @@ impl LinearClient {
 
     /// Assign an unscheduled issue only while the server still reports null.
     pub fn assign_due_date(&self, expected: &UndatedIssue, date: Date) -> Result<Issue, EditError> {
+        self.set_due_date(expected, None, date)
+    }
+
+    /// Move a deadline in one write. To undo, pass the returned issue and the old date.
+    pub fn move_due_date(&self, expected: &Issue, date: Date) -> Result<Issue, EditError> {
+        if expected.due_date == date {
+            self.edit_account()?;
+            return Ok(expected.clone());
+        }
+        self.set_due_date(expected, Some(expected.due_date), date)
+    }
+
+    fn set_due_date<D>(
+        &self,
+        expected: &Issue<D>,
+        previous: Option<Date>,
+        date: Date,
+    ) -> Result<Issue, EditError> {
         self.edit_account()?;
         let value = date.to_string();
         if value.len() != 10 {
             return Err(InvalidResponse.into());
         }
         let current = self.current_issue(CURRENT_DUE_DATE, expected)?;
-        if due_date(&current)?.is_some() {
+        if due_date(&current)? != previous {
             return Err(EditError::Conflict);
         }
         let changed = self.submit(
