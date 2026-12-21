@@ -15,6 +15,8 @@ mod tests;
 mod transition;
 mod wheel;
 
+const SIDEBAR: &str = "panel-sidebar";
+
 #[derive(Default)]
 pub(super) struct Grid {
     scroll: ScrollHandle,
@@ -30,6 +32,7 @@ pub(super) struct Grid {
     panel_width: Option<Pixels>,
     focus: HashMap<String, FocusHandle>,
     last_cell: Option<CellFocus>,
+    reveal_day: Option<Date>,
     panel_focus: Option<panel::PanelFocus>,
     #[cfg(test)]
     pub(super) opener: Option<fn(&str) -> bool>,
@@ -42,11 +45,27 @@ struct CellFocus {
     pitch: Size<Pixels>,
 }
 
+enum PanelEntry {
+    Day,
+    Item(String),
+    Sidebar,
+}
+
+impl PanelEntry {
+    // An issue or overflow button can disappear when the date changes.
+    fn after_date_change(&self) -> Self {
+        match self {
+            Self::Sidebar => Self::Sidebar,
+            _ => Self::Day,
+        }
+    }
+}
+
 struct Panel {
     drag_origin: Pixels,
     transition: transition::Transition,
     date: Date,
-    entry: String,
+    entry: PanelEntry,
     via_list: bool,
     detail: Option<String>,
     list_scroll: ScrollHandle,
@@ -204,7 +223,7 @@ impl Grid {
             })
             .on_click(cx.listener(move |view, _, window, cx| {
                 cx.stop_propagation();
-                view.enter_day(date, key.clone(), id.clone(), window, cx);
+                view.enter_day(date, PanelEntry::Item(key.clone()), id.clone(), window, cx);
             }));
         row = if let Some(i) = issue {
             issue_contents(
@@ -291,6 +310,52 @@ fn tabular() -> FontFeatures {
 }
 
 impl MonthView {
+    pub(super) fn sidebar_control(
+        &self,
+        colors: Palette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let open = self.grid.panel.is_some();
+        let (label, icon) = if open {
+            (
+                tr("사이드바 닫기", "Close sidebar"),
+                assets::IconName::PanelRightClose,
+            )
+        } else {
+            (
+                tr("오늘 일정 열기", "Open today’s sidebar"),
+                assets::IconName::PanelRightOpen,
+            )
+        };
+        control(SIDEBAR, label, &self.sidebar_focus, colors)
+            .aria_expanded(open)
+            .tooltip(move |window, cx| Tooltip::new(label).build(window, cx))
+            .flex_none()
+            .rounded(px(GAP))
+            .when(open, |s| s.bg(colors.subtle))
+            .hover(|s| s.bg(if open { colors.divider } else { colors.subtle }))
+            .on_click(cx.listener(|view, _, window, cx| view.toggle_sidebar(today(), window, cx)))
+            .child(
+                div()
+                    .size(px(BUTTON))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(Icon::new(icon).size(px(20.))),
+            )
+    }
+
+    fn toggle_sidebar(&mut self, now: Date, window: &mut Window, cx: &mut Context<Self>) {
+        if self.grid.panel.is_some() {
+            self.close_panel(window, cx);
+            window.focus(&self.sidebar_focus, cx);
+            return;
+        }
+        self.navigate_at(Navigation::Today, now, window, cx);
+        self.grid.reveal_day = Some(now);
+        self.enter_day(now, PanelEntry::Sidebar, None, window, cx);
+    }
+
     pub(super) fn grid_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self
             .grid
@@ -337,7 +402,7 @@ impl MonthView {
         if let Some(id) = &panel.detail {
             if let Some(issue) = self.board.visible_issue(id) {
                 if panel.date != issue.due_date && panel.via_list {
-                    panel.entry.clear();
+                    panel.entry = panel.entry.after_date_change();
                 }
                 panel.date = issue.due_date;
                 self.calendar.selected = Some(panel.date);
@@ -357,7 +422,7 @@ impl MonthView {
             }
             return;
         }
-        panel.entry.clear();
+        panel.entry = panel.entry.after_date_change();
         if self.grid.focus.values().any(|f| f.is_focused(window)) {
             self.close_panel(window, cx);
         } else {
@@ -490,6 +555,11 @@ impl MonthView {
         self.grid.focus.retain(|key, _| {
             keys.contains(key) || key.starts_with("panel-") || (open && key.starts_with("list-"))
         });
+        // Opening from the toolbar puts focus inside the panel. Reveal its week once,
+        // then let the user scroll the calendar independently of the panel.
+        if let Some(date) = self.grid.reveal_day.take() {
+            focused = dates.iter().position(|d| *d == date);
+        }
         let target = focused.map(|index| CellFocus {
             index,
             viewport: size(viewport, area.height),
@@ -799,7 +869,7 @@ impl MonthView {
             }
         }))
         .on_click(cx.listener(move |view, _, window, cx| {
-            view.enter_day(date, String::new(), None, window, cx);
+            view.enter_day(date, PanelEntry::Day, None, window, cx);
         }))
         .child(face)
     }

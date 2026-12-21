@@ -586,6 +586,8 @@ impl MonthView {
         if self.access.workspaces.showing() {
             return;
         }
+        // The native menu can leave the state picker open with a pending response.
+        self.dismiss_state_menu();
         self.access.step = Step::Settings;
         window.focus(&self.access.settings.close, cx);
         cx.notify();
@@ -616,7 +618,21 @@ impl MonthView {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .child(Icon::new(assets::IconName::Settings).size(px(18.))),
+                        .group("settings-symbol")
+                        .child(
+                            svg()
+                                .data(include_bytes!("../../../logo/svg/mogu-symbol-black.svg"))
+                                .text_color(colors.logo)
+                                .size(px(24.))
+                                .group_hover("settings-symbol", |s| s.opacity(0.)),
+                        )
+                        .child(
+                            div()
+                                .absolute()
+                                .opacity(0.)
+                                .group_hover("settings-symbol", |s| s.opacity(1.))
+                                .child(Icon::new(assets::IconName::Settings).size(px(18.))),
+                        ),
                 ),
         )
     }

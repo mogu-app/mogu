@@ -502,7 +502,7 @@ fn long_conditions_and_stale_time_fit_the_english_toolbar(cx: &mut TestAppContex
                 .bounds()
                 .left();
             assert!(time.right() <= end, "{width} {time:?} {end:?}");
-            assert!(w.find("account").bounds().right() <= px(width));
+            assert!(w.find("panel-sidebar").bounds().right() <= px(width));
             if width >= 980. {
                 assert!(
                     w.find("filter-toggle").bounds().right() <= w.find("refresh").bounds().left()

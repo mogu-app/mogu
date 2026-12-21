@@ -81,9 +81,15 @@ impl MonthView {
         }
     }
 
-    fn close_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn dismiss_state_menu(&mut self) {
         if let Some(panel) = &mut self.grid.panel {
             panel.transition.picker = None;
+        }
+    }
+
+    fn close_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.grid.panel.is_some() {
+            self.dismiss_state_menu();
             window.focus(&self.grid.handle("panel-state", cx), cx);
             cx.notify();
         }

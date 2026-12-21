@@ -70,7 +70,7 @@ impl MonthView {
                     self.grid.focus.contains_key(more)
                         || self.grid.focus.contains_key("issue-APP-3")
                 );
-                self.enter_day(day, more.into(), None, window, cx);
+                self.enter_day(day, PanelEntry::Item(more.into()), None, window, cx);
             }
             2 => {
                 assert_eq!(self.board.on_day(day).len(), 4);
@@ -86,7 +86,13 @@ impl MonthView {
             4 => {
                 assert_eq!(self.board.on_day(day).len(), 4);
                 assert_eq!(self.schedule.rows().len(), 4);
-                self.enter_day(day, more.into(), Some("APP-3".into()), window, cx);
+                self.enter_day(
+                    day,
+                    PanelEntry::Item(more.into()),
+                    Some("APP-3".into()),
+                    window,
+                    cx,
+                );
             }
             5 => {
                 assert!(self.grid.focus.contains_key("panel-source"));

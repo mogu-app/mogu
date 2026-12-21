@@ -185,15 +185,6 @@ fn keyboard_navigation_and_adjacent_day(cx: &mut TestAppContext) {
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         window.press("tab", cx);
-        assert_eq!(window.find("previous").focused(), Some(true));
-        window.press("enter", cx);
-        assert_eq!(view.read(cx).calendar.month.first().month(), 11);
-        window.press("tab", cx);
-        window.press("tab", cx);
-        assert_eq!(window.find("next").focused(), Some(true));
-        window.press("space", cx);
-        assert_eq!(view.read(cx).calendar.month.first(), date);
-        window.press("tab", cx);
         assert_eq!(window.find("account").focused(), Some(true));
         window.press("enter", cx);
         assert_eq!(window.find("settings-close").focused(), Some(true));
@@ -220,6 +211,17 @@ fn keyboard_navigation_and_adjacent_day(cx: &mut TestAppContext) {
         assert_eq!(window.find("disconnect").focused(), Some(true));
         window.press("escape", cx);
         assert_eq!(window.find("account").focused(), Some(true));
+        window.press("tab", cx);
+        assert_eq!(window.find("previous").focused(), Some(true));
+        window.press("enter", cx);
+        assert_eq!(view.read(cx).calendar.month.first().month(), 11);
+        window.press("tab", cx);
+        window.press("tab", cx);
+        assert_eq!(window.find("next").focused(), Some(true));
+        window.press("space", cx);
+        assert_eq!(view.read(cx).calendar.month.first(), date);
+        window.press("tab", cx);
+        assert_eq!(window.find("panel-sidebar").focused(), Some(true));
         window.press("tab", cx);
         let first = view.read(cx).calendar.month.visible_dates().next().unwrap();
         assert_eq!(window.find(first.num_days_from_ce()).focused(), Some(true));

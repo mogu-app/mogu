@@ -411,7 +411,7 @@ fn switching_sessions_discards_old_search_results_and_pending_save(cx: &mut Test
             assert!(v.schedule.saving);
             v.access.client = None;
             v.start_demo(w, cx);
-            v.enter_day(day(22), String::new(), None, w, cx);
+            v.enter_day(day(22), crate::grid::PanelEntry::Day, None, w, cx);
         });
         w.render_frame(cx);
         let current = f.view.read(cx).schedule.search.as_ref().unwrap();
@@ -664,7 +664,7 @@ fn narrow_panel_keeps_new_issue_below_the_heading_in_both_languages(cx: &mut Tes
                     v.grid.panel_width = Some(px(280.));
                     v.enter_day(
                         Date::from_ymd_opt(2027, 1, 1).unwrap(),
-                        String::new(),
+                        crate::grid::PanelEntry::Day,
                         None,
                         w,
                         cx,

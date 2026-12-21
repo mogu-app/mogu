@@ -143,12 +143,13 @@ fn dense_and_empty_months(cx: &mut TestAppContext) {
             let physical = |p: gpui_kit::Pixels| (f32::from(p) * s).round();
             let mut x = px(0.);
             for id in [
+                "account",
                 "month-heading",
                 "previous",
                 "today",
                 "next",
                 "refresh",
-                "account",
+                "panel-sidebar",
             ] {
                 let bounds = window.find(id).bounds();
                 assert!(

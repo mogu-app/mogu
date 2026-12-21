@@ -301,7 +301,7 @@ fn workspace_toolbar_and_connection_button_fit_small_window(cx: &mut TestAppCont
     begin(&app, cx);
     second.answer(cx, Ok(()));
     app.run(cx, |_, w, cx| {
-        for id in ["workspace-switch", "account", "refresh"] {
+        for id in ["workspace-switch", "account", "refresh", "panel-sidebar"] {
             let bounds = w.find(id).bounds();
             assert!(bounds.right() <= px(640.) && bounds.left() >= px(0.));
         }

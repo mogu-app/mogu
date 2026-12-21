@@ -82,7 +82,7 @@ impl MonthView {
     pub(super) fn enter_day(
         &mut self,
         date: Date,
-        entry: String,
+        entry: PanelEntry,
         detail: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -128,11 +128,11 @@ impl MonthView {
             .visible_dates()
             .position(|date| date == panel.date)
         {
-            let handle = self
-                .grid
-                .focus
-                .get(&panel.entry)
-                .unwrap_or(&self.day_focus[index]);
+            let handle = match &panel.entry {
+                PanelEntry::Sidebar => &self.sidebar_focus,
+                PanelEntry::Item(key) => self.grid.focus.get(key).unwrap_or(&self.day_focus[index]),
+                PanelEntry::Day => &self.day_focus[index],
+            };
             window.focus(handle, cx);
         }
         cx.notify();

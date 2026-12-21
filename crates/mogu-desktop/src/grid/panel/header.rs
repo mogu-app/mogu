@@ -63,7 +63,10 @@ impl MonthView {
             .when_some(day, |s, day| {
                 s.hover(|s| s.bg(colors.subtle)).on_click(cx.listener(
                     move |view, _, window, cx| {
-                        view.enter_day(day, String::new(), None, window, cx);
+                        let Some(panel) = &view.grid.panel else {
+                            return;
+                        };
+                        view.enter_day(day, panel.entry.after_date_change(), None, window, cx);
                         let another = if next { day.succ_opt() } else { day.pred_opt() };
                         if view
                             .calendar

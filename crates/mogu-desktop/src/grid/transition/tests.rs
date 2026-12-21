@@ -143,6 +143,33 @@ impl Fixture {
 }
 
 #[gpui_kit::test]
+fn settings_dismisses_pending_and_open_status_menus(cx: &mut TestAppContext) {
+    let f = Fixture::new(cx);
+    for pending in [true, false] {
+        f.run(cx, |w, cx| {
+            w.click("panel-state", cx);
+            if pending {
+                f.view.update(cx, |v, cx| v.open_settings(w, cx));
+            }
+        });
+        f.run(cx, |w, cx| {
+            if !pending {
+                assert!(w.try_find("state-menu").is_some());
+                f.view.update(cx, |v, cx| v.open_settings(w, cx));
+                w.render_frame(cx);
+            }
+            assert_eq!(w.find("settings-close").focused(), Some(true));
+            w.press("escape", cx);
+            w.render_frame(cx);
+            assert!(w.try_find("state-menu").is_none());
+            assert_eq!(w.find("account").focused(), Some(true));
+            assert_eq!(w.find("issue-detail").label(), Some("APP-1"));
+        });
+    }
+    assert!(f.server.lock().unwrap().writes.is_empty());
+}
+
+#[gpui_kit::test]
 fn keyboard_cancel_outside_click_and_same_state_never_write(cx: &mut TestAppContext) {
     let f = Fixture::new(cx);
     f.run(cx, |w, cx| {
@@ -384,7 +411,7 @@ fn pending_write_survives_month_changes_and_refreshes_current_range(cx: &mut Tes
             }
             v.enter_day(
                 issue.due_date,
-                "issue-APP-1".into(),
+                crate::grid::PanelEntry::Item("issue-APP-1".into()),
                 Some(issue.id.clone()),
                 w,
                 cx,
