@@ -192,6 +192,7 @@ fn keyboard_navigation_and_adjacent_day(cx: &mut TestAppContext) {
             "system",
             "light",
             "dark",
+            "custom-accent",
             "butter-yellow",
             "tangerine-orange",
             "coral-pink",
