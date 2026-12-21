@@ -242,7 +242,7 @@ impl MonthView {
     ) -> Div {
         let a = &self.access;
         let stage = a.step;
-        if stage == Step::Settings {
+        if stage == Step::Settings || (stage == Step::Confirm && !a.from_form) {
             return self.settings_screen(colors, cx);
         }
         let form = stage == Step::Form;

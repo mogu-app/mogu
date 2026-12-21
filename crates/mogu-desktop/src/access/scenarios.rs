@@ -978,6 +978,50 @@ fn collapsed_scope_summary(w: &Window) -> String {
     summary
 }
 
+fn check_read_only_disconnect(w: &mut Window, cx: &mut App, language: &str) {
+    w.click("account", cx);
+    w.press("shift-tab", cx);
+    w.render_frame(cx);
+    assert_eq!(w.find("disconnect").focused(), Some(true));
+    let read = if language == "ko" {
+        "조회 전용"
+    } else {
+        "Read only"
+    };
+    let permission = w.find("settings-permission");
+    assert_eq!(permission.label(), Some(read));
+    assert!(permission.bounds().right() <= w.find("enable-edit").bounds().left());
+    w.press("enter", cx);
+    w.render_frame(cx);
+    assert_eq!(w.find("cancel").focused(), Some(true));
+    assert!(w.try_find("enable-edit").is_none());
+    let area = w.find("settings-scroll").bounds();
+    let target = w.find("disconnect-target").bounds();
+    let cancel = w.find("cancel").bounds();
+    let confirm = w.find("continue").bounds();
+    let copy = w.find("access-copy");
+    assert!(copy.label().unwrap().contains(if language == "ko" {
+        "이 기기"
+    } else {
+        "this device"
+    }));
+    assert!(target.right() <= cancel.left() && cancel.right() <= confirm.left());
+    assert!(target.top() < confirm.bottom() && target.bottom() > confirm.top());
+    assert!(copy.bounds().top() >= confirm.bottom());
+    for item in [target, cancel, confirm, copy.bounds()] {
+        assert!(item.left() >= area.left() && item.right() <= area.right());
+        assert!(
+            item.top() >= area.top() && item.bottom() <= area.bottom(),
+            "{item:?} in {area:?}"
+        );
+    }
+    w.press("tab", cx);
+    assert_eq!(w.find("continue").focused(), Some(true));
+    w.press("escape", cx);
+    assert_eq!(w.find("disconnect").focused(), Some(true));
+    w.press("escape", cx);
+}
+
 #[gpui_kit::test]
 fn oauth_layout_and_scope_across_languages_and_modes(cx: &mut TestAppContext) {
     if std::env::var_os("MOGU_OAUTH_LAYOUT_TEST").is_none() {
@@ -1126,6 +1170,8 @@ fn oauth_layout_and_scope_across_languages_and_modes(cx: &mut TestAppContext) {
                 w.click("cancel", cx);
                 assert!(view.read(cx).access.connected());
                 assert!(!view.read(cx).access.browser.scope_details);
+                check_read_only_disconnect(w, cx, language);
+                assert!(view.read(cx).access.connected());
             });
         }
     }

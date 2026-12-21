@@ -118,7 +118,7 @@ impl MonthView {
             })
     }
 
-    pub(in crate::access) fn disconnect_target(&self) -> String {
+    pub(in crate::access) fn connection_names(&self) -> (String, Option<String>) {
         let spaces = &self.access.workspaces;
         let slot = spaces.slot;
         let known = self.board.identity().or_else(|| spaces.names.get(&slot));
@@ -127,17 +127,27 @@ impl MonthView {
                 .is_none_or(|saved| saved == account(id))
         }) else {
             // An expired grant may not have a verified display name in this session.
-            return format!(
-                "{} {}",
-                tr("워크스페이스", "Workspace"),
-                slot.saturating_add(1)
+            return (
+                format!(
+                    "{} {}",
+                    tr("워크스페이스", "Workspace"),
+                    slot.saturating_add(1)
+                ),
+                None,
             );
         };
-        format!(
-            "{} · {}",
-            who.workspace.name,
-            spaces.viewer_label(slot, who)
+        (
+            who.workspace.name.clone(),
+            Some(spaces.viewer_label(slot, who)),
         )
+    }
+
+    pub(in crate::access) fn disconnect_target(&self) -> String {
+        let (workspace, viewer) = self.connection_names();
+        match viewer {
+            Some(name) => format!("{workspace} · {name}"),
+            None => workspace,
+        }
     }
 
     pub(in crate::access) fn remember_workspace(&mut self, who: &Identity) -> bool {
