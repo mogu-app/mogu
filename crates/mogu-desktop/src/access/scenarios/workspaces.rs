@@ -108,6 +108,38 @@ fn unreadable_preferences_block_sign_in_and_saving_until_retry(cx: &mut TestAppC
 }
 
 #[gpui_kit::test]
+fn disconnect_requires_a_separate_action_in_the_connection_row(cx: &mut TestAppContext) {
+    let (device, app, second) = connected(cx);
+    begin(&app, cx);
+    second.answer(cx, Ok(()));
+    app.run(cx, |_, w, _| w.activate_window());
+    app.click(cx, "account");
+    app.run(cx, |view, w, cx| {
+        let target = w.find("settings-identity").label().unwrap().to_owned();
+        assert!(target.contains("Orchard"));
+        assert_eq!(w.find("settings-permission").label(), Some("조회 및 편집"));
+        assert!(w.try_find("enable-edit").is_none());
+        let position = w.find("disconnect").bounds().center();
+        w.double_click("disconnect", cx);
+        assert!(view.read(cx).access.step == super::Step::Confirm);
+        assert!(w.find("continue").bounds().contains(&position));
+        assert_eq!(w.find("cancel").focused(), Some(true));
+        assert_eq!(w.find("disconnect-target").label(), Some(target.as_str()));
+        w.press("enter", cx);
+        assert!(view.read(cx).access.step == super::Step::Settings);
+        assert_eq!(w.find("disconnect").focused(), Some(true));
+        w.press("enter", cx);
+        w.click("settings-close", cx);
+        assert!(view.read(cx).access.connected());
+        w.click("account", cx);
+        assert_eq!(w.find("settings-identity").label(), Some(target.as_str()));
+        assert!(w.try_find("continue").is_none());
+    });
+    assert!(device.0.lock().unwrap().grant.is_some());
+    assert!(second.0.lock().unwrap().grant.is_some());
+}
+
+#[gpui_kit::test]
 fn disconnect_identifies_a_long_workspace_at_minimum_size(cx: &mut TestAppContext) {
     let (_device, app, second) = connected(cx);
     let name = "Studio · 달력과 접근성 디자인을 담당하는 팀 · Workspace 2";
