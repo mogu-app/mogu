@@ -35,7 +35,7 @@ fn split_survives_empty_day_navigation_detail_and_resize(cx: &mut TestAppContext
             w.render_frame(cx);
             w.click("all", cx);
             w.click(empty, cx);
-            assert_eq!(w.find("panel-date").label(), Some("2026-12-23"));
+            assert_eq!(w.find("panel-date").label(), Some("2026. 12. 23.(수)"));
             assert!(w.try_find("day-empty").is_some());
             assert_eq!(w.find("panel-close").focused(), Some(true));
             let default = height(w);
@@ -57,7 +57,11 @@ fn split_survives_empty_day_navigation_detail_and_resize(cx: &mut TestAppContext
             w.click("panel-next-day", cx);
             assert_eq!(view.read(cx).calendar.selected, Some(date));
             assert!(w.try_find("day-empty").is_none());
+            assert!(w.find("list-API-1").label().unwrap().contains("유나"));
             w.click("list-API-1", cx);
+            assert_eq!(w.find("panel-back").label(), Some("목록"));
+            assert!(w.try_find("panel-date").is_none());
+            assert_eq!(w.find("detail-due").label(), Some("2026. 12. 24.(목)"));
             assert!(w.try_find("panel-undated").is_none());
             assert!(w.try_find("panel-split").is_none());
             w.press("escape", cx);
@@ -75,6 +79,7 @@ fn split_survives_empty_day_navigation_detail_and_resize(cx: &mut TestAppContext
         set_locale("en");
         view.update(cx, |v, cx| {
             v.mode = Mode::Dark;
+            v.grid.panel_width = Some(px(280.));
             cx.notify();
         });
         w.render_frame(cx);
@@ -82,6 +87,9 @@ fn split_survives_empty_day_navigation_detail_and_resize(cx: &mut TestAppContext
             w.find("calendar-scroll").bounds().right(),
             w.find("day-panel").bounds().left()
         );
+        assert_eq!(w.find("panel-date").label(), Some("Wed, Dec 23, 2026"));
+        assert_eq!(w.find("day-panel").bounds().size.width, px(280.));
+        assert!(w.find("panel-close").bounds().right() <= w.find("day-panel").bounds().right());
         assert_eq!(w.find("panel-split").label(), Some("Undated list height"));
         assert!(height(w) < preferred);
         assert!(
@@ -110,6 +118,33 @@ fn split_survives_empty_day_navigation_detail_and_resize(cx: &mut TestAppContext
         w.click("panel-previous-day", cx);
         assert_eq!(w.find("panel-close").focused(), Some(true));
         assert_eq!(view.read(cx).calendar.selected, Some(first));
+        w.click("panel-close", cx);
+        w.click("mine", cx);
+        w.click_at(date.num_days_from_ce(), point(px(11.), px(11.)), cx);
+        assert!(!w.find("list-API-1").label().unwrap().contains("유나"));
+        w.click("list-API-1", cx);
+        assert_eq!(w.find("panel-back").label(), Some("List"));
+        w.click("panel-back", cx);
+        assert_eq!(w.find("list-API-1").focused(), Some(true));
+        w.click("panel-close", cx);
+        w.click("issue-API-1", cx);
+        assert!(w.try_find("panel-back").is_none());
+        assert!(w.try_find("panel-date").is_none());
+        assert_eq!(w.find("detail-due").label(), Some("Thu, Dec 24, 2026"));
     })
     .unwrap();
+}
+
+#[test]
+fn day_heading_abbreviates_weekdays_and_names_adjacent_years() {
+    use super::header::list_date;
+
+    let day = Date::from_ymd_opt(2026, 12, 23).unwrap();
+    assert_eq!(list_date(day, 2026, false, "ko"), "12월 23일 수요일");
+    assert_eq!(list_date(day, 2026, false, "en"), "Wednesday, Dec 23");
+    assert_eq!(list_date(day, 2026, true, "ko"), "12월 23일(수)");
+    assert_eq!(list_date(day, 2026, true, "en"), "Wed, Dec 23");
+    let first = Date::from_ymd_opt(2027, 1, 1).unwrap();
+    assert_eq!(list_date(first, 2026, true, "ko"), "2027년 1월 1일(금)");
+    assert_eq!(list_date(first, 2026, true, "en"), "Fri, Jan 1, 2027");
 }

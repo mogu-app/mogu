@@ -15,6 +15,8 @@ mod tests;
 mod transition;
 mod wheel;
 
+const SIDEBAR: &str = "panel-sidebar";
+
 #[derive(Default)]
 pub(super) struct Grid {
     scroll: ScrollHandle,
@@ -30,6 +32,7 @@ pub(super) struct Grid {
     panel_width: Option<Pixels>,
     focus: HashMap<String, FocusHandle>,
     last_cell: Option<CellFocus>,
+    reveal_day: Option<Date>,
     panel_focus: Option<panel::PanelFocus>,
     #[cfg(test)]
     pub(super) opener: Option<fn(&str) -> bool>,
@@ -42,11 +45,27 @@ struct CellFocus {
     pitch: Size<Pixels>,
 }
 
+enum PanelEntry {
+    Day,
+    Item(String),
+    Sidebar,
+}
+
+impl PanelEntry {
+    // An issue or overflow button can disappear when the date changes.
+    fn after_date_change(&self) -> Self {
+        match self {
+            Self::Sidebar => Self::Sidebar,
+            _ => Self::Day,
+        }
+    }
+}
+
 struct Panel {
     drag_origin: Pixels,
     transition: transition::Transition,
     date: Date,
-    entry: String,
+    entry: PanelEntry,
     via_list: bool,
     detail: Option<String>,
     list_scroll: ScrollHandle,
@@ -56,27 +75,26 @@ struct Panel {
 }
 
 fn status_dot<D>(issue: &Issue<D>, colors: Palette, adjacent: bool) -> Div {
+    status_color_dot(issue.state_color, colors, adjacent)
+}
+
+fn status_color_dot(color: Option<u32>, colors: Palette, adjacent: bool) -> Div {
     let background = if adjacent {
         colors.adjacent
     } else {
         colors.surface
     };
-    let mut fill = issue
-        .state_color
+    let mut fill = color
         .filter(|rgb| *rgb <= 0xffffff)
         .map(rgb)
         .unwrap_or(colors.muted);
     if adjacent {
         fill = background.blend(Rgba { a: 0.65, ..fill });
     }
-    div()
-        .size(px(8.))
-        .flex_none()
-        .rounded_full()
-        .bg(fill)
-        .when(theme::contrast(fill, background) < 3., |dot| {
-            dot.border_1().border_color(colors.muted)
-        })
+    div().size(px(8.)).flex_none().rounded_full().bg(fill).when(
+        theme::contrast(fill, background) < 3. || theme::contrast(fill, colors.card) < 3.,
+        |dot| dot.border_1().border_color(colors.muted),
+    )
 }
 
 // Present fewer fields as the seven equal columns narrow. Input, focus and
@@ -155,7 +173,7 @@ impl Grid {
         key: String,
         colors: Palette,
         cx: &mut Context<MonthView>,
-    ) -> impl IntoElement + ParentElement + use<> {
+    ) -> impl IntoElement + ParentElement + StatefulInteractiveElement + Styled + use<> {
         let handle = &self.focus[&key];
         let current = self.month.is_some_and(|m| m.contains(date));
         let selected = issue
@@ -189,7 +207,8 @@ impl Grid {
             } else {
                 colors.adjacent_text
             })
-            .hover(|s| s.bg(colors.subtle))
+            .when(issue.is_some(), |s| s.bg(colors.card))
+            .hover(|s| s.bg(colors.surface).border_color(colors.divider))
             .focus_visible(|s| s.border_color(colors.focus))
             .when(selected, |s| {
                 s.font_weight(FontWeight::BOLD).child(
@@ -204,7 +223,7 @@ impl Grid {
             })
             .on_click(cx.listener(move |view, _, window, cx| {
                 cx.stop_propagation();
-                view.enter_day(date, key.clone(), id.clone(), window, cx);
+                view.enter_day(date, PanelEntry::Item(key.clone()), id.clone(), window, cx);
             }));
         row = if let Some(i) = issue {
             issue_contents(
@@ -237,12 +256,13 @@ impl Grid {
 }
 
 fn date_ink(date: Date, current: bool, holiday: bool, colors: Palette) -> Rgba {
-    let red = date.weekday().num_days_from_sunday() == 0 || holiday;
-    match (current, red) {
-        (true, false) => colors.text,
-        (true, true) => colors.holiday,
-        (false, false) => colors.adjacent_text,
-        (false, true) => colors.adjacent_holiday,
+    match (date.weekday().num_days_from_sunday(), holiday, current) {
+        (0, _, true) | (_, true, true) => colors.holiday,
+        (0, _, false) | (_, true, false) => colors.adjacent_holiday,
+        (6, _, true) => colors.saturday,
+        (6, _, false) => colors.adjacent_saturday,
+        (_, _, true) => colors.text,
+        (_, _, false) => colors.adjacent_text,
     }
 }
 
@@ -291,6 +311,52 @@ fn tabular() -> FontFeatures {
 }
 
 impl MonthView {
+    pub(super) fn sidebar_control(
+        &self,
+        colors: Palette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let open = self.grid.panel.is_some();
+        let (label, icon) = if open {
+            (
+                tr("사이드바 닫기", "Close sidebar"),
+                assets::IconName::PanelRightClose,
+            )
+        } else {
+            (
+                tr("오늘 일정 열기", "Open today’s sidebar"),
+                assets::IconName::PanelRightOpen,
+            )
+        };
+        control(SIDEBAR, label, &self.sidebar_focus, colors)
+            .aria_expanded(open)
+            .tooltip(move |window, cx| Tooltip::new(label).build(window, cx))
+            .flex_none()
+            .rounded(px(GAP))
+            .when(open, |s| s.bg(colors.subtle))
+            .hover(|s| s.bg(if open { colors.divider } else { colors.subtle }))
+            .on_click(cx.listener(|view, _, window, cx| view.toggle_sidebar(today(), window, cx)))
+            .child(
+                div()
+                    .size(px(BUTTON))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(Icon::new(icon).size(px(20.))),
+            )
+    }
+
+    fn toggle_sidebar(&mut self, now: Date, window: &mut Window, cx: &mut Context<Self>) {
+        if self.grid.panel.is_some() {
+            self.close_panel(window, cx);
+            window.focus(&self.sidebar_focus, cx);
+            return;
+        }
+        self.navigate_at(Navigation::Today, now, window, cx);
+        self.grid.reveal_day = Some(now);
+        self.enter_day(now, PanelEntry::Sidebar, None, window, cx);
+    }
+
     pub(super) fn grid_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self
             .grid
@@ -337,7 +403,7 @@ impl MonthView {
         if let Some(id) = &panel.detail {
             if let Some(issue) = self.board.visible_issue(id) {
                 if panel.date != issue.due_date && panel.via_list {
-                    panel.entry.clear();
+                    panel.entry = panel.entry.after_date_change();
                 }
                 panel.date = issue.due_date;
                 self.calendar.selected = Some(panel.date);
@@ -357,7 +423,7 @@ impl MonthView {
             }
             return;
         }
-        panel.entry.clear();
+        panel.entry = panel.entry.after_date_change();
         if self.grid.focus.values().any(|f| f.is_focused(window)) {
             self.close_panel(window, cx);
         } else {
@@ -421,8 +487,16 @@ impl MonthView {
                     focused = Some(index);
                 }
                 keys.insert(key.clone());
-                let row = self.grid.issue_row(date, issue, hidden, key, colors, cx);
-                let hint = issue.filter(|_| handle.is_focused(window));
+                let row = self
+                    .grid
+                    .issue_row(date, issue, hidden, key, colors, cx)
+                    .when_some(
+                        issue.filter(|i| !self.grid.pending_states.contains_key(&i.id)),
+                        |row, i| self.schedule.draggable(row, i, Some(date), None, colors),
+                    );
+                // Returning focus after a pointer click must not open a keyboard hint.
+                let hint =
+                    issue.filter(|_| window.last_input_was_keyboard() && handle.is_focused(window));
                 items.push(row.when_some(hint, |row, i| {
                     row.child(deferred(
                         anchored()
@@ -488,6 +562,11 @@ impl MonthView {
         self.grid.focus.retain(|key, _| {
             keys.contains(key) || key.starts_with("panel-") || (open && key.starts_with("list-"))
         });
+        // Opening from the toolbar puts focus inside the panel. Reveal its week once,
+        // then let the user scroll the calendar independently of the panel.
+        if let Some(date) = self.grid.reveal_day.take() {
+            focused = dates.iter().position(|d| *d == date);
+        }
         let target = focused.map(|index| CellFocus {
             index,
             viewport: size(viewport, area.height),
@@ -531,6 +610,7 @@ impl MonthView {
                         .when(column.titles(), |s| s.pl(px(14.)))
                         .when(!column.titles(), |s| s.text_center())
                         .when(i == 0, |s| s.text_color(colors.holiday))
+                        .when(i == 6, |s| s.text_color(colors.saturday))
                         .child(name)
                 }),
             );
@@ -760,7 +840,7 @@ impl MonthView {
         })
         // Hover replaces the tint so the two backgrounds never stack behind text.
         .when(current && selected && !cx.has_active_drag(), |s| {
-            s.bg(colors.accent.fill.alpha(0.06))
+            s.bg(colors.day_tint(true))
         })
         .when(!current, |s| s.bg(colors.adjacent))
         .hover(|s| {
@@ -773,7 +853,7 @@ impl MonthView {
         .drag_over::<schedule::DragIssue>(move |style, _, _, _| {
             style
                 .border_color(colors.accent.stroke)
-                .bg(colors.accent.fill.alpha(0.12))
+                .bg(colors.day_tint(current))
         })
         .flex_1()
         .h_full()
@@ -797,7 +877,7 @@ impl MonthView {
             }
         }))
         .on_click(cx.listener(move |view, _, window, cx| {
-            view.enter_day(date, String::new(), None, window, cx);
+            view.enter_day(date, PanelEntry::Day, None, window, cx);
         }))
         .child(face)
     }

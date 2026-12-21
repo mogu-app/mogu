@@ -108,6 +108,100 @@ fn unreadable_preferences_block_sign_in_and_saving_until_retry(cx: &mut TestAppC
 }
 
 #[gpui_kit::test]
+fn disconnect_requires_a_separate_action_in_the_connection_row(cx: &mut TestAppContext) {
+    let (device, app, second) = connected(cx);
+    begin(&app, cx);
+    second.answer(cx, Ok(()));
+    app.run(cx, |_, w, _| w.activate_window());
+    app.click(cx, "account");
+    app.run(cx, |view, w, cx| {
+        let target = w.find("settings-identity").label().unwrap().to_owned();
+        assert!(target.contains("Orchard"));
+        assert_eq!(w.find("settings-permission").label(), Some("조회 및 편집"));
+        assert!(w.try_find("enable-edit").is_none());
+        let position = w.find("disconnect").bounds().center();
+        w.double_click("disconnect", cx);
+        assert!(view.read(cx).access.step == super::Step::Confirm);
+        assert!(w.find("continue").bounds().contains(&position));
+        assert_eq!(w.find("cancel").focused(), Some(true));
+        assert_eq!(w.find("disconnect-target").label(), Some(target.as_str()));
+        w.press("enter", cx);
+        assert!(view.read(cx).access.step == super::Step::Settings);
+        assert_eq!(w.find("disconnect").focused(), Some(true));
+        w.press("enter", cx);
+        w.click("settings-close", cx);
+        assert!(view.read(cx).access.connected());
+        w.click("account", cx);
+        assert_eq!(w.find("settings-identity").label(), Some(target.as_str()));
+        assert!(w.try_find("continue").is_none());
+    });
+    assert!(device.0.lock().unwrap().grant.is_some());
+    assert!(second.0.lock().unwrap().grant.is_some());
+}
+
+#[gpui_kit::test]
+fn disconnect_identifies_a_long_workspace_at_minimum_size(cx: &mut TestAppContext) {
+    let (_device, app, second) = connected(cx);
+    let name = "Studio · 달력과 접근성 디자인을 담당하는 팀 · Workspace 2";
+    second.0.lock().unwrap().workspace.as_mut().unwrap().name = name.into();
+    begin(&app, cx);
+    second.answer(cx, Ok(()));
+    app.run(cx, |_, w, _| w.activate_window());
+    cx.simulate_window_resize(app.handle, size(px(640.), px(440.)));
+    cx.simulate_window_scale_factor_change(app.handle, 2.);
+    app.click(cx, "account");
+    app.run(cx, |v, w, cx| {
+        w.focus(&v.read(cx).access.settings.disconnect.clone(), cx)
+    });
+    app.click(cx, "disconnect");
+    app.run(cx, |view, w, cx| {
+        let target = w.find("disconnect-target");
+        assert!(target.label().unwrap().contains(name));
+        assert!(target.bounds().left() >= px(0.) && target.bounds().right() <= px(640.));
+        assert!(target.bounds().top() >= px(0.));
+        assert!(w.find("cancel").bounds().bottom() <= px(440.));
+        assert_eq!(w.find("cancel").focused(), Some(true));
+        w.press("escape", cx);
+        assert_eq!(view.read(cx).board.identity().unwrap().workspace.name, name);
+        assert_eq!(w.find("disconnect").focused(), Some(true));
+    });
+}
+
+#[gpui_kit::test]
+fn identical_display_names_have_the_same_disambiguator_in_the_picker_and_confirm(
+    cx: &mut TestAppContext,
+) {
+    let (_, app, second) = connected(cx);
+    second.0.lock().unwrap().workspace.as_mut().unwrap().name = demo::identity().workspace.name;
+    begin(&app, cx);
+    second.answer(cx, Ok(()));
+    app.click(cx, "workspace-switch");
+    let target = app.run(cx, |_, w, cx| {
+        let first = w
+            .find(("workspace-option", 0usize))
+            .label()
+            .unwrap()
+            .to_owned();
+        let second = w
+            .find(("workspace-option", 1usize))
+            .label()
+            .unwrap()
+            .to_owned();
+        assert_ne!(first, second);
+        w.press("escape", cx);
+        second
+    });
+    app.click(cx, "account");
+    app.click(cx, "disconnect");
+    app.run(cx, |_, w, cx| {
+        assert_eq!(w.find("disconnect-target").label(), Some(target.as_str()));
+        w.click("cancel", cx);
+        assert_eq!(w.find("disconnect").focused(), Some(true));
+    });
+    assert!(second.0.lock().unwrap().grant.is_some());
+}
+
+#[gpui_kit::test]
 fn workspace_switch_restores_only_its_filters_and_access(cx: &mut TestAppContext) {
     let (device, app, second) = connected(cx);
     app.december(cx);
@@ -145,6 +239,21 @@ fn workspace_switch_restores_only_its_filters_and_access(cx: &mut TestAppContext
     switch(&restored, cx, 0);
     switch(&restored, cx, 1);
     restored.click(cx, "account");
+    restored.click(cx, "disconnect");
+    restored.run(cx, |view, w, cx| {
+        let v = view.read(cx);
+        let who = v.board.identity().unwrap();
+        let target = w.find("disconnect-target");
+        let target = target.label().unwrap();
+        assert!(target.contains("Orchard") && target.contains(&who.viewer.name));
+        assert!(!target.contains("Mogu Demo"));
+        w.press("escape", cx);
+        assert_eq!(w.find("disconnect").focused(), Some(true));
+        assert_eq!(
+            view.read(cx).board.identity().unwrap().workspace.id,
+            "orchard"
+        );
+    });
     restored.click(cx, "disconnect");
     restored.click(cx, "continue");
     assert!(second.0.lock().unwrap().grant.is_none());
@@ -224,7 +333,7 @@ fn workspace_toolbar_and_connection_button_fit_small_window(cx: &mut TestAppCont
     begin(&app, cx);
     second.answer(cx, Ok(()));
     app.run(cx, |_, w, cx| {
-        for id in ["workspace-switch", "account", "refresh"] {
+        for id in ["workspace-switch", "account", "refresh", "panel-sidebar"] {
             let bounds = w.find(id).bounds();
             assert!(bounds.right() <= px(640.) && bounds.left() >= px(0.));
         }

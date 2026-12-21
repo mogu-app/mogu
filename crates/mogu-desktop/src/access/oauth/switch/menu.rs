@@ -244,7 +244,7 @@ impl MonthView {
                     let (name, viewer) = spaces
                         .names
                         .get(&slot)
-                        .map(|i| (i.workspace.name.clone(), i.viewer.name.clone()))
+                        .map(|i| (i.workspace.name.clone(), spaces.viewer_label(slot, i)))
                         .unwrap_or_else(|| {
                             (
                                 format!(

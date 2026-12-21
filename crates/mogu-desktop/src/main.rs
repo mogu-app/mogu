@@ -34,6 +34,7 @@ struct MonthView {
     grid: grid::Grid,
     schedule: grid::Schedule,
     refresh_focus: FocusHandle,
+    sidebar_focus: FocusHandle,
     recover_focus: FocusHandle,
     launch: Launch,
     mode: Mode,
@@ -54,6 +55,15 @@ fn month_heading(date: Date, language: &str) -> (String, String) {
         format!("{}년 {}월", date.year(), date.month())
     };
     (title, label)
+}
+
+fn date_label(date: Date, language: &str) -> String {
+    if is_english(language) {
+        return date.format("%a, %b %-d, %Y").to_string();
+    }
+    let weekday =
+        ["일", "월", "화", "수", "목", "금", "토"][date.weekday().num_days_from_sunday() as usize];
+    format!("{}({weekday})", date.format("%Y. %m. %d."))
 }
 
 fn holiday_label(date: Date, language: &str) -> Option<SharedString> {
@@ -148,6 +158,7 @@ impl MonthView {
             grid: grid::Grid::default(),
             schedule: grid::Schedule::default(),
             refresh_focus: cx.focus_handle().tab_stop(true),
+            sidebar_focus: cx.focus_handle().tab_stop(true),
             recover_focus: cx.focus_handle().tab_stop(true),
             launch: Launch::Normal,
             mode: Mode::default(),
@@ -158,8 +169,18 @@ impl MonthView {
     }
 
     fn navigate(&mut self, action: Navigation, window: &mut Window, cx: &mut Context<Self>) {
+        self.navigate_at(action, today(), window, cx);
+    }
+
+    fn navigate_at(
+        &mut self,
+        action: Navigation,
+        now: Date,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let old = self.calendar.month;
-        self.calendar.navigate(action, today());
+        self.calendar.navigate(action, now);
         self.grid_changed(window, cx);
         if self.calendar.month != old {
             self.refresh(window, cx);
@@ -228,16 +249,11 @@ impl Render for MonthView {
         let toolbar = div()
             .flex()
             .items_center()
-            .px(px(24.))
+            .pl(px(14.))
+            .pr(px(24.))
             .py(px(8.))
             .flex_none()
-            .child(
-                svg()
-                    .data(include_bytes!("../../../logo/svg/mogu-symbol-black.svg"))
-                    .text_color(colors.logo)
-                    .size(px(24.))
-                    .flex_none(),
-            )
+            .child(self.account_control(colors, cx))
             .child(
                 Type::Month
                     .apply(div())
@@ -248,7 +264,7 @@ impl Render for MonthView {
                     .flex_none()
                     .whitespace_nowrap()
                     .w(px(116.))
-                    .ml(px(14.))
+                    .ml(px(4.))
                     .mr(px(GAP))
                     .child(title),
             )
@@ -263,7 +279,7 @@ impl Render for MonthView {
             .when(!self.demo && self.board.identity().is_some(), |s| {
                 s.child(self.workspace_control(colors, cx))
             })
-            .child(self.account_control(colors, cx));
+            .child(self.sidebar_control(colors, cx));
 
         let calendar = Type::Body.apply(div().font(theme::system_font()));
         #[cfg(target_os = "macos")]
@@ -305,9 +321,9 @@ impl Render for MonthView {
                 .child(self.filter_bar(window, colors, cx))
                 .child(div().flex_none().h(px(1.)).bg(colors.divider))
                 .child(self.status(colors, cx))
-                .children(self.schedule_notice(colors, cx))
             })
             .child(self.render_grid(window, colors, cx))
+            .children(self.closed_schedule_notice(colors, cx))
             .children(self.compose_layer(window, colors, cx))
             .children(self.workspace_menu(window, colors, cx))
     }

@@ -36,6 +36,181 @@ fn open(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<MonthView>) {
 }
 
 #[gpui_kit::test]
+fn sidebar_focus_survives_panel_steps_and_calendar_scroll(cx: &mut TestAppContext) {
+    let (handle, view) = open(cx);
+    cx.update_window(handle, |_, w, cx| {
+        view.update(cx, |v, cx| v.toggle_sidebar(day(), w, cx));
+        w.render_frame(cx);
+        w.click("panel-next-day", cx);
+        w.press("escape", cx);
+        assert_eq!(w.find(super::SIDEBAR).focused(), Some(true));
+        let month = view.read(cx).calendar.month;
+        w.scroll("calendar-scroll", ScrollDelta::Lines(point(0., -3.)), cx);
+        assert_ne!(view.read(cx).calendar.month, month);
+        assert_eq!(w.find(super::SIDEBAR).focused(), Some(true));
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn sidebar_focus_survives_an_issue_moving_or_disappearing(cx: &mut TestAppContext) {
+    let (handle, view) = open(cx);
+    cx.update_window(handle, |_, w, cx| {
+        for removed in [false, true] {
+            view.update(cx, |v, cx| {
+                v.refresh(w, cx);
+                v.toggle_sidebar(day(), w, cx);
+            });
+            w.render_frame(cx);
+            w.click("list-API-1", cx);
+            view.update(cx, |v, cx| {
+                let mut issues = demo::issues();
+                issues
+                    .iter_mut()
+                    .find(|i| i.id == "API-1")
+                    .unwrap()
+                    .due_date = day().succ_opt().unwrap();
+                if removed {
+                    issues.retain(|i| i.id != "API-1");
+                }
+                let key = v.board.request(v.calendar.month.range()).unwrap();
+                v.receive(key, Ok(issues), w, cx);
+            });
+            w.render_frame(cx);
+            if !removed {
+                assert_eq!(view.read(cx).calendar.selected, day().succ_opt());
+                w.click("panel-close", cx);
+            }
+            assert!(w.try_find("day-panel").is_none());
+            assert_eq!(w.find(super::SIDEBAR).focused(), Some(true));
+        }
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn sidebar_toggles_detail_and_returns_to_local_today(cx: &mut TestAppContext) {
+    let (handle, view) = open(cx);
+    cx.update_window(handle, |_, w, cx| {
+        let button = super::SIDEBAR;
+        assert_eq!(w.find(button).expanded(), Some(false));
+        w.click("issue-API-1", cx);
+        assert!(w.try_find("issue-detail").is_some());
+        assert_eq!(w.find(button).expanded(), Some(true));
+        w.click(button, cx);
+        assert!(w.try_find("day-panel").is_none());
+        assert_eq!(w.find(button).focused(), Some(true));
+        w.press("space", cx);
+        let today = crate::today();
+        let v = view.read(cx);
+        assert_eq!(v.calendar.selected, Some(today));
+        assert_eq!(v.grid.panel.as_ref().unwrap().date, today);
+        assert!(w.try_find("issue-detail").is_none());
+        assert_eq!(w.find(button).expanded(), Some(true));
+        w.press("escape", cx);
+        assert_eq!(w.find(button).focused(), Some(true));
+        assert_eq!(w.find(button).expanded(), Some(false));
+        w.press("enter", cx);
+        w.click("panel-close", cx);
+        assert_eq!(w.find(button).focused(), Some(true));
+        // The normal day entry and the Today navigation button stay independent.
+        let other = if today.day() == 1 {
+            today.succ_opt()
+        } else {
+            today.pred_opt()
+        }
+        .unwrap();
+        w.click(other.num_days_from_ce(), cx);
+        assert_eq!(view.read(cx).grid.panel.as_ref().unwrap().date, other);
+        w.click("panel-close", cx);
+        assert_eq!(w.find(other.num_days_from_ce()).focused(), Some(true));
+        w.click(button, cx);
+        assert_eq!(view.read(cx).grid.panel.as_ref().unwrap().date, today);
+        w.click("today", cx);
+        assert!(w.try_find("day-panel").is_none());
+        assert_eq!(w.find(button).expanded(), Some(false));
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn sidebar_reveals_today_once_and_requests_only_the_new_month(cx: &mut TestAppContext) {
+    let (handle, view) = open(cx);
+    let now = Date::from_ymd_opt(2027, 1, 31).unwrap();
+    cx.simulate_window_resize(handle, size(px(640.), px(440.)));
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        let old = view.update(cx, |v, cx| {
+            v.grid.panel_width = Some(px(290.));
+            let key = v.board.request(v.calendar.month.range()).unwrap();
+            v.toggle_sidebar(now, w, cx);
+            key
+        });
+        w.render_frame(cx);
+        let v = view.read(cx);
+        assert_eq!(
+            v.calendar.month.first(),
+            Date::from_ymd_opt(2027, 1, 1).unwrap()
+        );
+        assert_eq!(v.calendar.selected, Some(now));
+        assert!(v.board.filters().is_all());
+        assert_eq!(w.find("day-panel").bounds().size.width, px(290.));
+        let viewport = w.find("calendar-scroll").bounds();
+        let date = w.find(now.num_days_from_ce()).bounds();
+        assert!(viewport.contains(&date.center()), "{viewport:?}, {date:?}");
+        let scroll = v.grid.scroll.clone();
+        scroll.set_offset(point(px(0.), px(0.)));
+        w.render_frame(cx);
+        assert_eq!(scroll.offset().y, px(0.));
+        w.press("escape", cx);
+        assert_eq!(w.find(super::SIDEBAR).focused(), Some(true));
+        view.update(cx, |v, cx| {
+            v.toggle_sidebar(now, w, cx);
+            v.receive(old, Ok(vec![]), w, cx);
+            assert_eq!(v.grid.panel.as_ref().unwrap().date, now);
+            let probe = v.board.request(v.calendar.month.range()).unwrap();
+            assert_eq!(probe.generation, old.generation + 2);
+        });
+        w.render_frame(cx);
+        assert!(viewport.contains(&w.find(now.num_days_from_ce()).bounds().center()));
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn symbol_opens_settings_without_losing_the_panel(cx: &mut TestAppContext) {
+    let (handle, view) = open(cx);
+    cx.update_window(handle, |_, w, cx| {
+        w.click("issue-API-1", cx);
+        w.click("account", cx);
+        assert_eq!(w.find("settings-close").focused(), Some(true));
+        w.click("dark", cx);
+        w.press("escape", cx);
+        assert_eq!(w.find("account").focused(), Some(true));
+        assert_eq!(w.find("issue-detail").label(), Some("API-1"));
+        assert_eq!(w.find(super::SIDEBAR).expanded(), Some(true));
+        assert_eq!(view.read(cx).calendar.selected, Some(day()));
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn pointer_close_restores_focus_without_the_keyboard_status_hint(cx: &mut TestAppContext) {
+    let (handle, _) = open(cx);
+    cx.update_window(handle, |_, w, cx| {
+        w.click("issue-API-1", cx);
+        w.click("panel-close", cx);
+        assert_eq!(w.find("issue-API-1").focused(), Some(true));
+        assert!(w.try_find("focused-status").is_none());
+        w.press("enter", cx);
+        w.press("escape", cx);
+        assert_eq!(w.find("issue-API-1").focused(), Some(true));
+        assert!(w.try_find("focused-status").is_some());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn overflow_list_and_keyboard_restore(cx: &mut TestAppContext) {
     let (handle, view) = open(cx);
     let top = cx
@@ -115,9 +290,13 @@ fn panel_drag_keeps_selection_and_respects_the_seven_column_limit(cx: &mut TestA
         w.hover("calendar-scroll", cx);
         assert_eq!(width(w), px(280.));
         assert_visible(w, "day-panel", "panel-close");
-        let date = w.find("panel-date").bounds();
-        assert!(w.find("panel-back").bounds().right() <= date.left());
-        assert!(date.right() <= w.find("panel-close").bounds().left());
+        assert!(w.try_find("panel-date").is_none());
+        assert!(w.find("panel-back").bounds().right() <= w.find("panel-close").bounds().left());
+        assert!(
+            w.find("issue-detail")
+                .bounds()
+                .contains(&w.find("detail-due").bounds().center())
+        );
         w.double_click("panel-resize", cx);
         assert_eq!(width(w), px(324.));
         assert_eq!(view.read(cx).calendar.selected, Some(day()));
@@ -270,7 +449,7 @@ fn resize_and_follow_refresh(cx: &mut TestAppContext) {
             assert_eq!(panel.size.width, px(panel_width));
             assert_eq!(view.read(cx).grid.scroll.max_offset().x, px(0.));
             assert_eq!(w.find("panel-close").focused(), Some(true));
-            assert_eq!(w.find("panel-date").label().unwrap(), "2026-12-31");
+            assert_eq!(w.find("detail-due").label().unwrap(), "2026. 12. 31.(목)");
         })
         .unwrap();
     }
@@ -291,7 +470,7 @@ fn resize_and_follow_refresh(cx: &mut TestAppContext) {
                     && q.background.as_solid() == Some(adjacent.into()))
         );
         w.click("issue-APP-5", cx);
-        assert_eq!(w.find("panel-date").label().unwrap(), "2027-01-01");
+        assert_eq!(w.find("detail-due").label().unwrap(), "2027. 01. 01.(금)");
         view.update(cx, |v, cx| {
             let mut rows = demo::issues();
             rows.last_mut().unwrap().due_date = day();
@@ -299,7 +478,7 @@ fn resize_and_follow_refresh(cx: &mut TestAppContext) {
             v.receive(key, Ok(rows), w, cx);
         });
         w.render_frame(cx);
-        assert_eq!(w.find("panel-date").label().unwrap(), "2026-12-24");
+        assert_eq!(w.find("detail-due").label().unwrap(), "2026. 12. 24.(목)");
         assert_eq!(view.read(cx).calendar.selected, Some(day()));
         w.click("next", cx);
         assert!(view.read(cx).grid.panel.is_none());
@@ -406,10 +585,9 @@ fn team_status_is_readable_in_grid_list_and_detail(cx: &mut TestAppContext) {
                 assert!(w.find(key).label().unwrap().ends_with(custom));
                 check_dot(w, key, color);
                 let bounds = w.find(key).bounds().scale(scale);
-                assert!(
-                    !w.painted_quads().iter().any(|q| q.bounds == bounds
-                        && q.background.as_solid().is_some_and(|bg| bg.a > 0.))
-                );
+                assert!(w.painted_quads().iter().any(|q| q.bounds == bounds
+                    && q.background.as_solid() == Some(colors.card.into())
+                    && q.corner_radii.top_left == px(6.).scale(scale)));
             }
             w.press("tab", cx);
             assert_eq!(w.find("issue-API-1").focused(), Some(true));
@@ -1012,4 +1190,31 @@ fn compact_count_returns_focus_to_its_date_when_full_rows_reappear(cx: &mut Test
         assert_eq!(w.find(day().num_days_from_ce()).focused(), Some(true));
     })
     .unwrap();
+}
+
+#[test]
+fn saturday_is_blue_except_on_holidays_and_independent_of_the_accent() {
+    use crate::{Accent, Mode, theme::contrast};
+    use gpui_kit::WindowAppearance;
+    let saturday = Date::from_ymd_opt(2026, 12, 19).unwrap();
+    let sunday = saturday.succ_opt().unwrap();
+    for mode in [Mode::Dark, Mode::Light] {
+        for accent in [Accent::Custom(0x4263eb), Accent::Monochrome] {
+            let p = mode.resolve(WindowAppearance::Light, accent);
+            assert_eq!(super::date_ink(saturday, true, false, p), p.saturday);
+            assert_eq!(
+                super::date_ink(saturday, false, false, p),
+                p.adjacent_saturday
+            );
+            assert_eq!(super::date_ink(saturday, true, true, p), p.holiday);
+            assert_eq!(
+                super::date_ink(saturday, false, true, p),
+                p.adjacent_holiday
+            );
+            assert_eq!(super::date_ink(sunday, true, false, p), p.holiday);
+            for ink in [p.text, p.muted, p.adjacent_text] {
+                assert!(contrast(ink, p.card) >= 4.5);
+            }
+        }
+    }
 }

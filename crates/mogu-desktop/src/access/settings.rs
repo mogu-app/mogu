@@ -29,6 +29,7 @@ pub(super) struct Settings {
     pub(super) close: FocusHandle,
     modes: [FocusHandle; 3],
     accents: [FocusHandle; 6],
+    picker: picker::Picker,
     languages: [FocusHandle; 2],
     edit: FocusHandle,
     pub(super) disconnect: FocusHandle,
@@ -43,11 +44,12 @@ impl Settings {
             .apply(cx);
         let scroll = ScrollHandle::new();
         let close = cx.focus_handle().tab_stop(true);
+        let picker = picker::Picker::new(window, cx);
         let mut focus = |section| {
             let handle = cx.focus_handle().tab_stop(true);
             let scroll = scroll.clone();
             cx.on_focus(&handle, window, move |_, _, cx| {
-                if section == 3 {
+                if section == 4 {
                     scroll.scroll_to_bottom();
                 } else {
                     scroll.scroll_to_item(section);
@@ -59,14 +61,71 @@ impl Settings {
         };
         Self {
             close,
+            picker,
             modes: std::array::from_fn(|_| focus(0)),
             accents: std::array::from_fn(|_| focus(1)),
-            languages: std::array::from_fn(|_| focus(2)),
-            edit: focus(3),
-            disconnect: focus(3),
+            languages: std::array::from_fn(|_| focus(3)),
+            edit: focus(4),
+            disconnect: focus(4),
             scroll,
         }
     }
+
+    // Editing consent and expired connections can bypass close_settings.
+    pub(super) fn reset_for_open(&mut self) {
+        self.reset_picker();
+        self.scroll.set_offset(point(px(0.), px(0.)));
+    }
+
+    fn reset_picker(&mut self) {
+        self.picker.draft = None;
+    }
+}
+
+fn choice_face(
+    label: &'static str,
+    selected: bool,
+    swatch: Option<theme::Highlight>,
+    colors: Palette,
+) -> Div {
+    let base = Type::Body
+        .apply(div())
+        .flex()
+        .items_center()
+        .gap(px(GAP))
+        .h(px(BUTTON))
+        .rounded(px(GAP))
+        .whitespace_nowrap()
+        .when(selected, |s| s.font_weight(FontWeight::SEMIBOLD));
+    let check = Icon::new(IconName::Check).size(px(14.));
+    match swatch {
+        Some(color) => base
+            .px(px(GAP))
+            .when(selected, |s| s.bg(colors.subtle))
+            .child(
+                div()
+                    .size(px(20.))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded_full()
+                    .border_1()
+                    .bg(color.fill)
+                    .border_color(color.stroke)
+                    .when(selected, |s| s.child(check.text_color(color.foreground))),
+            ),
+        None => base
+            .justify_center()
+            .when(!selected, |s| s.text_color(colors.muted))
+            .when(selected, |s| {
+                s.bg(colors.surface)
+                    .border_1()
+                    .border_color(colors.divider)
+                    .child(check)
+            }),
+    }
+    .child(label)
 }
 
 impl MonthView {
@@ -81,6 +140,7 @@ impl MonthView {
             .iter()
             .find(|item| item.1 == prefs.accent)
             .map(|item| item.0)
+            .or_else(|| mogu_platform::parse_accent_hex(&prefs.accent).map(Accent::Custom))
             .unwrap_or_default();
         let language = if prefs.language == "en" { "en" } else { "ko" };
         if &*locale() != language {
@@ -120,10 +180,7 @@ impl MonthView {
     }
 
     fn close_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.access
-            .settings
-            .scroll
-            .set_offset(point(px(0.), px(0.)));
+        self.access.settings.reset_picker();
         self.access.step = Step::Connected;
         window.focus(&self.access.secondary, cx);
         cx.notify();
@@ -137,22 +194,31 @@ impl MonthView {
             WindowAppearance::Light
         };
         let close = tr("닫기", "Close");
-        let disconnect = tr("연결 해제", "Disconnect");
-        let disconnect = if self.demo {
-            tr("데모 종료", "End demo")
-        } else {
-            disconnect
+        let heading = |id: &'static str, label: &'static str| {
+            Type::Button
+                .apply(div())
+                .id(id)
+                .role(Role::Heading)
+                .aria_label(label)
+                .child(label)
         };
-        let section = |label| {
+        let section = |id, label| {
             div()
                 .flex_none()
                 .flex()
                 .flex_col()
-                .gap(px(6.))
-                .py(px(GAP))
-                .child(Type::Button.apply(div()).child(label))
+                .gap(px(GAP))
+                .py(px(12.))
+                .child(heading(id, label))
         };
-        let row = || div().flex().flex_wrap().gap(px(4.));
+        let preview = settings.picker.preview(colors, appearance);
+        let segments = |count| {
+            div()
+                .grid()
+                .grid_cols(count)
+                .rounded(px(12.))
+                .bg(colors.subtle)
+        };
         let choice = |id: &'static str,
                       label: &'static str,
                       focus: &FocusHandle,
@@ -166,11 +232,12 @@ impl MonthView {
                     Toggled::False
                 })
                 .rounded(px(12.))
-                .hover(|s| s.bg(colors.subtle))
-                .when(accent.is_some(), |s| s.w(px(212.)))
+                .min_w_0()
+                .when(!selected, |s| s.hover(|s| s.bg(colors.divider)))
                 .on_click(cx.listener(move |view, _, window, cx| {
                     let prefs = &mut view.local.prefs;
                     if accent.is_some() {
+                        view.access.settings.reset_picker();
                         prefs.accent = id.into();
                     } else if matches!(id, "ko" | "en") {
                         prefs.language = id.into();
@@ -181,62 +248,36 @@ impl MonthView {
                     view.persist(cx);
                     cx.notify();
                 }))
-                .child(
-                    Type::Button
-                        .apply(div())
-                        .flex()
-                        .items_center()
-                        .gap(px(GAP))
-                        .px(px(10.))
-                        .min_h(px(BUTTON))
-                        .rounded(px(GAP))
-                        .border_1()
-                        .border_color(colors.divider)
-                        .when(selected, |s| {
-                            s.border_color(colors.accent.stroke).bg(colors.subtle)
-                        })
-                        .when_some(accent, |s, accent| {
-                            let swatch = self.mode.resolve(appearance, accent).accent;
-                            s.child(
-                                div()
-                                    .size(px(16.))
-                                    .flex_none()
-                                    .rounded_full()
-                                    .border_1()
-                                    .bg(swatch.fill)
-                                    .border_color(swatch.stroke),
-                            )
-                        })
-                        .child(label)
-                        .child(div().size(px(16.)).when(selected, |s| {
-                            s.child(
-                                Icon::new(IconName::Check)
-                                    .size(px(16.))
-                                    .text_color(colors.accent.stroke),
-                            )
-                        })),
-                )
+                .child(choice_face(
+                    label,
+                    selected,
+                    accent.map(|a| self.mode.resolve(appearance, a).accent),
+                    colors,
+                ))
         };
-        let modes = row().children(
-            MODES
-                .into_iter()
-                .enumerate()
-                .map(|(i, (mode, id, ko, en))| {
-                    choice(id, tr(ko, en), &settings.modes[i], mode == self.mode, None)
-                }),
-        );
-        let accents = row().children(ACCENTS.into_iter().enumerate().map(
-            |(i, (accent, id, ko, en))| {
-                choice(
-                    id,
-                    tr(ko, en),
-                    &settings.accents[i],
-                    accent == self.accent,
-                    Some(accent),
-                )
+        let modes = segments(3).children(MODES.into_iter().enumerate().map(
+            |(i, (mode, id, ko, en))| {
+                choice(id, tr(ko, en), &settings.modes[i], mode == self.mode, None)
             },
         ));
-        let languages = row().children(
+        let accents = div()
+            .grid()
+            .grid_cols(3)
+            .children(
+                ACCENTS
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, (accent, id, ko, en))| {
+                        choice(
+                            id,
+                            tr(ko, en),
+                            &settings.accents[i],
+                            settings.picker.draft.is_none() && accent == self.accent,
+                            Some(accent),
+                        )
+                    }),
+            );
+        let languages = segments(2).children(
             [("ko", "한국어"), ("en", "English")]
                 .into_iter()
                 .enumerate()
@@ -250,69 +291,45 @@ impl MonthView {
                     )
                 }),
         );
-        let leave = control("disconnect", disconnect, &settings.disconnect, colors)
-            .rounded(px(GAP))
-            .hover(|s| s.bg(colors.subtle))
-            .on_click(cx.listener(|view, _, window, cx| {
-                if view.demo {
-                    cx.quit();
-                    return;
-                }
-                view.access.from_form = false;
-                view.access.step = Step::Confirm;
-                window.focus(&view.access.secondary, cx);
-                cx.notify();
-            }))
-            .child(
-                Type::Button
-                    .apply(div())
-                    .p(px(GAP))
-                    .text_color(colors.error)
-                    .child(disconnect),
-            );
         let content = div()
             .id("settings-scroll")
+            .test_support()
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
             .track_scroll(&settings.scroll)
+            .child(section("settings-theme", tr("테마", "Theme")).child(modes))
             .child(
-                section(tr("모양", "Appearance"))
-                    .child(div().text_color(colors.muted).child(tr("테마", "Theme")))
-                    .child(modes),
-            )
-            .child(section(tr("강조색", "Accent color")).child(accents))
-            .child(section(tr("언어", "Language")).child(languages))
-            .child(
-                section(tr("연결", "Connection"))
-                    .when_some(self.board.identity(), |s, identity| {
-                        s.child(
-                            div()
-                                .text_color(colors.muted)
-                                .child(tr("워크스페이스", "Workspace")),
-                        )
-                        .child(identity.workspace.name.clone())
-                        .child(identity.viewer.name.clone())
-                    })
+                div()
+                    .flex_none()
+                    .flex()
+                    .flex_col()
+                    .py(px(4.))
                     .child(
-                        row()
-                            .when(
-                                self.access.client.as_ref().is_some_and(|c| !c.can_edit()),
-                                |row| {
-                                    let label = tr("편집 권한 요청", "Enable editing");
-                                    row.child(
-                                        control("enable-edit", label, &settings.edit, colors)
-                                            .on_click(cx.listener(|view, _, window, cx| {
-                                                view.request_edit_access(window, cx)
-                                            }))
-                                            .child(
-                                                Type::Button.apply(div()).p(px(GAP)).child(label),
-                                            ),
-                                    )
-                                },
-                            )
-                            .child(leave),
-                    ),
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(heading("settings-accent", tr("강조색", "Accent color")))
+                            .child(self.custom_toggle(preview, cx)),
+                    )
+                    .child(accents),
+            )
+            // Keep an empty slot when collapsed so keyboard scrolling always
+            // targets the same section index.
+            .child(div().when_some(settings.picker.draft, |row, draft| {
+                row.child(self.custom_editor(draft, preview, cx))
+            }))
+            .child(section("settings-language", tr("언어", "Language")).child(languages))
+            .child(
+                section(
+                    "settings-connection",
+                    tr("Linear 연결", "Linear connection"),
+                )
+                .mt(px(GAP))
+                .border_t_1()
+                .border_color(colors.divider)
+                .child(self.settings_connection(colors, cx)),
             );
         let warning = tr(
             "기기 설정을 읽거나 저장하지 못했습니다.",
@@ -326,9 +343,20 @@ impl MonthView {
             .items_center()
             .bg(colors.surface)
             .text_color(colors.text)
+            .capture_key_down(|event, window, cx| {
+                if cx.has_active_drag() && event.keystroke.key == "escape" {
+                    cx.stop_active_drag(window);
+                }
+            })
             .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
                 if event.keystroke.key == "escape" {
-                    view.close_settings(window, cx);
+                    if view.access.step == Step::Confirm {
+                        view.cancel_disconnect(window, cx);
+                    } else if view.access.settings.picker.draft.is_some() {
+                        view.dismiss_picker(window, cx);
+                    } else {
+                        view.close_settings(window, cx);
+                    }
                     cx.stop_propagation();
                 }
             }))
@@ -337,10 +365,9 @@ impl MonthView {
                     .flex()
                     .flex_col()
                     .w_full()
-                    .max_w(px(496.))
+                    .max_w(px(600.))
                     .h_full()
-                    .px(px(20.))
-                    .py(px(12.))
+                    .p(px(20.))
                     .child(
                         div()
                             .flex()
@@ -355,7 +382,7 @@ impl MonthView {
                                     .on_click(cx.listener(|view, _, window, cx| {
                                         view.close_settings(window, cx)
                                     }))
-                                    .child(button_face(close, None, colors)),
+                                    .child(button_face(close, Some(IconName::Close), colors)),
                             ),
                     )
                     .when(self.local.warning, |s| {
@@ -372,6 +399,9 @@ impl MonthView {
             )
     }
 }
+
+mod connection;
+mod picker;
 
 #[cfg(test)]
 mod tests;

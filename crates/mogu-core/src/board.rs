@@ -171,6 +171,20 @@ impl Board {
         true
     }
 
+    /// Apply only the confirmed status, preserving concurrent changes to other
+    /// fields. Status does not affect the day or filter indexes.
+    pub fn reconcile_state(&mut self, updated: Issue) {
+        self.loading = false; // Invalidate reads started before confirmation.
+        if let Some(&index) = self.snapshot.by_id.get(&updated.id) {
+            let issue = &mut self.snapshot.issues[index];
+            if issue.team.id == updated.team.id {
+                issue.state_id = updated.state_id;
+                issue.state = updated.state;
+                issue.state_color = updated.state_color;
+            }
+        }
+    }
+
     /// Reflect a confirmed due-date change while the replacement read is in flight.
     /// Keep the timestamp of the last full snapshot and reject prior reads.
     pub fn reconcile_due_date(&mut self, id: &str, updated: Option<Issue>) {

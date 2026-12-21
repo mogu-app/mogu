@@ -16,6 +16,8 @@ struct Traffic {
     refreshes: usize,
     fail_write: bool,
     fail_read: bool,
+    single_team: bool,
+    matches: Vec<Value>,
     expire_during_request: std::sync::Weak<LinearClient>,
     requests: usize,
 }
@@ -27,7 +29,7 @@ struct Session {
 }
 
 fn page(nodes: Value) -> Value {
-    json!({"nodes":nodes,"pageInfo":{"hasNextPage":false}})
+    json!({"nodes":nodes,"pageInfo":{"hasNextPage":false,"endCursor":null}})
 }
 
 fn open_date(w: &mut Window, cx: &mut App) {
@@ -63,10 +65,14 @@ impl Session {
                     if log.fail_read {
                         return Err(LoadError::Network);
                     }
-                    data["teams"] = page(json!([
-                        {"id":"a","name":"A"},{"id":"b","name":"A"},
-                        {"id":"c","name":"B"},{"id":"z","name":"A"}
-                    ]));
+                    data["teams"] = page(if log.single_team {
+                        json!([{"id":"a","name":"A"}])
+                    } else {
+                        json!([
+                            {"id":"a","name":"A"},{"id":"b","name":"A"},
+                            {"id":"c","name":"B"},{"id":"z","name":"A"}
+                        ])
+                    });
                 }
                 "Members" => {
                     owner["members"] = page(if team == "a" || team == "z" {
@@ -76,10 +82,14 @@ impl Session {
                     })
                 }
                 "States" => {
-                    owner["states"] = page(json!([
-                        {"id":"todo","name":"Todo","type":"unstarted","position":0},
-                        {"id":"next","name":"Todo","type":"unstarted","position":1}
-                    ]))
+                    owner["states"] = page(if team == "b" {
+                        json!([{"id":"new","name":"New","type":"unstarted","position":0}])
+                    } else {
+                        json!([
+                            {"id":"todo","name":"Todo","type":"unstarted","position":0},
+                            {"id":"next","name":"Todo","type":"unstarted","position":1}
+                        ])
+                    })
                 }
                 "Projects" => {
                     owner["projects"] = page(json!([
@@ -101,7 +111,7 @@ impl Session {
                 }
                 "Calendar" => {
                     log.refreshes += 1;
-                    data["issues"] = page(json!([]));
+                    data["issues"] = page(json!(log.matches));
                 }
                 _ => (),
             }
@@ -234,6 +244,18 @@ fn cancel_retry_and_unconfirmed_write(cx: &mut TestAppContext) {
     app.run(cx, |v, w, cx| {
         let draft = v.read(cx).compose.draft.as_ref().unwrap();
         assert!(draft.assignee.is_none() && draft.state.is_none());
+        assert!(
+            w.find(("compose-field", 2usize))
+                .label()
+                .unwrap()
+                .contains("해제")
+        );
+        assert!(
+            !w.find(("compose-field", 1usize))
+                .label()
+                .unwrap()
+                .contains("해제")
+        );
         app.traffic.lock().unwrap().fail_write = true;
         w.click("compose-submit", cx);
     });
@@ -244,10 +266,44 @@ fn cancel_retry_and_unconfirmed_write(cx: &mut TestAppContext) {
         v.update(cx, |v, cx| v.submit_composer(w, cx));
         w.click("compose-refresh", cx);
     });
+    app.run(cx, |v, w, cx| {
+        assert!(
+            w.find("compose-message")
+                .label()
+                .unwrap()
+                .contains("일치하는")
+        );
+        assert!(w.try_find("compose-submit").is_none());
+        let draft = v.read(cx).compose.draft.as_ref().unwrap();
+        assert_eq!(draft.team.as_ref().unwrap().id, "b");
+        w.focus(&draft.title.focus_handle(cx), cx);
+        w.press("x", cx);
+        w.click("compose-copy", cx);
+        assert_eq!(
+            cx.read_from_clipboard().unwrap().text().as_deref(),
+            Some("한글")
+        );
+        v.update(cx, |v, cx| v.submit_composer(w, cx));
+    });
+    app.traffic.lock().unwrap().matches.push(json!({
+        "id":"one","identifier":"TEST-1","title":"한글","dueDate":"2026-12-08",
+        "team":{"id":"b","name":"A"},"state":{"id":"new","name":"New"},
+        "assignee":null,"project":null,"url":"https://linear.app/test/issue/TEST-1"
+    }));
+    app.run(cx, |_, w, cx| w.click("compose-refresh", cx));
+    app.run(cx, |v, w, cx| {
+        assert!(
+            w.find("compose-message")
+                .label()
+                .unwrap()
+                .contains("TEST-1")
+        );
+        assert!(v.read(cx).compose.draft.as_ref().unwrap().phase == Phase::Unconfirmed);
+    });
     app.run(cx, |_, _, _| {
         let log = app.traffic.lock().unwrap();
         assert_eq!(log.writes.len(), 1);
-        assert_eq!(log.refreshes, 1);
+        assert_eq!(log.refreshes, 2);
     });
 }
 
@@ -295,6 +351,12 @@ fn quick_form_requires_explicit_submit_even_after_composition(cx: &mut TestAppCo
             field.replace_and_mark_text_in_range(None, "한글", Some(2..2), w, cx)
         });
         w.press("enter", cx);
+        input.update(cx, |field, cx| {
+            field.replace_and_mark_text_in_range(None, "한글", Some(2..2), w, cx)
+        });
+        w.press("escape", cx);
+        assert!(w.try_find("compose-keep").is_none());
+        assert!(v.read(cx).compose.draft.is_some());
         input.update(cx, |field, cx| {
             field.replace_text_in_range(None, "한글", w, cx)
         });
@@ -399,6 +461,7 @@ fn expired_before_submit_keeps_copyable_draft_until_close(cx: &mut TestAppContex
             Some("한글")
         );
         w.click("compose-close", cx);
+        w.click("compose-discard", cx);
         assert!(v.read(cx).compose.draft.is_none());
     });
     app.run(cx, |_, _, _| {
@@ -436,6 +499,7 @@ fn expired_during_create_preserves_details_without_replay(cx: &mut TestAppContex
             Some("한글\n\n설명")
         );
         w.press("escape", cx);
+        w.click("compose-discard", cx);
         assert!(v.read(cx).compose.draft.is_none());
     });
     app.run(cx, |_, _, _| {
@@ -518,5 +582,63 @@ fn settings_shortcut_cannot_interrupt_a_draft(cx: &mut TestAppContext) {
         let draft = v.read(cx).compose.draft.as_ref().unwrap();
         assert_eq!(draft.title.read(cx).value().as_ref(), "한글");
         assert!(w.try_find("settings-close").is_none());
+    });
+}
+
+#[gpui_kit::test]
+fn defaults_menu_and_reverted_edits_close_without_confirmation(cx: &mut TestAppContext) {
+    let app = Session::new(cx);
+    app.traffic.lock().unwrap().single_team = true;
+    app.run(cx, |_, w, cx| open_date(w, cx));
+    app.run(cx, |v, w, cx| {
+        assert_eq!(
+            v.read(cx)
+                .compose
+                .draft
+                .as_ref()
+                .unwrap()
+                .assignee
+                .as_deref(),
+            Some("me")
+        );
+        w.click(("compose-field", 2usize), cx);
+        w.press("escape", cx);
+        w.click(("compose-field", 1usize), cx);
+        w.click(("compose-option", 0usize), cx);
+        w.press("escape", cx);
+        assert_eq!(w.find("compose-keep").focused(), Some(true));
+        w.press("enter", cx);
+        w.click(("compose-field", 1usize), cx);
+        w.click(("compose-option", 1usize), cx);
+        w.press("escape", cx);
+        assert!(v.read(cx).compose.draft.is_none());
+    });
+}
+
+#[gpui_kit::test]
+fn keep_draft_preserves_compatible_choices_after_team_change(cx: &mut TestAppContext) {
+    let app = Session::new(cx);
+    app.start(cx);
+    app.run(cx, |_, w, cx| {
+        w.click("compose-details", cx);
+        for field in [1usize, 2, 3] {
+            w.click(("compose-field", field), cx);
+            w.click(("compose-option", 2usize), cx);
+        }
+        w.click(("compose-field", 0usize), cx);
+        w.click(("compose-option", 2usize), cx);
+    });
+    app.run(cx, |v, w, cx| {
+        w.click("compose-close", cx);
+        w.press("escape", cx);
+        let d = v.read(cx).compose.draft.as_ref().unwrap();
+        assert_eq!(d.title.read(cx).value().as_ref(), "한글");
+        assert_eq!(d.assignee.as_deref(), Some("other"));
+        assert_eq!(d.state.as_deref(), Some("next"));
+        assert_eq!(d.project.as_deref(), Some("project-1-same"));
+        assert_eq!(d.cleared, [false; 4]);
+        w.press("escape", cx);
+        w.click("compose-discard", cx);
+        assert!(v.read(cx).compose.draft.is_none());
     });
 }

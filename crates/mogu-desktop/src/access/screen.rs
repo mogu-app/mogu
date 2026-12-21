@@ -157,8 +157,8 @@ impl MonthView {
         );
         let info = tr("권한 안내", "Permissions");
         let details = tr(
-            "Linear의 read,issues:create에는 일반 이슈 수정, 첨부 생성, 파일 업로드, 구독·해제도 포함돼요. Mogu는 이슈 생성, 상태 변경과 마감일 지정·취소에만 쓰기 권한을 사용해요.",
-            "Linear’s read,issues:create also allows updating issues, adding attachments, file uploads, and subscribing or unsubscribing. Mogu only creates issues, changes status and sets or clears due dates.",
+            "Linear의 read,issues:create에는 일반 이슈 수정, 첨부 생성, 파일 업로드, 구독·해제도 포함돼요. Mogu는 이슈 생성, 상태 변경과 마감일 지정·이동·실행 취소에만 쓰기 권한을 사용해요.",
+            "Linear’s read,issues:create also allows updating issues, adding attachments, file uploads, and subscribing or unsubscribing. Mogu only creates issues, changes status, sets or moves due dates, and undoes the last due date change.",
         );
         let privacy = tr(
             "달력과 마감일 미지정 목록은 기기에서 필터링하고, 인증 정보는 OS 보안 저장소에 보관해요.",
@@ -242,7 +242,7 @@ impl MonthView {
     ) -> Div {
         let a = &self.access;
         let stage = a.step;
-        if stage == Step::Settings {
+        if a.in_settings() {
             return self.settings_screen(colors, cx);
         }
         let form = stage == Step::Form;
@@ -253,6 +253,7 @@ impl MonthView {
         let needs_id = self.client_id().is_none() && !advanced;
         let can_configure = !a.browser_session() && !personal;
         let connecting = form && can_configure && !a.browser.blocked;
+        let show_permissions = connecting || consent;
         let waiting = stage == Step::Waiting;
         let busy = matches!(stage, Step::Deleting | Step::Checking);
         let heading = match stage {
@@ -280,12 +281,12 @@ impl MonthView {
                 "Waiting for approval. Check the workspace and permissions in Linear within five minutes.",
             ),
             Step::Consent => tr(
-                "같은 계정과 워크스페이스에서 조회와 편집을 함께 승인하세요. read,issues:create는 이슈 조회·생성·수정, 첨부 생성, 파일 업로드, 구독·해제를 허용합니다. Mogu는 이슈 생성, 상태 변경과 마감일 지정·취소에만 쓰기 권한을 씁니다. 승인 후 달력에서 다시 실행하세요.",
-                "Approve viewing and editing for the same account and workspace. read,issues:create allows reading, creating and updating issues, adding attachments, file uploads, and subscribing or unsubscribing. Mogu only creates issues, changes status and sets or clears due dates. After approval, repeat your action in the calendar.",
+                "같은 계정과 워크스페이스에서 승인한 뒤 달력에서 다시 시도해 주세요.",
+                "Approve with the same account and workspace, then try again in the calendar.",
             ),
             _ if leaving => tr(
-                "현재 워크스페이스의 연결과 필터를 이 기기에서 삭제합니다. 다른 연결과 Linear 이슈는 유지됩니다.",
-                "Removes this workspace connection and filters from the device. Other connections and Linear issues stay unchanged.",
+                "이 기기에서 이 연결과 필터만 삭제합니다. 다른 연결과 Linear 이슈는 유지됩니다.",
+                "Only this connection and its filters will be removed from this device. Other connections and Linear issues stay unchanged.",
             ),
             _ if busy || connecting => "",
             _ if form && a.browser_session() => tr(
@@ -413,10 +414,12 @@ impl MonthView {
             .when(
                 stage == Step::Confirm || consent || waiting || personal || advanced,
                 |s| {
-                    s.child(
-                        link("cancel", cancel, &a.secondary)
-                            .on_click(cx.listener(|v, _, w, cx| v.access_back(w, cx))),
-                    )
+                    s.child(link("cancel", cancel, &a.secondary).on_click(cx.listener(
+                        |v, _, w, cx| {
+                            v.access.browser.scope_details = false;
+                            v.access_back(w, cx);
+                        },
+                    )))
                 },
             );
         let height = window.viewport_size().height;
@@ -429,8 +432,8 @@ impl MonthView {
         let body = div()
             .flex()
             .flex_none()
-            .when(connecting && !advanced, |s| s.pt(form_top))
-            .when(!connecting || advanced, |s| s.my_auto())
+            .when(show_permissions && !advanced, |s| s.pt(form_top))
+            .when(!show_permissions || advanced, |s| s.my_auto())
             .flex_col()
             .w_full()
             .max_w(px(if compact { 432. } else { 352. }))
@@ -455,6 +458,18 @@ impl MonthView {
                     .when(connecting && !compact, |s| s.mb(px(12.)).text_size(px(28.)))
                     .child(heading),
             )
+            .when(stage == Step::Confirm, |s| {
+                let target = self.disconnect_target();
+                s.child(
+                    Type::Button
+                        .apply(div())
+                        .id("disconnect-target")
+                        .role(Role::Label)
+                        .test_support()
+                        .aria_label(target.clone())
+                        .child(target),
+                )
+            })
             .when(!copy.is_empty(), |s| {
                 s.child(
                     div()
@@ -478,7 +493,9 @@ impl MonthView {
             "Removed locally. Check app revocation in Linear.",
         );
         let body = body
-            .when(connecting, |s| s.child(self.permission_notice(colors, cx)))
+            .when(show_permissions, |s| {
+                s.child(self.permission_notice(colors, cx))
+            })
             .when(advanced, |s| {
                 s.child(Type::Caption.apply(div()).child(instructions))
                     .child(Type::Caption.apply(div()).child(mogu_oauth::REDIRECT_URI))
@@ -539,31 +556,25 @@ impl MonthView {
                         .child(
                             button_face(label, None, colors)
                                 .h(px(44.))
-                                .when(connecting, |s| {
-                                    s.border_color(colors.accent.fill)
-                                        .hover(|s| s.opacity(0.88))
-                                }),
+                                .when(connecting, |s| s.hover(|s| s.border_color(colors.focus))),
                         ),
                 )
             })
-            .when(
-                !connecting && (form || consent && !a.browser_session()),
-                |s| {
-                    s.child(
-                        Type::Caption
-                            .apply(div())
-                            .text_color(colors.muted)
-                            .child(div().child(privacy)),
-                    )
-                },
-            )
+            .when(!connecting && form, |s| {
+                s.child(
+                    Type::Caption
+                        .apply(div())
+                        .text_color(colors.muted)
+                        .child(div().child(privacy)),
+                )
+            })
             .child(links)
             .when(
                 form && (self.local.prefs.workspace_slots.len() > 1
                     || self.local.prefs.pending_slot.is_some()),
                 |s| s.child(self.workspace_control(colors, cx)),
             )
-            .when(!connecting && !leaving && !busy, |s| {
+            .when(!show_permissions && !leaving && !busy, |s| {
                 s.child(
                     Type::Caption
                         .apply(div())

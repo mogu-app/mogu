@@ -15,6 +15,7 @@ struct Server {
     writes: Vec<String>,
     deny: bool,
     uncertain: bool,
+    fail_refresh: bool,
     reads: usize,
     last_range_start: Option<String>,
     checks: usize,
@@ -68,14 +69,21 @@ impl Fixture {
                     .iter()
                     .find(|s| s["id"] == db.state)
                     .unwrap();
-                let issue = json!({"id":"APP-1","identifier":"APP-1","title":"Example","dueDate":"2026-12-24",
+                let mut issue = json!({"id":"APP-1","identifier":"APP-1","title":"Example","dueDate":"2026-12-24",
                     "state":status,"team":{"id":"app","name":"Team"},"project":null,
                     "assignee":{"id":"viewer","name":"Tester"},"url":"https://linear.app/demo/issue/APP-1"});
                 if write {
+                    if db.fail_refresh {
+                        issue["state"]["name"] = json!("Review");
+                        issue["state"]["color"] = json!("#123456");
+                    }
                     data["issueUpdate"] = json!({"success":true,"issue":issue})
                 } else {
                     assert!(query.contains("query Calendar"));
                     db.reads += 1;
+                    if db.fail_refresh {
+                        return Err(LoadError::Network);
+                    }
                     let first = request["variables"]["first"].as_str().unwrap();
                     db.last_range_start = Some(first.to_owned());
                     let nodes = if first <= "2026-12-24" {
@@ -128,14 +136,37 @@ impl Fixture {
             assert_eq!(w.find(("state-option", 1usize)).focused(), Some(true));
             w.press("enter", cx);
             assert_eq!(w.find("detail-state").label(), Some("In Progress"));
-            assert!(
-                w.find("state-feedback")
-                    .label()
-                    .unwrap()
-                    .contains("검수 중")
-            );
+            assert!(w.find("panel-state").label().unwrap().contains("저장 중"));
+            assert!(w.try_find("state-feedback").is_none());
         });
     }
+}
+
+#[gpui_kit::test]
+fn settings_dismisses_pending_and_open_status_menus(cx: &mut TestAppContext) {
+    let f = Fixture::new(cx);
+    for pending in [true, false] {
+        f.run(cx, |w, cx| {
+            w.click("panel-state", cx);
+            if pending {
+                f.view.update(cx, |v, cx| v.open_settings(w, cx));
+            }
+        });
+        f.run(cx, |w, cx| {
+            if !pending {
+                assert!(w.try_find("state-menu").is_some());
+                f.view.update(cx, |v, cx| v.open_settings(w, cx));
+                w.render_frame(cx);
+            }
+            assert_eq!(w.find("settings-close").focused(), Some(true));
+            w.press("escape", cx);
+            w.render_frame(cx);
+            assert!(w.try_find("state-menu").is_none());
+            assert_eq!(w.find("account").focused(), Some(true));
+            assert_eq!(w.find("issue-detail").label(), Some("APP-1"));
+        });
+    }
+    assert!(f.server.lock().unwrap().writes.is_empty());
 }
 
 #[gpui_kit::test]
@@ -166,7 +197,7 @@ fn keyboard_cancel_outside_click_and_same_state_never_write(cx: &mut TestAppCont
 }
 
 #[gpui_kit::test]
-fn rejection_explicit_retry_sync_and_undo(cx: &mut TestAppContext) {
+fn rejection_explicit_retry_sync_without_success_feedback(cx: &mut TestAppContext) {
     let f = Fixture::new(cx);
     f.server.lock().unwrap().deny = true;
     f.choose(cx);
@@ -181,24 +212,38 @@ fn rejection_explicit_retry_sync_and_undo(cx: &mut TestAppContext) {
         assert!(w.find("issue-APP-1").label().unwrap().contains("검수 중"));
         assert!(f.view.read(cx).board.filters().is_mine("viewer"));
         assert!(w.try_find("panel-refresh").is_none());
-        w.click("panel-undo", cx);
-    });
-    f.run(cx, |w, _| {
-        assert_eq!(w.find("detail-state").label(), Some("In Progress"))
+        assert!(w.try_find("panel-undo").is_none());
+        assert!(w.try_find("state-feedback").is_none());
     });
     let db = f.server.lock().unwrap();
-    assert_eq!(db.writes, ["qa", "APP-In Progress"]);
-    assert_eq!(db.reads, 2);
+    assert_eq!(db.writes, ["qa"]);
+    assert_eq!(db.reads, 1);
 }
 
 #[gpui_kit::test]
-fn undo_respects_another_users_same_named_state(cx: &mut TestAppContext) {
+fn confirmed_server_status_is_visible_even_when_refresh_fails(cx: &mut TestAppContext) {
     let f = Fixture::new(cx);
+    f.server.lock().unwrap().fail_refresh = true;
     f.choose(cx);
     f.run(cx, |w, cx| {
-        f.server.lock().unwrap().state = "peer".into();
-        w.click("panel-undo", cx);
+        let board = &f.view.read(cx).board;
+        assert_eq!(board.error(), Some(LoadError::Network));
+        assert_eq!(
+            board.visible_issue("APP-1").unwrap().state_color,
+            Some(0x123456)
+        );
+        assert_eq!(w.find("detail-state").label(), Some("Review"));
+        assert!(w.find("issue-APP-1").label().unwrap().contains("Review"));
+        assert!(w.try_find("state-feedback").is_none());
+        assert!(w.try_find("panel-undo").is_none());
     });
+}
+
+#[gpui_kit::test]
+fn change_respects_another_users_same_named_state(cx: &mut TestAppContext) {
+    let f = Fixture::new(cx);
+    f.server.lock().unwrap().state = "peer".into();
+    f.choose(cx);
     f.run(cx, |w, cx| {
         assert!(
             w.find("state-feedback")
@@ -217,7 +262,7 @@ fn undo_respects_another_users_same_named_state(cx: &mut TestAppContext) {
             Some("peer")
         );
     });
-    assert_eq!(f.server.lock().unwrap().writes, ["qa"]);
+    assert!(f.server.lock().unwrap().writes.is_empty());
 }
 
 #[gpui_kit::test]
@@ -324,12 +369,8 @@ fn reopening_the_same_issue_only_receives_the_new_snapshot(cx: &mut TestAppConte
         w.click("panel-close", cx);
         w.click("issue-APP-1", cx);
         w.click("panel-state", cx);
-        assert!(
-            w.find("state-feedback")
-                .label()
-                .unwrap()
-                .contains("검수 중")
-        );
+        assert!(w.find("panel-state").label().unwrap().contains("저장 중"));
+        assert!(w.try_find("state-feedback").is_none());
         assert!(
             f.view
                 .read(cx)
@@ -370,7 +411,7 @@ fn pending_write_survives_month_changes_and_refreshes_current_range(cx: &mut Tes
             }
             v.enter_day(
                 issue.due_date,
-                "issue-APP-1".into(),
+                crate::grid::PanelEntry::Item("issue-APP-1".into()),
                 Some(issue.id.clone()),
                 w,
                 cx,
@@ -385,7 +426,6 @@ fn pending_write_survives_month_changes_and_refreshes_current_range(cx: &mut Tes
                         name: "검수 중".into(),
                         color: None,
                     },
-                    undo: false,
                 },
                 w,
                 cx,

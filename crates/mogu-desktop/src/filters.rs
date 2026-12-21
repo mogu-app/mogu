@@ -12,6 +12,28 @@ enum Field {
     Project,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Choices {
+    Selected,
+    Menu,
+}
+
+struct Choice {
+    id: String,
+    name: String,
+    abbreviated: bool,
+}
+
+impl Choice {
+    fn description(&self) -> String {
+        if self.abbreviated {
+            format!("{} · {}", self.name, self.id)
+        } else {
+            self.name.clone()
+        }
+    }
+}
+
 impl Field {
     fn button(self) -> (&'static str, &'static str) {
         match self {
@@ -52,38 +74,50 @@ impl Field {
         board: &Board,
         undated: &[mogu_core::UndatedIssue],
         viewer: &Named,
-    ) -> Vec<Named> {
-        let mut names = BTreeMap::new();
-        for item in board
+        choices: Choices,
+    ) -> Vec<Choice> {
+        let selected = self.selected(board.filters());
+        let candidates = board
             .issues()
             .iter()
             .filter_map(|i| self.value(i))
             .chain(undated.iter().filter_map(|i| self.value(i)))
-        {
-            names.insert(item.id.as_str(), item.name.as_str());
+            .chain((self == Self::Assignee).then_some(viewer))
+            .map(|item| (item.id.as_str(), item.name.as_str()))
+            .chain((self != Self::Team).then_some((UNASSIGNED, tr("미지정", "Unassigned"))));
+
+        // Keep the collapsed summary proportional in storage and sorting to the
+        // selection. A second borrowed pass detects collisions with unselected IDs.
+        let mut names = BTreeMap::new();
+        for (id, name) in candidates.clone() {
+            if choices == Choices::Menu || selected.contains(id) {
+                names.insert(id, name);
+            }
         }
-        if self == Self::Assignee {
-            names.insert(&viewer.id, &viewer.name);
+        let mut labels = BTreeMap::new();
+        for (&id, &name) in &names {
+            labels.insert(name, Some(id));
         }
-        if self != Self::Team {
-            names.insert(UNASSIGNED, tr("미지정", "Unassigned"));
-        }
-        let mut counts = BTreeMap::new();
-        for &name in names.values() {
-            *counts.entry(name).or_insert(0) += 1;
+        for (id, name) in candidates {
+            if let Some(unique) = labels.get_mut(name)
+                && *unique != Some(id)
+            {
+                *unique = None;
+            }
         }
         let mut rows = Vec::new();
         for (id, name) in &names {
             let label = if self == Self::Assignee && *id == viewer.id {
                 format!("{} · {name}", tr("본인", "Me"))
-            } else if counts[name] > 1 {
+            } else if labels[name].is_none() {
                 format!("{name} · {id}")
             } else {
                 name.to_string()
             };
-            rows.push(Named {
+            rows.push(Choice {
                 id: id.to_string(),
                 name: label,
+                abbreviated: false,
             });
         }
         rows.sort_by_cached_key(|row| {
@@ -94,11 +128,19 @@ impl Field {
             )
         });
         // Preferences store IDs only. Keep absent choices removable in empty months.
-        for id in self.selected(board.filters()) {
+        for (index, id) in selected.iter().enumerate() {
             if !names.contains_key(id.as_str()) {
-                rows.push(Named {
+                let abbreviated = id.chars().count() > 12;
+                rows.push(Choice {
                     id: id.clone(),
-                    name: format!("{} · {id}", tr("현재 범위에 없음", "Outside this range")),
+                    abbreviated,
+                    name: if abbreviated {
+                        let start = id.char_indices().rev().nth(5).unwrap().0;
+                        let tail = &id[start..];
+                        format!("#{} …{tail} · {}", index + 1, tr("범위 밖", "Out of range"))
+                    } else {
+                        format!("{id} · {}", tr("현재 범위에 없음", "Outside this range"))
+                    },
                 });
             }
         }
@@ -122,7 +164,7 @@ impl Menu {
     // The element IDs are positional, but a response may move a focused option.
     fn sync_rows(
         &mut self,
-        items: &[Named],
+        items: &[Choice],
         done: &FocusHandle,
         window: &mut Window,
         cx: &mut Context<MonthView>,
@@ -258,7 +300,104 @@ fn face(label: SharedString, selected: bool, colors: Palette) -> Div {
         .child(div().min_w_0().truncate().child(label))
 }
 
+#[derive(IntoElement)]
+struct FilterSummary {
+    first: String,
+    count: usize,
+    hint: KeyboardHint,
+}
+
+impl RenderOnce for FilterSummary {
+    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
+        let width = window.viewport_size().width;
+        // At 980 the scope moves back onto the navigation row.
+        let narrow = width < px(760.) || (px(980.)..px(1160.)).contains(&width);
+        let label = if narrow {
+            tr("필터", "Filters").to_owned()
+        } else {
+            self.first
+        };
+        let count = if narrow || self.count == 1 {
+            self.count.to_string()
+        } else {
+            format!("+{}", self.count - 1)
+        };
+        let accent = self.hint.colors.accent;
+        let row = div()
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .child(div().max_w(px(128.)).truncate().child(label))
+            .child(
+                Type::Caption
+                    .apply(div())
+                    .id("filter-count")
+                    .test_support()
+                    .aria_label(count.clone())
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .h(px(20.))
+                    .min_w(px(20.))
+                    .px(px(4.))
+                    .rounded_full()
+                    .bg(accent.fill)
+                    .text_color(accent.foreground)
+                    .child(count),
+            );
+        self.hint.attach(row, window)
+    }
+}
+
+pub(super) struct KeyboardHint {
+    pub id: &'static str,
+    pub details: String,
+    pub focus: FocusHandle,
+    pub colors: Palette,
+}
+
+impl KeyboardHint {
+    pub(super) fn attach(self, row: Div, window: &Window) -> Div {
+        row.when(
+            window.last_input_was_keyboard() && self.focus.is_focused(window),
+            |row| {
+                row.child(deferred(
+                    anchored()
+                        .offset(point(px(0.), px(BUTTON)))
+                        .snap_to_window_with_margin(px(GAP))
+                        .child(
+                            Type::Caption
+                                .apply(div())
+                                .id(self.id)
+                                .test_support()
+                                .aria_label(self.details.clone())
+                                .max_w(px(380.))
+                                .max_h(px(280.))
+                                .overflow_y_scroll()
+                                .p(px(GAP))
+                                .rounded(px(GAP))
+                                .bg(self.colors.text)
+                                .text_color(self.colors.surface)
+                                .child(self.details),
+                        ),
+                ))
+            },
+        )
+    }
+}
+
 impl MonthView {
+    pub(super) fn cleared_filters(&self) -> Filters {
+        let mut cleared = Filters::default();
+        if let Some(account) = self.board.identity()
+            && self.board.filters().is_mine(&account.viewer.id)
+        {
+            cleared.set_mine(&account.viewer.id);
+        }
+        cleared
+    }
+
     fn fold_filters(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.filters.menu = None;
         self.filters.expanded = None;
@@ -292,12 +431,28 @@ impl MonthView {
         ];
         let expanded = self.filters.expanded == Some(self.board.epoch());
         let count = self.extra_filter_count();
+        let (tint, ink) = colors.active_filter();
         let title = tr("필터", "Filters");
-        let label = if count > 0 {
-            format!("{title} · {count}")
-        } else {
-            title.to_owned()
-        };
+        let mut details = title.to_owned();
+        let mut first = None;
+        for field in [Field::Team, Field::Assignee, Field::Project] {
+            let selected = field.selected(filters);
+            if selected.is_empty()
+                || (field == Field::Assignee && filters.is_mine(&account.viewer.id))
+            {
+                continue;
+            }
+            for row in field.options(
+                &self.board,
+                self.schedule.rows(),
+                &account.viewer,
+                Choices::Selected,
+            ) {
+                details.push_str(&format!(" · {} {}", field.button().1, row.description()));
+                first.get_or_insert(row.name);
+            }
+        }
+        let hint = details.clone();
         div()
             .flex()
             .flex_none()
@@ -349,36 +504,63 @@ impl MonthView {
             .items_center()
             .child(div().mx(px(GAP)).w(px(1.)).h(px(16.)).bg(colors.divider))
             .child(
-                control("filter-toggle", label.clone(), &self.filters.toggle, colors)
-                    .rounded(px(GAP))
-                    .aria_expanded(expanded)
-                    .when(expanded, |s| s.bg(colors.subtle))
-                    .hover(|s| s.bg(colors.subtle))
-                    .on_click(cx.listener(move |view, _, window, cx| {
-                        if expanded {
-                            view.fold_filters(window, cx);
+                control(
+                    "filter-toggle",
+                    details.clone(),
+                    &self.filters.toggle,
+                    colors,
+                )
+                .when(count > 0, |s| {
+                    s.tooltip(move |w, cx| Tooltip::new(hint.clone()).build(w, cx))
+                })
+                .rounded(px(GAP))
+                .aria_expanded(expanded)
+                .when(count > 0, |s| {
+                    s.bg(tint).hover(|s| s.border_color(colors.accent.stroke))
+                })
+                .when(count == 0, |s| {
+                    s.when(expanded, |s| s.bg(colors.subtle))
+                        .hover(|s| s.bg(colors.subtle))
+                })
+                .on_click(cx.listener(move |view, _, window, cx| {
+                    if expanded {
+                        view.fold_filters(window, cx);
+                    } else {
+                        view.filters.expanded = Some(view.board.epoch());
+                        window.focus(&view.filters.triggers[0], cx);
+                        cx.notify();
+                    }
+                }))
+                .child(
+                    Type::Button
+                        .apply(div())
+                        .flex()
+                        .items_center()
+                        .h(px(BUTTON))
+                        .px(px(6.))
+                        .gap(px(6.))
+                        .text_color(if count > 0 {
+                            ink
+                        } else if expanded {
+                            colors.text
                         } else {
-                            view.filters.expanded = Some(view.board.epoch());
-                            window.focus(&view.filters.triggers[0], cx);
-                            cx.notify();
-                        }
-                    }))
-                    .child(
-                        Type::Button
-                            .apply(div())
-                            .flex()
-                            .items_center()
-                            .h(px(BUTTON))
-                            .px(px(6.))
-                            .gap(px(6.))
-                            .text_color(if count > 0 || expanded {
-                                colors.text
-                            } else {
-                                colors.muted
-                            })
-                            .child(Icon::new(assets::IconName::Settings2).size(px(16.)))
-                            .child(label),
-                    ),
+                            colors.muted
+                        })
+                        .child(Icon::new(assets::IconName::Settings2).size(px(16.)))
+                        .map(|s| match first {
+                            Some(first) => s.child(FilterSummary {
+                                first,
+                                count,
+                                hint: KeyboardHint {
+                                    id: "filter-details",
+                                    details,
+                                    focus: self.filters.toggle.clone(),
+                                    colors,
+                                },
+                            }),
+                            None => s.child(title),
+                        }),
+                ),
             )
     }
 
@@ -400,7 +582,7 @@ impl MonthView {
         }) {
             self.filters.menu = None;
         }
-        let reset = tr("전체 초기화", "Reset all");
+        let reset = tr("조건 지우기", "Reset filters");
         let mut bar = div()
             .flex()
             .flex_none()
@@ -427,7 +609,7 @@ impl MonthView {
                 .rounded(px(12.))
                 .hover(|s| s.bg(colors.subtle))
                 .on_click(cx.listener(|view, _, window, cx| {
-                    view.apply_filters(Filters::default(), window, cx);
+                    view.apply_filters(view.cleared_filters(), window, cx);
                 }))
                 .child(
                     Type::Body
@@ -455,7 +637,16 @@ impl MonthView {
         let viewer = &self.board.identity().unwrap().viewer;
         let mine = field == Field::Assignee && self.board.filters().is_mine(&viewer.id);
         let rows = if open || (selected.len() == 1 && !mine) {
-            field.options(&self.board, self.schedule.rows(), viewer)
+            field.options(
+                &self.board,
+                self.schedule.rows(),
+                viewer,
+                if open {
+                    Choices::Menu
+                } else {
+                    Choices::Selected
+                },
+            )
         } else {
             Vec::new()
         };
@@ -493,7 +684,12 @@ impl MonthView {
             let Some(identity) = view.board.identity() else {
                 return;
             };
-            let items = field.options(&view.board, view.schedule.rows(), &identity.viewer);
+            let items = field.options(
+                &view.board,
+                view.schedule.rows(),
+                &identity.viewer,
+                Choices::Menu,
+            );
             let first = items
                 .iter()
                 .position(|r| field.selected(view.board.filters()).contains(&r.id))
@@ -548,7 +744,7 @@ impl MonthView {
 
     fn filter_menu(
         &mut self,
-        rows: Vec<Named>,
+        rows: Vec<Choice>,
         window: &mut Window,
         colors: Palette,
         cx: &mut Context<Self>,
@@ -576,9 +772,9 @@ impl MonthView {
             .children(rows.into_iter().enumerate().map(|(index, row)| {
                 let checked = selected.contains(&row.id);
                 let focus = menu.rows[index].handle.clone();
+                let tip: SharedString = row.description().into();
                 let name: SharedString = row.name.into();
-                let tip = name.clone();
-                control(("filter-option", index), name.clone(), &focus, colors)
+                control(("filter-option", index), tip.clone(), &focus, colors)
                     .aria_selected(checked)
                     .aria_toggled(if checked {
                         Toggled::True

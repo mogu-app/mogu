@@ -1,5 +1,5 @@
 use super::*;
-use std::{cell::Cell, rc::Rc};
+use std::cell::Cell;
 
 const ROW_HEIGHT: Pixels = px(58.);
 
@@ -18,7 +18,12 @@ struct Target {
 #[derive(Clone)]
 pub(in crate::grid) struct DragIssue {
     id: String,
-    source: EntityId,
+    team: String,
+    identifier: String,
+    title: String,
+    color: Option<u32>,
+    from: Option<Date>,
+    session: std::rc::Weak<()>,
     target: Rc<Cell<Option<Target>>>,
 }
 
@@ -28,21 +33,51 @@ impl DragIssue {
     }
 }
 
+impl Schedule {
+    pub(in crate::grid) fn draggable<T: StatefulInteractiveElement + Styled, D>(
+        &self,
+        row: T,
+        issue: &Issue<D>,
+        from: Option<Date>,
+        focus: Option<FocusHandle>,
+        colors: Palette,
+    ) -> T {
+        if self.saving.is_some() {
+            return row;
+        }
+        let drag = DragIssue {
+            id: issue.id.clone(),
+            team: issue.team.id.clone(),
+            identifier: issue.identifier.clone(),
+            title: issue.title.replace(['\r', '\n'], " "),
+            color: issue.state_color,
+            from,
+            session: Rc::downgrade(&self.drag_session),
+            target: Rc::default(),
+        };
+        let client = self.client.clone();
+        row.cursor(CursorStyle::OpenHand)
+            .on_drag(drag, move |drag, offset, w, cx| {
+                if let Some(focus) = &focus {
+                    w.focus(focus, cx);
+                }
+                cx.new(|_| Preview {
+                    drag: drag.clone(),
+                    offset,
+                    editable: client
+                        .as_ref()
+                        .is_none_or(|client| client.upgrade().is_some_and(|c| c.can_edit())),
+                    colors,
+                })
+            })
+    }
+}
+
 struct Preview {
     drag: DragIssue,
     offset: Point<Pixels>,
-    issue: UndatedIssue,
+    editable: bool,
     colors: Palette,
-}
-
-fn short_date(day: Date) -> String {
-    if is_english(&locale()) {
-        day.format("%b %-d, %a").to_string()
-    } else {
-        let weekday = ["일", "월", "화", "수", "목", "금", "토"]
-            [day.weekday().num_days_from_sunday() as usize];
-        format!("{}월 {}일 ({weekday})", day.month(), day.day())
-    }
 }
 
 impl Render for Preview {
@@ -52,9 +87,13 @@ impl Render for Preview {
         // GPUI anchors at the original grip. Keep the smaller card in the
         // window even after grabbing the far edge of a widened panel.
         let left = (cursor.x + px(12.))
-            .min(window.viewport_size().width - px(220.))
+            .min(window.viewport_size().width - px(260.))
             .max(px(0.));
-        let top = (cursor.y - px(78.)).max(px(0.));
+        let top = if cursor.y < px(108.) {
+            cursor.y + px(14.)
+        } else {
+            cursor.y - px(108.)
+        };
         let target = self
             .drag
             .target
@@ -71,7 +110,7 @@ impl Render for Preview {
             .flex_col()
             .gap(px(4.))
             .p(px(10.))
-            .w(px(212.))
+            .w(px(252.))
             .rounded(px(10.))
             .border_1()
             .border_color(c.divider)
@@ -83,8 +122,16 @@ impl Render for Preview {
                     .flex()
                     .items_center()
                     .gap(px(6.))
-                    .child(status_dot(&self.issue, c, false))
-                    .child(div().min_w_0().truncate().child(self.issue.title.clone())),
+                    .child(status_color_dot(self.drag.color, c, false))
+                    .when(self.drag.from.is_some(), |s| {
+                        s.child(
+                            div()
+                                .truncate()
+                                .max_w(px(86.))
+                                .child(self.drag.identifier.clone()),
+                        )
+                    })
+                    .child(div().min_w_0().truncate().child(self.drag.title.clone())),
             )
             .child(
                 Type::Caption
@@ -93,18 +140,49 @@ impl Render for Preview {
                     .justify_between()
                     .items_center()
                     .text_color(c.muted)
-                    .child(self.issue.identifier.clone())
+                    .when_some(self.drag.from, |s, from| {
+                        s.child(
+                            div()
+                                .flex_none()
+                                .child(from.format("%Y. %m. %d.").to_string()),
+                        )
+                        .child("→")
+                    })
+                    .when(self.drag.from.is_none(), |s| {
+                        s.child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .child(self.drag.identifier.clone()),
+                        )
+                    })
                     .when_some(target, |s, Target { date: day, .. }| {
                         s.child(
                             div()
                                 .id("drag-date")
                                 .test_support()
-                                .aria_label(day.to_string())
+                                .flex_none()
+                                .aria_label(crate::date_label(day, &locale()))
                                 .rounded(px(5.))
                                 .px(px(6.))
                                 .bg(c.accent.fill)
                                 .text_color(c.accent.foreground)
-                                .child(short_date(day)),
+                                .child(day.format("%Y. %m. %d.").to_string()),
+                        )
+                    }),
+            )
+            .child(
+                Type::Caption
+                    .apply(div())
+                    .text_color(c.muted)
+                    .child(if !self.editable {
+                        tr("편집 권한이 필요해요", "Edit access required")
+                    } else if target.is_some_and(|t| Some(t.date) == self.drag.from) {
+                        tr("현재 마감일", "Current due date")
+                    } else {
+                        tr(
+                            "Linear의 공유 마감일이 바뀝니다",
+                            "Changes the shared due date in Linear",
                         )
                     }),
             )
@@ -133,12 +211,40 @@ impl MonthView {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self
-            .schedule
-            .search
-            .as_ref()
-            .is_some_and(|s| s.entity_id() == drag.source)
-            && self.can_schedule()
+        if !drag
+            .session
+            .ptr_eq(&Rc::downgrade(&self.schedule.drag_session))
+            || !self.calendar.month.range().contains(day)
+        {
+            return;
+        }
+        if let Some(from) = drag.from {
+            if from == day {
+                return;
+            }
+            let Some(issue) = self.board.visible_issue(&drag.id) else {
+                return;
+            };
+            if issue.team.id != drag.team || issue.due_date != from {
+                if self
+                    .schedule
+                    .undo
+                    .as_ref()
+                    .is_some_and(|last| last.issue.id == drag.id)
+                {
+                    self.schedule.undo = None;
+                }
+                self.schedule.feedback = Some(Err(EditError::Conflict));
+                cx.notify();
+                return;
+            }
+            self.save_due(Change::Move(issue.clone(), day), false, w, cx);
+        } else if self.can_schedule()
+            && self
+                .schedule
+                .rows
+                .iter()
+                .any(|i| i.id == drag.id && i.team.id == drag.team)
         {
             self.assign(&drag.id, day, w, cx);
         }
@@ -237,9 +343,36 @@ impl MonthView {
         let title = tr("마감일 미지정", "No due date");
         let rows = self.matching_rows(cx);
         self.sync_queue_focus(&rows, height, window, cx);
+        let count = rows.len();
+        let summary = if collapsed
+            && self
+                .schedule
+                .matched
+                .as_ref()
+                .is_some_and(|m| !m.query.is_empty())
+        {
+            if is_english(&locale()) {
+                format!(
+                    "{count} {}",
+                    if count == 1 {
+                        "search result"
+                    } else {
+                        "search results"
+                    }
+                )
+            } else {
+                format!("검색 결과 {count}건")
+            }
+        } else {
+            count.to_string()
+        };
         let toggle = control(
             "undated-toggle",
-            title,
+            if matches!(self.schedule.load, Load::Ready) {
+                format!("{title} · {summary}")
+            } else {
+                title.to_owned()
+            },
             &self.grid.handle("panel-undated-toggle", cx),
             colors,
         )
@@ -265,7 +398,7 @@ impl MonthView {
                     .rounded_full()
                     .bg(colors.subtle)
                     .text_color(colors.muted)
-                    .child(rows.len().to_string()),
+                    .child(summary),
             )
         })
         .child(div().flex_1())
@@ -293,15 +426,37 @@ impl MonthView {
         let search = div()
             .id("undated-search")
             .test_support()
+            .flex()
+            .items_center()
+            .gap(px(4.))
             .mx(px(14.))
             .mb(px(6.))
             .flex_none()
             .child(
-                Input::new(input)
-                    .aria_label(tr("이슈 검색", "Search issues"))
-                    .cleanable(true)
-                    .h(px(32.)),
-            );
+                div().flex_1().min_w_0().child(
+                    Input::new(input)
+                        .aria_label(tr("이슈 검색", "Search issues"))
+                        .cleanable(true)
+                        .h(px(32.)),
+                ),
+            )
+            .when(!self.can_schedule(), |s| {
+                let label = tr("편집 권한 요청", "Enable editing");
+                s.child(
+                    control(
+                        "undated-enable",
+                        label,
+                        &self.grid.handle("panel-undated-enable", cx),
+                        colors,
+                    )
+                    .flex_none()
+                    .text_size(px(12.))
+                    .rounded(px(6.))
+                    .hover(|s| s.bg(colors.subtle))
+                    .child(label)
+                    .on_click(cx.listener(|v, _, w, cx| v.request_edit_access(w, cx))),
+                )
+            });
         let body = body.child(search);
         let message = Type::Caption
             .apply(div())
@@ -391,26 +546,19 @@ impl MonthView {
         let row = &self.schedule.rows[rows[n]];
         let day = self.grid.panel.as_ref().unwrap().date;
         let editable = self.can_schedule();
-        let saving = self.schedule.saving;
+        let saving = self.schedule.saving.is_some();
         let focused = focus.is_focused(w);
         let meta = row.project.as_ref().map_or_else(
             || row.identifier.clone(),
             |p| format!("{}  ·  {}", row.identifier, p.name),
         );
-        let label = if !editable {
-            tr("편집 권한 요청", "Enable editing").to_owned()
-        } else if is_english(&locale()) {
+        let label = if is_english(&locale()) {
             format!("Set {}", day.format("%b %-d"))
         } else {
-            format!("{}일로 지정", day.day())
+            format!("{}월 {}일로 지정", day.month(), day.day())
         };
-        let hint = format!(
-            "{} {} · {} · {} · {label}",
-            meta,
-            row.title,
-            row.state,
-            short_date(day)
-        );
+        let info = format!("{} {} · {}", meta, row.title, row.state);
+        let hint = format!("{info} · {} · {label}", crate::date_label(day, &locale()));
         let handle = focus.clone();
         let card = div()
             .id(SharedString::from(format!("undated-{}", row.id)))
@@ -421,27 +569,13 @@ impl MonthView {
             .h_full()
             .gap(px(8.))
             .items_center()
+            .aria_label(info.clone())
+            .tooltip(move |w, cx| Tooltip::new(info.clone()).build(w, cx))
             .when(editable && !saving, |s| {
-                let drag = DragIssue {
-                    id: row.id.clone(),
-                    source: self.schedule.search.as_ref().unwrap().entity_id(),
-                    target: Rc::default(),
-                };
-                let issue = row.clone();
-                s.cursor(CursorStyle::OpenHand).child(grip(colors)).on_drag(
-                    drag,
-                    move |drag, offset, w, cx| {
-                        w.focus(&handle, cx);
-                        cx.new(|_| Preview {
-                            drag: drag.clone(),
-                            offset,
-                            issue: issue.clone(),
-                            colors,
-                        })
-                    },
-                )
+                self.schedule
+                    .draggable(s.child(grip(colors)), row, None, Some(handle), colors)
             })
-            .child(status_dot(row, colors, false))
+            .child(status_dot(row, colors, false).mb(px(18.)))
             .child(
                 div()
                     .flex_1()
@@ -469,7 +603,8 @@ impl MonthView {
         .flex()
         .items_center()
         .justify_center()
-        .min_w(px(30.))
+        .w(px(100.))
+        .p(px(0.))
         .h(px(30.))
         .text_size(px(12.))
         .text_color(colors.muted)
@@ -534,7 +669,7 @@ impl MonthView {
                     .when(focused, |s| s.bg(colors.subtle))
                     .when(saving, |s| s.opacity(0.55))
                     .child(card)
-                    .child(cta),
+                    .when(editable, |s| s.child(cta)),
             )
             .into_any_element()
     }

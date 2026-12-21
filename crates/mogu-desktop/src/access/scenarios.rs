@@ -552,6 +552,9 @@ fn grid_filters_and_original_share_the_same_snapshot(cx: &mut TestAppContext) {
         assert_eq!(view.read(cx).board.count(month), 2);
         w.click("filter-done", cx);
         w.click("filter-reset", cx);
+        assert_eq!(w.find("mine").selected(), Some(true));
+        assert_eq!(view.read(cx).board.count(month), 3);
+        w.click("all", cx);
         assert_eq!(view.read(cx).board.count(month), 5);
         view.update(cx, |v, _| {
             v.grid.opener = Some(|url| {
@@ -975,6 +978,50 @@ fn collapsed_scope_summary(w: &Window) -> String {
     summary
 }
 
+fn check_read_only_disconnect(w: &mut Window, cx: &mut App, language: &str) {
+    w.click("account", cx);
+    w.press("shift-tab", cx);
+    w.render_frame(cx);
+    assert_eq!(w.find("disconnect").focused(), Some(true));
+    let read = if language == "ko" {
+        "조회 전용"
+    } else {
+        "Read only"
+    };
+    let permission = w.find("settings-permission");
+    assert_eq!(permission.label(), Some(read));
+    assert!(permission.bounds().right() <= w.find("enable-edit").bounds().left());
+    w.press("enter", cx);
+    w.render_frame(cx);
+    assert_eq!(w.find("cancel").focused(), Some(true));
+    assert!(w.try_find("enable-edit").is_none());
+    let area = w.find("settings-scroll").bounds();
+    let target = w.find("disconnect-target").bounds();
+    let cancel = w.find("cancel").bounds();
+    let confirm = w.find("continue").bounds();
+    let copy = w.find("access-copy");
+    assert!(copy.label().unwrap().contains(if language == "ko" {
+        "이 기기"
+    } else {
+        "this device"
+    }));
+    assert!(target.right() <= cancel.left() && cancel.right() <= confirm.left());
+    assert!(target.top() < confirm.bottom() && target.bottom() > confirm.top());
+    assert!(copy.bounds().top() >= confirm.bottom());
+    for item in [target, cancel, confirm, copy.bounds()] {
+        assert!(item.left() >= area.left() && item.right() <= area.right());
+        assert!(
+            item.top() >= area.top() && item.bottom() <= area.bottom(),
+            "{item:?} in {area:?}"
+        );
+    }
+    w.press("tab", cx);
+    assert_eq!(w.find("continue").focused(), Some(true));
+    w.press("escape", cx);
+    assert_eq!(w.find("disconnect").focused(), Some(true));
+    w.press("escape", cx);
+}
+
 #[gpui_kit::test]
 fn oauth_layout_and_scope_across_languages_and_modes(cx: &mut TestAppContext) {
     if std::env::var_os("MOGU_OAUTH_LAYOUT_TEST").is_none() {
@@ -1075,6 +1122,9 @@ fn oauth_layout_and_scope_across_languages_and_modes(cx: &mut TestAppContext) {
     assert_eq!(device.0.lock().unwrap().authorizations, [InitialEdit]);
     app.run(cx, |_, w, _| w.remove_window());
     let (device, app) = legacy_read(cx);
+    app.run(cx, |_, w, _| w.activate_window());
+    cx.simulate_window_resize(app.handle, size(px(640.), px(440.)));
+    cx.simulate_window_scale_factor_change(app.handle, 2.);
     for language in ["en", "ko"] {
         for mode in ["light", "dark"] {
             app.run(cx, |view, w, cx| {
@@ -1085,9 +1135,42 @@ fn oauth_layout_and_scope_across_languages_and_modes(cx: &mut TestAppContext) {
                     v.request_edit_access(w, cx);
                 });
                 w.render_frame(cx);
-                assert_edit_disclosure(w.find("access-copy").label().unwrap(), language);
+                assert!(
+                    !w.find("access-copy")
+                        .label()
+                        .unwrap()
+                        .contains("issues:create")
+                );
+                assert!(!collapsed_scope_summary(w).is_empty());
                 assert_eq!(w.find("cancel").focused(), Some(true));
+                w.click("scope-info", cx);
+                assert_edit_disclosure(w.find("scope-details").label().unwrap(), language);
                 w.press("escape", cx);
+                assert!(w.try_find("scope-details").is_none());
+                assert_eq!(w.find("scope-info").focused(), Some(true));
+                assert!(view.read(cx).access.step == Step::Consent);
+                w.press("escape", cx);
+                assert!(view.read(cx).access.connected());
+                view.update(cx, |v, cx| v.request_edit_access(w, cx));
+                w.render_frame(cx);
+                w.click("scope-info", cx);
+            });
+            app.run(cx, |_, w, cx| {
+                w.press("tab", cx);
+            });
+            app.run(cx, |view, w, cx| {
+                assert_eq!(w.find("continue").focused(), Some(true));
+                assert!(
+                    w.find("continue").bounds().bottom() <= px(440.),
+                    "approval {:?} scroll {:?} max {:?}",
+                    w.find("continue").bounds(),
+                    view.read(cx).access.scroll.offset(),
+                    view.read(cx).access.scroll.max_offset()
+                );
+                w.click("cancel", cx);
+                assert!(view.read(cx).access.connected());
+                assert!(!view.read(cx).access.browser.scope_details);
+                check_read_only_disconnect(w, cx, language);
                 assert!(view.read(cx).access.connected());
             });
         }

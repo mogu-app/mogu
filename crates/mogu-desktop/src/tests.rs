@@ -1,17 +1,35 @@
-use super::{Accent, BUTTON, DAY, Date, Datelike, Mode, MonthView, month_heading, today};
+use super::{
+    Accent, BUTTON, DAY, Date, Datelike, Mode, MonthView, date_label, month_heading, today,
+};
 use gpui_kit::StatefulInteractiveElement;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{
     AnyWindowHandle, AppContext, Entity, Quad, TestAppContext, WindowOptions, px, size,
 };
 
-const ACCENTS: [Accent; 6] = [
+#[test]
+fn display_dates_keep_their_year_and_calendar_day() {
+    let date = Date::from_ymd_opt(2026, 12, 23).unwrap();
+    assert_eq!(date_label(date, "ko-KR"), "2026. 12. 23.(수)");
+    assert_eq!(date_label(date, "en-US"), "Wed, Dec 23, 2026");
+    let next = Date::from_ymd_opt(2027, 1, 1).unwrap();
+    assert_eq!(date_label(next, "ko"), "2027. 01. 01.(금)");
+    assert_eq!(date_label(next, "en"), "Fri, Jan 1, 2027");
+}
+
+const ACCENTS: [Accent; 12] = [
     Accent::ButterYellow,
     Accent::TangerineOrange,
     Accent::CoralPink,
     Accent::Lime,
     Accent::Lavender,
     Accent::Monochrome,
+    Accent::Custom(0x4263eb),
+    Accent::Custom(0x000000),
+    Accent::Custom(0xffffff),
+    Accent::Custom(0x909090),
+    Accent::Custom(0x676767),
+    Accent::Custom(0x00ff00),
 ];
 
 fn open(cx: &mut TestAppContext, date: Date) -> (AnyWindowHandle, Entity<MonthView>) {
@@ -173,15 +191,6 @@ fn keyboard_navigation_and_adjacent_day(cx: &mut TestAppContext) {
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         window.press("tab", cx);
-        assert_eq!(window.find("previous").focused(), Some(true));
-        window.press("enter", cx);
-        assert_eq!(view.read(cx).calendar.month.first().month(), 11);
-        window.press("tab", cx);
-        window.press("tab", cx);
-        assert_eq!(window.find("next").focused(), Some(true));
-        window.press("space", cx);
-        assert_eq!(view.read(cx).calendar.month.first(), date);
-        window.press("tab", cx);
         assert_eq!(window.find("account").focused(), Some(true));
         window.press("enter", cx);
         assert_eq!(window.find("settings-close").focused(), Some(true));
@@ -189,6 +198,7 @@ fn keyboard_navigation_and_adjacent_day(cx: &mut TestAppContext) {
             "system",
             "light",
             "dark",
+            "custom-accent",
             "butter-yellow",
             "tangerine-orange",
             "coral-pink",
@@ -208,6 +218,17 @@ fn keyboard_navigation_and_adjacent_day(cx: &mut TestAppContext) {
         assert_eq!(window.find("disconnect").focused(), Some(true));
         window.press("escape", cx);
         assert_eq!(window.find("account").focused(), Some(true));
+        window.press("tab", cx);
+        assert_eq!(window.find("previous").focused(), Some(true));
+        window.press("enter", cx);
+        assert_eq!(view.read(cx).calendar.month.first().month(), 11);
+        window.press("tab", cx);
+        window.press("tab", cx);
+        assert_eq!(window.find("next").focused(), Some(true));
+        window.press("space", cx);
+        assert_eq!(view.read(cx).calendar.month.first(), date);
+        window.press("tab", cx);
+        assert_eq!(window.find("panel-sidebar").focused(), Some(true));
         window.press("tab", cx);
         let first = view.read(cx).calendar.month.visible_dates().next().unwrap();
         assert_eq!(window.find(first.num_days_from_ce()).focused(), Some(true));
@@ -346,6 +367,8 @@ fn contrast_and_non_accent_roles_are_preserved() {
                     p.warning,
                     p.error,
                     p.holiday,
+                    p.saturday,
+                    p.adjacent_saturday,
                     p.adjacent_text,
                     p.adjacent_holiday,
                 ] {
@@ -452,7 +475,10 @@ fn holiday_and_issue_contrast_on_painted_day_backgrounds(cx: &mut TestAppContext
                 let p = mode.resolve(window.appearance(), accent);
                 for (date, inks) in [
                     (new_year, [p.adjacent_text, p.adjacent_holiday].as_slice()),
-                    (christmas, [p.text, p.muted, p.holiday].as_slice()),
+                    (
+                        christmas,
+                        [p.text, p.muted, p.holiday, p.saturday].as_slice(),
+                    ),
                 ] {
                     let id = date.num_days_from_ce();
                     view.update(cx, |view, cx| {
@@ -475,7 +501,10 @@ fn holiday_and_issue_contrast_on_painted_day_backgrounds(cx: &mut TestAppContext
                             let expected = match (date == new_year, hovered, selected) {
                                 (true, false, _) => p.adjacent,
                                 (false, true, _) => p.subtle,
-                                (false, false, true) => p.surface.blend(p.accent.fill.alpha(0.06)),
+                                (false, false, true) => {
+                                    let opacity = if mode == Mode::Dark { 0.17 } else { 0.06 };
+                                    p.surface.blend(p.accent.fill.alpha(opacity))
+                                }
                                 _ => p.surface,
                             };
                             let case = format!(
@@ -499,4 +528,40 @@ fn holiday_and_issue_contrast_on_painted_day_backgrounds(cx: &mut TestAppContext
         }
     })
     .unwrap();
+}
+
+#[test]
+fn custom_accents_keep_the_exact_fill_and_legible_edges_and_filter_text() {
+    use super::theme::contrast;
+    use gpui_kit::{WindowAppearance, rgb};
+    let samples = (0..=255).map(|v| v * 0x010101).chain([
+        0x4263eb, 0xff0000, 0x00ff00, 0x0000ff, 0xffff00, 0xff00ff, 0x00ffff,
+    ]);
+    for value in samples {
+        for appearance in [WindowAppearance::Light, WindowAppearance::Dark] {
+            let p = Mode::System.resolve(appearance, Accent::Custom(value));
+            let a = p.accent;
+            assert_eq!(a.fill, rgb(value));
+            assert!(contrast(a.fill, a.foreground) >= 4.5);
+            for bg in [
+                p.surface,
+                p.adjacent,
+                p.subtle,
+                p.card,
+                p.day_tint(true),
+                p.day_tint(false),
+            ] {
+                assert!(contrast(a.stroke, bg) >= 3., "{value:06X} {appearance:?}");
+            }
+            let (tint, ink) = p.active_filter();
+            assert!(contrast(tint, ink) >= 4.5);
+            assert!(contrast(p.divider, ink) >= 4.5);
+            for fg in [p.text, p.holiday, p.saturday] {
+                assert!(contrast(fg, p.day_tint(true)) >= 4.5);
+            }
+            for fg in [p.adjacent_text, p.adjacent_holiday, p.adjacent_saturday] {
+                assert!(contrast(fg, p.day_tint(false)) >= 4.5);
+            }
+        }
+    }
 }

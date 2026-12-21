@@ -18,6 +18,22 @@ const ACCENTS: &[&str] = &[
     "monochrome",
 ];
 
+/// A stored custom accent is an opaque #RRGGBB, never a signed number or alpha.
+pub fn parse_accent_hex(value: &str) -> Option<u32> {
+    let hex = value.strip_prefix('#')?;
+    if hex.len() != 6 || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+    u32::from_str_radix(hex, 16).ok()
+}
+
+fn accent(value: Option<&str>) -> String {
+    match value.and_then(parse_accent_hex) {
+        Some(rgb) => format!("#{rgb:06X}"),
+        None => choice(value, ACCENTS).into(),
+    }
+}
+
 fn choice<'a>(value: Option<&'a str>, options: &'a [&str]) -> &'a str {
     value.filter(|v| options.contains(v)).unwrap_or(options[0])
 }
@@ -232,7 +248,7 @@ impl Preferences {
                 .map(str::to_owned),
             language: choice(doc["language"].as_str(), LANGUAGES).into(),
             mode: choice(doc["mode"].as_str(), MODES).into(),
-            accent: choice(doc["accent"].as_str(), ACCENTS).into(),
+            accent: accent(doc["accent"].as_str()),
             accounts: BTreeMap::new(),
             last: None,
         };
@@ -292,7 +308,7 @@ impl Preferences {
             }),
             "language": choice(Some(&self.language), LANGUAGES),
             "mode": choice(Some(&self.mode), MODES),
-            "accent": choice(Some(&self.accent), ACCENTS),
+            "accent": accent(Some(&self.accent)),
             "accounts": self.accounts,
             "last": self.last,
         });

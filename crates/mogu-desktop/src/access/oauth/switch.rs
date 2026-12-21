@@ -26,6 +26,18 @@ pub(in crate::access) struct Workspaces {
 }
 
 impl Workspaces {
+    fn viewer_label(&self, slot: u64, who: &Identity) -> String {
+        if self.names.iter().any(|(&other, id)| {
+            other != slot
+                && id.workspace.name == who.workspace.name
+                && id.viewer.name == who.viewer.name
+        }) {
+            format!("#{} · {}", slot.saturating_add(1), who.viewer.name)
+        } else {
+            who.viewer.name.clone()
+        }
+    }
+
     pub(in crate::access) fn forget_active(&mut self, next: u64) {
         self.names.remove(&self.slot);
         self.sessions.remove(&self.slot);
@@ -104,6 +116,38 @@ impl MonthView {
                 workspace_id: w.clone(),
                 user_id: u.clone(),
             })
+    }
+
+    pub(in crate::access) fn connection_names(&self) -> (String, Option<String>) {
+        let spaces = &self.access.workspaces;
+        let slot = spaces.slot;
+        let known = self.board.identity().or_else(|| spaces.names.get(&slot));
+        let Some(who) = known.filter(|id| {
+            self.saved_account(slot)
+                .is_none_or(|saved| saved == account(id))
+        }) else {
+            // An expired grant may not have a verified display name in this session.
+            return (
+                format!(
+                    "{} {}",
+                    tr("워크스페이스", "Workspace"),
+                    slot.saturating_add(1)
+                ),
+                None,
+            );
+        };
+        (
+            who.workspace.name.clone(),
+            Some(spaces.viewer_label(slot, who)),
+        )
+    }
+
+    pub(in crate::access) fn disconnect_target(&self) -> String {
+        let (workspace, viewer) = self.connection_names();
+        match viewer {
+            Some(name) => format!("{workspace} · {name}"),
+            None => workspace,
+        }
     }
 
     pub(in crate::access) fn remember_workspace(&mut self, who: &Identity) -> bool {

@@ -5,6 +5,7 @@ use crate::connection::Failure;
 use gpui_kit::component::input::{Input, InputEvent as FieldEvent, InputState};
 use mogu_core::{Board, LoadError, UndatedIssue, board::identifier_key};
 use mogu_linear::{EditError, LinearClient};
+use std::rc::Rc;
 use std::sync::{Arc, Weak};
 
 mod list;
@@ -34,23 +35,44 @@ pub(crate) struct Schedule {
     scroll: UniformListScrollHandle,
     buttons: HashMap<String, FocusHandle>,
     focused: Option<(usize, Pixels)>,
-    saving: bool,
-    undo: Option<Issue>,
+    saving: Option<String>,
+    drag_session: Rc<()>,
+    undo: Option<Undo>,
     feedback: Option<Result<(), EditError>>,
     demo: Vec<Issue>,
 }
 
+#[derive(Clone)]
+struct Undo {
+    issue: Issue,
+    previous: Option<Date>,
+}
+
 enum Change {
     Assign(UndatedIssue, Date),
+    Move(Issue, Date),
     Clear(Issue),
 }
 
 enum Saved {
-    Assigned(Issue),
+    Dated(Issue, Option<Date>),
     Cleared(UndatedIssue),
 }
 
+fn move_label(from: Date, to: Date) -> String {
+    let format = match (from.year() == to.year(), is_english(&locale())) {
+        (true, true) => "%b %-d",
+        (true, false) => "%-m월 %-d일",
+        (false, _) => "%Y. %m. %d.",
+    };
+    format!("{} → {}", from.format(format), to.format(format))
+}
+
 impl Schedule {
+    pub(in crate::grid) fn saving_date(&self, id: &str) -> bool {
+        self.saving.as_deref() == Some(id)
+    }
+
     pub(crate) fn rows(&self) -> &[UndatedIssue] {
         &self.rows
     }
@@ -102,6 +124,8 @@ impl MonthView {
     pub(crate) fn sync_schedule(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let epoch = self.board.epoch();
         if !self.schedule.matches(epoch, self.access.client.as_ref()) {
+            // Drop the old preview as soon as its connection is replaced.
+            cx.stop_active_drag(window);
             self.schedule = Schedule {
                 epoch,
                 client: self.access.client.as_ref().map(Arc::downgrade),
@@ -134,7 +158,7 @@ impl MonthView {
             self.schedule.search = Some(input);
         }
         self.schedule.english = english;
-        if !matches!(self.schedule.load, Load::Idle) || self.schedule.saving {
+        if !matches!(self.schedule.load, Load::Idle) || self.schedule.saving.is_some() {
             return;
         }
         if self.demo {
@@ -233,21 +257,37 @@ impl MonthView {
         else {
             return;
         };
-        self.save_due(Change::Assign(row.clone(), day), window, cx);
+        self.save_due(Change::Assign(row.clone(), day), false, window, cx);
     }
 
     pub(super) fn undo_due(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !cx.has_active_drag()
-            && let Some(issue) = self.schedule.undo.clone()
+            && let Some(undo) = self.schedule.undo.clone()
         {
             window.focus(&self.refresh_focus, cx);
-            self.save_due(Change::Clear(issue), window, cx);
+            let change = match undo.previous {
+                Some(date) => Change::Move(undo.issue, date),
+                None => Change::Clear(undo.issue),
+            };
+            self.save_due(change, true, window, cx);
         }
     }
 
-    fn save_due(&mut self, change: Change, window: &mut Window, cx: &mut Context<Self>) {
+    fn save_due(
+        &mut self,
+        change: Change,
+        undoing: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let epoch = self.board.epoch();
-        if self.schedule.saving
+        let id = match &change {
+            Change::Assign(row, _) => &row.id,
+            Change::Move(row, _) | Change::Clear(row) => &row.id,
+        };
+        if self.schedule.saving.is_some()
+            || self.grid.pending_states.contains_key(id)
+            || self.access.changing_grant()
             || !self.access.connected()
             || self.board.identity().is_none()
             || !self.schedule.matches(epoch, self.access.client.as_ref())
@@ -258,14 +298,20 @@ impl MonthView {
             self.request_edit_access(window, cx);
             return;
         }
-        self.schedule.saving = true;
-        let undoing = matches!(change, Change::Clear(_));
+        self.schedule.saving = Some(id.clone());
         if self.demo {
             let result = match change {
                 Change::Assign(row, date) => {
                     let item = demo::dated(row, date);
                     self.schedule.demo.push(item.clone());
-                    Saved::Assigned(item)
+                    Saved::Dated(item, None)
+                }
+                Change::Move(mut row, date) => {
+                    let previous = row.due_date;
+                    row.due_date = date;
+                    self.schedule.demo.retain(|i| i.id != row.id);
+                    self.schedule.demo.push(row.clone());
+                    Saved::Dated(row, Some(previous))
                 }
                 Change::Clear(row) => {
                     self.schedule.demo.retain(|i| i.id != row.id);
@@ -279,9 +325,12 @@ impl MonthView {
         let owner = Arc::downgrade(&client);
         let pending = cx.background_spawn(async move {
             match change {
-                Change::Assign(row, date) => {
-                    client.assign_due_date(&row, date).map(Saved::Assigned)
-                }
+                Change::Assign(row, date) => client
+                    .assign_due_date(&row, date)
+                    .map(|i| Saved::Dated(i, None)),
+                Change::Move(row, date) => client
+                    .move_due_date(&row, date)
+                    .map(|i| Saved::Dated(i, Some(row.due_date))),
                 Change::Clear(row) => client.clear_due_date(&row).map(Saved::Cleared),
             }
         });
@@ -296,7 +345,7 @@ impl MonthView {
                         .as_ref()
                         .is_some_and(|c| std::ptr::eq(Arc::as_ptr(c), owner.as_ptr()))
                     && view.schedule.matches(epoch, view.access.client.as_ref())
-                    && view.schedule.saving
+                    && view.schedule.saving.is_some()
                 {
                     view.saved_due(result, undoing, window, cx);
                 }
@@ -314,7 +363,7 @@ impl MonthView {
         cx: &mut Context<Self>,
     ) {
         if self.access.changing_grant() {
-            self.schedule.saving = false;
+            self.schedule.saving = None;
             self.schedule.invalidate();
             return;
         }
@@ -324,7 +373,7 @@ impl MonthView {
         }
         let visible = self.queue_visible();
         let s = &mut self.schedule;
-        s.saving = false;
+        let saving = s.saving.take();
         s.matched = None;
         // Invalidate a refresh that raced Undo. Its pages may predate the write.
         if matches!(s.load, Load::Reading(_)) {
@@ -332,7 +381,28 @@ impl MonthView {
         }
         let refresh = !matches!(result, Err(EditError::Rejected(_)));
         s.feedback = Some(match result {
-            Ok(Saved::Assigned(issue)) => {
+            Ok(Saved::Dated(issue, previous)) => {
+                // An open detail normally follows external changes. Our own move
+                // should leave the user on the day they were looking at.
+                if let Some(panel) = &mut self.grid.panel
+                    && panel.detail.as_ref() == Some(&issue.id)
+                    && panel.date != issue.due_date
+                {
+                    panel.detail = None;
+                    panel.entry = panel.entry.after_date_change();
+                    panel.transition = Default::default();
+                    panel.opening = None;
+                    panel.failed = false;
+                    panel.via_list = true;
+                    if self
+                        .grid
+                        .focus
+                        .iter()
+                        .any(|(key, f)| key.starts_with("panel-") && f.is_focused(window))
+                    {
+                        window.focus(&self.grid.handle("panel-close", cx), cx);
+                    }
+                }
                 self.board
                     .reconcile_due_date(&issue.id, Some(issue.clone()));
                 s.rows.retain(|i| i.id != issue.id);
@@ -344,7 +414,7 @@ impl MonthView {
                 {
                     window.focus(&search.focus_handle(cx), cx);
                 }
-                s.undo = Some(issue);
+                s.undo = (!undoing).then_some(Undo { issue, previous });
                 Ok(())
             }
             Ok(Saved::Cleared(item)) => {
@@ -359,7 +429,11 @@ impl MonthView {
             Err(err) => {
                 if refresh {
                     s.invalidate();
-                    if undoing {
+                    if undoing
+                        || s.undo
+                            .as_ref()
+                            .is_some_and(|u| Some(&u.issue.id) == saving.as_ref())
+                    {
                         s.undo = None;
                     }
                 }

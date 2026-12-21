@@ -11,6 +11,8 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 use std::sync::Mutex;
 
+mod dated;
+
 fn day(n: u32) -> Date {
     Date::from_ymd_opt(2026, 12, n).unwrap()
 }
@@ -33,7 +35,7 @@ struct Fixture {
 }
 
 impl Fixture {
-    fn new(cx: &mut TestAppContext, access: OAuthAccess) -> Self {
+    fn calendar(cx: &mut TestAppContext, access: OAuthAccess) -> Self {
         let server = Arc::new(Mutex::new(Server::default()));
         let fake = server.clone();
         let client = LinearClient::offline_oauth(access, move |req| {
@@ -101,11 +103,15 @@ impl Fixture {
             .unwrap()
         });
         cx.simulate_window_resize(handle, size(px(1550.), px(960.)));
-        let f = Self {
+        Self {
             handle,
             view,
             server,
-        };
+        }
+    }
+
+    fn new(cx: &mut TestAppContext, access: OAuthAccess) -> Self {
+        let f = Self::calendar(cx, access);
         f.run(cx, |w, cx| w.click(day(21).num_days_from_ce(), cx));
         f
     }
@@ -147,12 +153,9 @@ fn drag_other_day_preserves_selection_and_undo_restores_null(cx: &mut TestAppCon
     });
 }
 
-#[gpui_kit::test]
-fn escape_then_release_and_drops_outside_calendar_never_write(cx: &mut TestAppContext) {
-    let f = Fixture::new(cx, OAuthAccess::Issues);
+fn escape_then_release(f: &Fixture, source: &'static str, cx: &mut TestAppContext) {
     f.run(cx, |w, cx| {
-        w.drag_to("undated-APP-18", "month-heading", cx);
-        let from = w.find("undated-APP-18").bounds().center();
+        let from = w.find(source).bounds().center();
         let position = w.find(day(23).num_days_from_ce()).bounds().center();
         let button = MouseButton::Left;
         for event in [
@@ -184,7 +187,7 @@ fn escape_then_release_and_drops_outside_calendar_never_write(cx: &mut TestAppCo
             cx,
         );
         w.render_frame(cx);
-        assert_eq!(w.find("drag-date").label(), Some("2026-12-23"));
+        assert_eq!(w.find("drag-date").label(), Some("2026. 12. 23.(수)"));
         let left = w.find(day(20).num_days_from_ce()).bounds().left_center();
         w.dispatch_event(
             MouseMoveEvent {
@@ -217,6 +220,13 @@ fn escape_then_release_and_drops_outside_calendar_never_write(cx: &mut TestAppCo
         w.render_frame(cx);
         assert!(w.try_find("day-panel").is_some());
     });
+}
+
+#[gpui_kit::test]
+fn escape_then_release_and_drops_outside_calendar_never_write(cx: &mut TestAppContext) {
+    let f = Fixture::new(cx, OAuthAccess::Issues);
+    f.run(cx, |w, cx| w.drag_to("undated-APP-18", "month-heading", cx));
+    escape_then_release(&f, "undated-APP-18", cx);
     cx.simulate_window_resize(f.handle, size(px(810.), px(720.)));
     f.run(cx, |w, cx| {
         assert_eq!(
@@ -234,7 +244,11 @@ fn read_only_requests_consent_without_sending_a_change(cx: &mut TestAppContext) 
     f.run(cx, |w, cx| {
         w.drag_to("undated-APP-18", day(23).num_days_from_ce(), cx);
         assert!(!cx.has_active_drag());
-        w.click("assign-APP-18", cx);
+        assert!(w.try_find("assign-APP-18").is_none());
+        w.click("undated-search", cx);
+        w.press("tab", cx);
+        assert_eq!(w.find("undated-enable").focused(), Some(true));
+        w.press("enter", cx);
         assert!(!f.view.read(cx).access.connected());
         w.click("cancel", cx);
     });
@@ -332,20 +346,32 @@ fn search_filters_scroll_and_collapse_survive_day_changes(cx: &mut TestAppContex
             gpui_kit::point(px(11.), px(11.)),
             cx,
         );
-        assert_eq!(w.find("panel-date").label(), Some("2026-12-24"));
+        assert_eq!(w.find("panel-date").label(), Some("2026. 12. 24.(목)"));
         assert!(w.try_find("list-APP-1").is_some());
         assert_eq!(y(), start);
         w.click("undated-toggle", cx);
         w.press("enter", cx);
         assert_eq!(y(), start);
         w.click("panel-next-day", cx);
-        assert_eq!(w.find("panel-date").label(), Some("2026-12-25"));
+        assert_eq!(w.find("panel-date").label(), Some("2026. 12. 25.(금)"));
         assert_eq!(y(), start);
         assert_eq!(input.read(cx).value().as_ref(), "단축키");
         for (query, expected) in [("app-18", true), ("xyz", false), ("ORBit", true)] {
             input.update(cx, |s, cx| s.set_value(query, w, cx));
             w.render_frame(cx);
             assert_eq!(w.try_find("undated-APP-18").is_some(), expected);
+            if query == "xyz" || query == "app-18" {
+                let summary = if expected {
+                    "검색 결과 1건"
+                } else {
+                    "검색 결과 0건"
+                };
+                w.click("undated-toggle", cx);
+                w.click("panel-next-day", cx);
+                assert!(w.find("undated-toggle").label().unwrap().contains(summary));
+                w.click("undated-toggle", cx);
+                assert_eq!(input.read(cx).value().as_ref(), query);
+            }
         }
         f.view.update(cx, |v, cx| {
             let mut filters = v.board.filters().clone();
@@ -392,10 +418,10 @@ fn switching_sessions_discards_old_search_results_and_pending_save(cx: &mut Test
         let original = f.view.read(cx).schedule.search.clone().unwrap();
         f.view.update(cx, |v, cx| {
             v.assign("APP-18", day(21), w, cx);
-            assert!(v.schedule.saving);
+            assert!(v.schedule.saving_date("APP-18"));
             v.access.client = None;
             v.start_demo(w, cx);
-            v.enter_day(day(22), String::new(), None, w, cx);
+            v.enter_day(day(22), crate::grid::PanelEntry::Day, None, w, cx);
         });
         w.render_frame(cx);
         let current = f.view.read(cx).schedule.search.as_ref().unwrap();
@@ -404,7 +430,7 @@ fn switching_sessions_discards_old_search_results_and_pending_save(cx: &mut Test
     });
     f.run(cx, |w, cx| {
         let v = f.view.read(cx);
-        assert!(v.schedule.undo.is_none() && !v.schedule.saving);
+        assert!(v.schedule.undo.is_none() && v.schedule.saving.is_none());
         assert!(v.board.on_day(day(21)).is_empty());
         assert!(w.try_find("schedule-notice").is_none());
         assert!(w.try_find("undated-APP-21").is_some());
@@ -470,7 +496,10 @@ fn second_failure_names_the_previous_undo_target(cx: &mut TestAppContext) {
             w.render_frame(cx);
             let button = w.find("schedule-undo");
             let label = button.label().unwrap();
-            assert!(label.contains("APP-18") && label.contains("2026-12-21"));
+            assert!(label.contains("APP-18") && label.contains("2026. 12. 21.(월)"));
+            assert!(w.find("schedule-target").bounds().right() <= button.bounds().left());
+            w.click("schedule-target", cx);
+            assert!(f.view.read(cx).schedule.saving.is_none());
         });
     }
     assert_eq!(f.server.lock().unwrap().writes.len(), 1);
@@ -507,7 +536,7 @@ fn refresh_during_save_waits_and_reads_the_updated_queue_once(cx: &mut TestAppCo
             v.assign("APP-18", day(21), w, cx);
             v.schedule.invalidate();
             v.sync_schedule(w, cx);
-            assert!(v.schedule.saving);
+            assert!(v.schedule.saving_date("APP-18"));
             assert_eq!(f.server.lock().unwrap().reads, 1);
         });
     });
@@ -557,5 +586,120 @@ fn saturday_drop_next_to_panel_divider_saves_once(cx: &mut TestAppContext) {
             w.drag(w.find("undated-APP-18").bounds().center(), target, cx);
         });
         assert_eq!(f.server.lock().unwrap().writes, vec![json!("2026-12-12")]);
+    }
+}
+
+#[gpui_kit::test]
+fn schedule_notice_preserves_grid_and_undo_after_close(cx: &mut TestAppContext) {
+    let f = Fixture::new(cx, OAuthAccess::Issues);
+    cx.simulate_window_resize(f.handle, size(px(640.), px(440.)));
+    let mut before = None;
+    f.run(cx, |w, cx| {
+        f.view.update(cx, |v, cx| {
+            v.grid.panel_width = Some(px(280.));
+            cx.notify();
+        });
+        w.render_frame(cx);
+        let panel = w.find("day-panel").bounds();
+        assert_eq!(panel.size.width, px(280.));
+        let date = w.find("panel-date").bounds();
+        let mut right = date.right();
+        for key in [
+            "panel-previous-day",
+            "panel-next-day",
+            "panel-new",
+            "panel-close",
+        ] {
+            let bounds = w.find(key).bounds();
+            assert!(bounds.left() >= right && bounds.right() <= panel.right());
+            assert_eq!(bounds.center().y, date.center().y);
+            right = bounds.right();
+        }
+        before = Some(w.find("calendar-scroll").bounds());
+        let button = w.find("assign-APP-18").bounds();
+        w.click("undated-search", cx);
+        w.press("tab", cx);
+        assert_eq!(button, w.find("assign-APP-18").bounds());
+        assert!(
+            w.find("assign-APP-18")
+                .label()
+                .unwrap()
+                .contains("12월 21일로 지정")
+        );
+        w.press("enter", cx);
+    });
+    f.run(cx, |w, cx| {
+        assert_eq!(before, Some(w.find("calendar-scroll").bounds()));
+        w.click("undated-toggle", cx);
+        assert!(w.try_find("schedule-undo").is_some());
+        w.click("panel-close", cx);
+        assert!(w.try_find("day-panel").is_none());
+        let closed = w.find("calendar-scroll").bounds();
+        w.click("schedule-target", cx);
+        assert!(f.view.read(cx).schedule.saving.is_none());
+        assert!(w.try_find("day-panel").is_none());
+        w.click("schedule-undo", cx);
+        assert_eq!(w.find("calendar-scroll").bounds(), closed);
+    });
+    assert_eq!(
+        f.server.lock().unwrap().writes,
+        vec![json!("2026-12-21"), Value::Null]
+    );
+}
+
+#[gpui_kit::test]
+fn narrow_panel_keeps_new_issue_below_the_heading_in_both_languages(cx: &mut TestAppContext) {
+    // Kit shares the locale across test threads.
+    if std::env::var_os("MOGU_PANEL_LANG_TEST").is_none() {
+        assert!(
+            std::process::Command::new(std::env::current_exe().unwrap())
+                .env("MOGU_PANEL_LANG_TEST", "1")
+                .arg("narrow_panel_keeps_new_issue_below_the_heading_in_both_languages")
+                .status()
+                .unwrap()
+                .success()
+        );
+        return;
+    }
+    let f = Fixture::new(cx, OAuthAccess::Issues);
+    for (language, label, date) in [
+        ("ko", "새 이슈", "2027. 01. 01.(금)"),
+        ("en", "New issue", "Fri, Jan 1, 2027"),
+    ] {
+        for height in [730., 440.] {
+            cx.simulate_window_resize(f.handle, size(px(640.), px(height)));
+            f.run(cx, |w, cx| {
+                set_locale(language);
+                f.view.update(cx, |v, cx| {
+                    v.grid.panel_width = Some(px(280.));
+                    v.enter_day(
+                        Date::from_ymd_opt(2027, 1, 1).unwrap(),
+                        crate::grid::PanelEntry::Day,
+                        None,
+                        w,
+                        cx,
+                    );
+                });
+                w.render_frame(cx);
+                let panel = w.find("day-panel").bounds();
+                assert_eq!(panel.size.width, px(280.));
+                let heading = w.find("panel-date").bounds();
+                assert_eq!(w.find("panel-date").label(), Some(date));
+                assert_eq!(w.find("panel-new").label(), Some(label));
+                let new = w.find("panel-new").bounds();
+                let next = w.find("panel-next-day").bounds();
+                let close = w.find("panel-close").bounds();
+                assert_eq!(next.center().y, heading.center().y);
+                assert!(heading.right() <= w.find("panel-previous-day").bounds().left());
+                assert!(close.right() <= panel.right());
+                if height == 730. {
+                    assert!(new.top() >= close.bottom());
+                    assert!(new.size.width > px(40.));
+                } else {
+                    assert_eq!(new.center().y, heading.center().y);
+                    assert!(next.right() <= new.left() && new.right() <= close.left());
+                }
+            });
+        }
     }
 }

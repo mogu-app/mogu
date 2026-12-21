@@ -26,7 +26,7 @@ struct Draft {
     anchor: Point<Pixels>,
     opener: FocusHandle,
     backdrop: FocusHandle,
-    focus: [FocusHandle; 8],
+    focus: [FocusHandle; 11],
     title: Entity<InputState>,
     description: Entity<TextareaState>,
     expanded: bool,
@@ -37,6 +37,11 @@ struct Draft {
     assignee: Option<String>,
     state: Option<String>,
     project: Option<String>,
+    default_assignee: Option<String>,
+    manual_assignee: bool,
+    cleared: [bool; 4],
+    resume_focus: Option<FocusHandle>,
+    lookup: Lookup,
     menu: Option<ui::Menu>,
     request: Arc<()>,
     phase: Phase,
@@ -62,7 +67,58 @@ enum Field {
     Project,
 }
 
+enum Lookup {
+    Idle,
+    Checking,
+    Empty,
+    Failed,
+    Candidate(String),
+}
+
 impl Draft {
+    fn changed(&self, cx: &App) -> bool {
+        !self.title.read(cx).value().is_empty()
+            || !self.description.read(cx).value().is_empty()
+            || (self.teams.len() > 1 && self.team.is_some())
+            || self.assignee != self.default_assignee
+            || self.state.is_some()
+            || self.project.is_some()
+    }
+
+    fn apply_options(&mut self, options: TeamOptions, default: Option<String>) {
+        self.default_assignee = default;
+        if self.manual_assignee
+            && self
+                .assignee
+                .as_ref()
+                .is_some_and(|id| !options.members.iter().any(|m| &m.id == id))
+        {
+            self.cleared[Field::Assignee as usize] = true;
+            self.manual_assignee = false;
+        }
+        if !self.manual_assignee {
+            self.assignee.clone_from(&self.default_assignee);
+        }
+        if self
+            .state
+            .as_ref()
+            .is_some_and(|id| !options.states.iter().any(|s| &s.id == id))
+        {
+            self.state = None;
+            self.cleared[Field::State as usize] = true;
+        }
+        if self
+            .project
+            .as_ref()
+            .is_some_and(|id| !options.projects.iter().any(|p| &p.id == id))
+        {
+            self.project = None;
+            self.cleared[Field::Project as usize] = true;
+        }
+        self.options = Some(Arc::new(options));
+        self.phase = Phase::Ready;
+    }
+
     fn composing(&self, cx: &App) -> bool {
         self.title.read(cx).is_composing() || self.description.read(cx).is_composing()
     }
@@ -70,9 +126,8 @@ impl Draft {
     fn set_team(&mut self, team: Named) {
         self.team = Some(team);
         self.options = None;
-        self.assignee = None;
-        self.state = None;
-        self.project = None;
+        // Keep manual IDs until the new team's options can validate them.
+        self.cleared.fill(false);
     }
 
     fn locked(&self) -> bool {
@@ -146,6 +201,11 @@ impl MonthView {
                 assignee: None,
                 state: None,
                 project: None,
+                default_assignee: None,
+                manual_assignee: false,
+                cleared: [false; 4],
+                resume_focus: None,
+                lookup: Lookup::Idle,
                 menu: None,
                 request: Arc::new(()),
                 phase: Phase::Loading,
@@ -210,14 +270,16 @@ impl MonthView {
                     let draft = view.compose.draft.as_mut().unwrap();
                     match result {
                         Ok(options) => {
-                            if let Some(id) = view.board.identity().map(|i| &i.viewer.id)
-                                && view.board.filters().is_mine(id)
-                                && options.members.iter().any(|m| &m.id == id)
-                            {
-                                draft.assignee = Some(id.clone());
-                            }
-                            draft.options = Some(Arc::new(options));
-                            draft.phase = Phase::Ready;
+                            let default = view
+                                .board
+                                .identity()
+                                .map(|i| &i.viewer.id)
+                                .filter(|id| {
+                                    view.board.filters().is_mine(id)
+                                        && options.members.iter().any(|m| &m.id == *id)
+                                })
+                                .cloned();
+                            draft.apply_options(options, default);
                         }
                         Err(e) => draft.phase = Phase::LoadFailed(e),
                     }
@@ -242,14 +304,75 @@ impl MonthView {
     }
 
     fn close_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self
-            .compose
-            .draft
-            .as_ref()
-            .is_some_and(|d| d.phase == Phase::Sending)
+        let Some(d) = &mut self.compose.draft else {
+            return;
+        };
+        if d.phase == Phase::Sending || d.composing(cx) {
+            return;
+        }
+        if d.menu.is_some() {
+            self.choose(None, window, cx);
+            return;
+        }
+        if let Some(focus) = d.resume_focus.take() {
+            window.focus(&focus, cx);
+            cx.notify();
+            return;
+        }
+        if d.changed(cx) {
+            d.resume_focus = Some(
+                window
+                    .focused(cx)
+                    .unwrap_or_else(|| d.title.focus_handle(cx)),
+            );
+            window.focus(&d.focus[ui::KEEP], cx);
+            cx.notify();
+            return;
+        }
+        self.discard_composer(window, cx);
+    }
+
+    fn check_creation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.sync_composer();
+        let Some(d) = &mut self.compose.draft else {
+            return;
+        };
+        if d.phase != Phase::Unconfirmed
+            || matches!(d.lookup, Lookup::Checking)
+            || d.resume_focus.is_some()
         {
             return;
         }
+        let date = d.date;
+        d.lookup = Lookup::Checking;
+        self.compose_request(
+            window,
+            cx,
+            move |client| {
+                client.issues(mogu_calendar::DateRange {
+                    first: date,
+                    last: date,
+                })
+            },
+            |view, result, _, cx| {
+                let d = view.compose.draft.as_mut().unwrap();
+                let title = d.title.read(cx).value();
+                d.lookup = match result {
+                    Err(_) => Lookup::Failed,
+                    Ok(issues) => issues
+                        .into_iter()
+                        .find(|i| {
+                            i.due_date == d.date
+                                && i.title.trim() == title.trim()
+                                && d.team.as_ref().is_some_and(|team| team.id == i.team.id)
+                        })
+                        .map_or(Lookup::Empty, |i| Lookup::Candidate(i.identifier)),
+                };
+            },
+        );
+    }
+
+    fn discard_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(draft) = self.compose.draft.take() {
             window.focus(&draft.opener, cx);
             cx.notify();
@@ -260,7 +383,7 @@ impl MonthView {
         let Some(draft) = self.editable_draft(cx) else {
             return;
         };
-        if draft.composing(cx) || draft.menu.is_some() {
+        if draft.composing(cx) || draft.menu.is_some() || draft.resume_focus.is_some() {
             return;
         }
         let Some(options) = draft.options.clone() else {

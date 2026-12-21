@@ -4374,14 +4374,14 @@ dependencies = [
 
 [[package]]
 name = "mogu-calendar"
-version = "0.0.3"
+version = "0.0.4"
 dependencies = [
  "chrono",
 ]
 
 [[package]]
 name = "mogu-core"
-version = "0.0.3"
+version = "0.0.4"
 dependencies = [
  "mogu-calendar",
  "serde",
@@ -4389,7 +4389,7 @@ dependencies = [
 
 [[package]]
 name = "mogu-desktop"
-version = "0.0.3"
+version = "0.0.4"
 dependencies = [
  "embed-resource",
  "futures",
@@ -4407,7 +4407,7 @@ dependencies = [
 
 [[package]]
 name = "mogu-linear"
-version = "0.0.3"
+version = "0.0.4"
 dependencies = [
  "chrono",
  "mogu-calendar",
@@ -4421,7 +4421,7 @@ dependencies = [
 
 [[package]]
 name = "mogu-oauth"
-version = "0.0.3"
+version = "0.0.4"
 dependencies = [
  "base64 0.22.1",
  "getrandom 0.4.4",
@@ -4435,7 +4435,7 @@ dependencies = [
 
 [[package]]
 name = "mogu-platform"
-version = "0.0.3"
+version = "0.0.4"
 dependencies = [
  "chrono",
  "dirs 6.0.0",

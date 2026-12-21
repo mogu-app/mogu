@@ -59,6 +59,10 @@ pub(super) struct Access {
 }
 
 impl Access {
+    fn in_settings(&self) -> bool {
+        self.step == Step::Settings || (self.step == Step::Confirm && !self.from_form)
+    }
+
     fn marker(&self) -> std::io::Result<DisconnectMarker> {
         self.marker_for(self.workspaces.slot)
     }
@@ -130,7 +134,9 @@ impl Access {
         let submit = cx.focus_handle().tab_stop(true);
         for focus in [submit.clone(), id.focus_handle(cx)] {
             cx.on_focus(&focus, window, |view, _, cx| {
-                if view.access.step == Step::Form && view.access.browser.scope_details {
+                if matches!(view.access.step, Step::Form | Step::Consent)
+                    && view.access.browser.scope_details
+                {
                     view.access.scroll.scroll_to_bottom();
                     cx.notify();
                 }
@@ -321,6 +327,7 @@ impl MonthView {
         }
         self.access.error = None;
         self.access.step = Step::Consent;
+        self.access.browser.scope_details = false;
         self.access.browser.advanced = false;
         window.focus(&self.access.secondary, cx);
         cx.notify();
@@ -583,6 +590,9 @@ impl MonthView {
         if self.access.workspaces.showing() {
             return;
         }
+        // The native menu can leave the state picker open with a pending response.
+        self.dismiss_state_menu();
+        self.access.settings.reset_for_open();
         self.access.step = Step::Settings;
         window.focus(&self.access.settings.close, cx);
         cx.notify();
@@ -613,7 +623,21 @@ impl MonthView {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .child(Icon::new(assets::IconName::Settings).size(px(18.))),
+                        .group("settings-symbol")
+                        .child(
+                            svg()
+                                .data(include_bytes!("../../../logo/svg/mogu-symbol-black.svg"))
+                                .text_color(colors.logo)
+                                .size(px(24.))
+                                .group_hover("settings-symbol", |s| s.opacity(0.)),
+                        )
+                        .child(
+                            div()
+                                .absolute()
+                                .opacity(0.)
+                                .group_hover("settings-symbol", |s| s.opacity(1.))
+                                .child(Icon::new(assets::IconName::Settings).size(px(18.))),
+                        ),
                 ),
         )
     }

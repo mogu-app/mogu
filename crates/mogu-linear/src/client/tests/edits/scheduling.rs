@@ -106,9 +106,33 @@ fn assignment_and_undo_only_write_the_date_once_each() {
     assert_eq!(assigned.due_date, range().last);
     assert_eq!(assigned.state_id.as_deref(), Some("review"));
     assert_eq!(client.clear_due_date(&assigned).unwrap().title, "새 제목");
+    assert_date_writes(&requests, json!("2027-01-02"), Value::Null);
+}
+
+#[test]
+fn move_and_undo_compare_then_write_each_date_once_without_clearing() {
+    let original = task("start");
+    let mut moved = task("review");
+    moved["dueDate"] = json!("2026-11-29");
+    let (client, requests) = editor(vec![
+        preflight(original.clone()),
+        updated(moved.clone()),
+        preflight(moved),
+        updated(original.clone()),
+    ]);
+    let expected = dated(&original).unwrap().unwrap();
+    let changed = client.move_due_date(&expected, range().first).unwrap();
+    assert_eq!(changed.due_date, range().first);
+    assert_eq!(changed.state_id.as_deref(), Some("review"));
+    let restored = client.move_due_date(&changed, expected.due_date).unwrap();
+    assert!(restored == expected);
+    assert_date_writes(&requests, json!("2026-11-29"), json!("2027-01-02"));
+}
+
+fn assert_date_writes(requests: &Requests, forward: Value, undo: Value) {
     let sent = requests.lock().unwrap();
     assert_eq!(sent.len(), 5);
-    for (i, target) in [(1, json!("2027-01-02")), (3, Value::Null)] {
+    for (i, target) in [(1, forward), (3, undo)] {
         let read = &sent[i];
         let write = &sent[i + 1];
         let query = read["query"].as_str().unwrap();
@@ -122,6 +146,35 @@ fn assignment_and_undo_only_write_the_date_once_each() {
             write["variables"],
             json!({"id":"item","input":{"dueDate":target}})
         );
+    }
+}
+
+#[test]
+fn moving_to_the_same_day_skips_both_read_and_write() {
+    let expected = dated(&task("start")).unwrap().unwrap();
+    let (client, requests) = editor(vec![]);
+    let result = client.move_due_date(&expected, expected.due_date).unwrap();
+    assert!(result == expected);
+    assert_eq!(requests.lock().unwrap().len(), 1); // Login only.
+}
+
+#[test]
+fn moving_requires_the_same_issue_team_and_original_date() {
+    let expected = dated(&task("start")).unwrap().unwrap();
+    let mut other_team = task("start");
+    other_team["team"]["id"] = json!("different");
+    for current in [
+        other_team,
+        node("other", "2027-01-02"),
+        node("item", "2027-01-01"),
+        no_date("item"),
+    ] {
+        let (client, requests) = editor(vec![preflight(current)]);
+        assert_eq!(
+            client.move_due_date(&expected, range().first).err(),
+            Some(EditError::Conflict)
+        );
+        assert_eq!(requests.lock().unwrap().len(), 2);
     }
 }
 
@@ -188,6 +241,18 @@ fn ambiguous_date_writes_and_mismatched_replies_are_never_replayed() {
         let (client, requests) = editor(vec![preflight(no_date("item")), reply]);
         assert_eq!(
             client.assign_due_date(&expected, range().last).err(),
+            Some(EditError::Unconfirmed)
+        );
+        assert_eq!(requests.lock().unwrap().len(), 3);
+    }
+    for reply in [
+        Err(Network),
+        updated(task("start")),
+        updated(no_date("item")),
+    ] {
+        let (client, requests) = editor(vec![preflight(task("start")), reply]);
+        assert_eq!(
+            client.move_due_date(&assigned, range().first).err(),
             Some(EditError::Unconfirmed)
         );
         assert_eq!(requests.lock().unwrap().len(), 3);
