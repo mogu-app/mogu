@@ -1,6 +1,9 @@
 use super::{ACCENTS, Accent, Date, Mode, MonthView, Theme, ThemeMode};
 use gpui_kit::test::TestWindowExt;
-use gpui_kit::{AnyWindowHandle, AppContext, Entity, TestAppContext, WindowOptions, px, size};
+use gpui_kit::{
+    AnyWindowHandle, AppContext, Entity, TestAppContext, Window, WindowOptions, px, size,
+};
+use mogu_calendar::Datelike;
 use mogu_platform::Preferences;
 use std::sync::{Arc, Mutex};
 
@@ -27,6 +30,71 @@ fn open(
     })
 }
 
+fn check_rows(window: &Window) {
+    let rows: [&[&str]; 4] = [
+        &["system", "light", "dark"],
+        &["butter-yellow", "tangerine-orange", "coral-pink"],
+        &["lime", "lavender", "monochrome"],
+        &["ko", "en"],
+    ];
+    let area = window.find("settings-scroll").bounds();
+    let mut previous = area.top();
+    for row in rows {
+        let first = window.find(row[0]).bounds();
+        assert!(first.top() >= previous, "{row:?}");
+        let mut left = area.left();
+        for id in row {
+            let cell = window.find(*id).bounds();
+            assert_eq!(cell.top(), first.top(), "{id}");
+            assert!((cell.size.width - first.size.width).abs() <= px(1.), "{id}");
+            assert!(cell.size.height >= px(36.), "{id}");
+            assert!(cell.left() >= left && cell.right() <= area.right(), "{id}");
+            left = cell.right();
+        }
+        previous = first.bottom();
+    }
+}
+
+#[gpui_kit::test]
+fn long_connection_stays_beside_disconnect_in_small_window(cx: &mut TestAppContext) {
+    let (handle, view) = open(cx, Preferences::default(), true);
+    cx.simulate_window_resize(handle, size(px(640.), px(440.)));
+    cx.update_window(handle, |_, w, _| w.activate_window())
+        .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, w, cx| {
+        let mut identity = crate::demo::identity();
+        identity.workspace.name = "긴 워크스페이스 이름 ".repeat(15);
+        identity.viewer.name = "VeryLongAccountName".repeat(15);
+        view.update(cx, |view, _| {
+            let epoch = view.board.begin_session();
+            view.board.attach(epoch, identity.clone(), None);
+        });
+        w.render_frame(cx);
+        w.click("account", cx);
+        w.press("shift-tab", cx);
+        w.render_frame(cx);
+        let account = w.find("settings-identity");
+        let label = account.label().unwrap();
+        assert!(label.contains(&identity.workspace.name));
+        assert!(label.contains(&identity.viewer.name));
+        let leave = w.find("disconnect");
+        assert_eq!(leave.focused(), Some(true));
+        assert!(account.bounds().right() <= leave.bounds().left());
+        assert!(account.bounds().top() < leave.bounds().bottom());
+        assert!(account.bounds().bottom() > leave.bounds().top());
+        let area = w.find("settings-scroll").bounds();
+        assert!(
+            leave.bounds().bottom() <= area.bottom(),
+            "leave {:?} in {:?}",
+            leave.bounds(),
+            area
+        );
+        assert!(leave.bounds().right() <= area.right());
+    })
+    .unwrap();
+}
+
 #[gpui_kit::test]
 fn demo_choices_preserve_calendar_and_snapshot(cx: &mut TestAppContext) {
     let (handle, view) = open(cx, Preferences::default(), true);
@@ -36,10 +104,12 @@ fn demo_choices_preserve_calendar_and_snapshot(cx: &mut TestAppContext) {
         window.click("all", cx);
         let initial = view.read(cx).board.last_success();
         let date = Date::from_ymd_opt(2026, 12, 17).unwrap();
-        view.update(cx, |view, _| view.calendar.selected = Some(date));
+        window.click(date.num_days_from_ce(), cx);
+        assert!(window.try_find("day-panel").is_some());
         window.click("account", cx);
         assert_eq!(window.find("butter-yellow").selected(), Some(true));
         assert_eq!(window.find("disconnect").label(), Some("데모 종료"));
+        check_rows(window);
         for (id, mode, kit) in [
             ("light", Mode::Light, ThemeMode::Light),
             ("dark", Mode::Dark, ThemeMode::Dark),
@@ -87,6 +157,7 @@ fn demo_choices_preserve_calendar_and_snapshot(cx: &mut TestAppContext) {
         window.click("settings-close", cx);
         assert_eq!(window.find("account").focused(), Some(true));
         assert_eq!(view.read(cx).calendar.selected, Some(date));
+        assert!(window.try_find("day-panel").is_some());
         assert!(view.read(cx).board.filters().is_all());
         assert_eq!(view.read(cx).board.last_success(), initial);
     })
@@ -108,6 +179,7 @@ fn language_and_appearance_survive_restart(cx: &mut TestAppContext) {
     let saved = Arc::new(Mutex::new(Preferences::default()));
     let output = saved.clone();
     let (handle, view) = open(cx, Preferences::default(), false);
+    cx.simulate_window_resize(handle, size(px(640.), px(440.)));
     cx.update_window(handle, |_, window, cx| {
         view.update(cx, |view, cx| {
             view.local.use_test_writer(cx, move |prefs| {
@@ -131,6 +203,7 @@ fn language_and_appearance_survive_restart(cx: &mut TestAppContext) {
         });
         window.render_frame(cx);
         window.click("account", cx);
+        check_rows(window);
         for (_, key, _, en) in ACCENTS {
             assert_eq!(window.find(key).label(), Some(en));
         }
@@ -180,6 +253,7 @@ fn failed_save_retains_choice_and_warns_in_small_window(cx: &mut TestAppContext)
         window.click("account", cx);
         assert_eq!(window.find("dark").selected(), Some(true));
         assert_eq!(window.find("butter-yellow").selected(), Some(true));
+        check_rows(window);
         window.click("lavender", cx);
     })
     .unwrap();
