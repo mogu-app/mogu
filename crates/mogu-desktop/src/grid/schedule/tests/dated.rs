@@ -145,3 +145,92 @@ fn clicks_still_open_detail_from_either_drag_source(cx: &mut TestAppContext) {
         assert!(f.server.lock().unwrap().writes.is_empty());
     }
 }
+
+#[gpui_kit::test]
+fn moving_open_detail_returns_to_original_day_list(cx: &mut TestAppContext) {
+    let f = Fixture::dated(cx, OAuthAccess::Issues, day(21));
+    f.run(cx, |w, cx| {
+        w.click("issue-APP-18", cx);
+        assert!(w.try_find("issue-detail").is_some());
+        w.drag_to("issue-APP-18", day(22).num_days_from_ce(), cx);
+    });
+    f.run(cx, |w, cx| {
+        f.assert_due(w, cx, day(22));
+        assert!(w.try_find("issue-detail").is_none());
+        w.click("schedule-undo", cx);
+    });
+    f.run(cx, |w, cx| f.assert_due(w, cx, day(21)));
+}
+
+#[gpui_kit::test]
+fn next_move_can_drop_on_a_day_under_the_previous_undo_notice(cx: &mut TestAppContext) {
+    let f = Fixture::dated(cx, OAuthAccess::Issues, day(21));
+    f.run(cx, |w, cx| {
+        w.click("panel-close", cx);
+        w.drag_to("issue-APP-18", day(23).num_days_from_ce(), cx);
+    });
+    f.run(cx, |w, cx| {
+        let target = w.find("schedule-notice").bounds().center();
+        let last = Date::from_ymd_opt(2027, 1, 2).unwrap();
+        assert!(w.find(last.num_days_from_ce()).bounds().contains(&target));
+        w.drag(w.find("issue-APP-18").bounds().center(), target, cx);
+    });
+    f.run(cx, |w, cx| {
+        assert_eq!(
+            f.server.lock().unwrap().writes,
+            vec![json!("2026-12-23"), json!("2027-01-02")]
+        );
+        w.click("schedule-undo", cx);
+    });
+    assert_eq!(f.server.lock().unwrap().due.as_deref(), Some("2026-12-23"));
+}
+
+#[gpui_kit::test]
+fn changing_connections_removes_an_active_card_preview(cx: &mut TestAppContext) {
+    let f = Fixture::dated(cx, OAuthAccess::Issues, day(21));
+    f.run(cx, |w, cx| {
+        let from = w.find("issue-APP-18").bounds().center();
+        let position = w.find(day(23).num_days_from_ce()).bounds().center();
+        let button = MouseButton::Left;
+        w.dispatch_event(
+            MouseDownEvent {
+                button,
+                position: from,
+                click_count: 1,
+                ..Default::default()
+            }
+            .to_platform_input(),
+            cx,
+        );
+        w.dispatch_event(
+            MouseMoveEvent {
+                position,
+                pressed_button: Some(button),
+                ..Default::default()
+            }
+            .to_platform_input(),
+            cx,
+        );
+        w.render_frame(cx);
+        assert!(cx.has_active_drag());
+        assert!(w.try_find("schedule-preview").is_some());
+        f.view.update(cx, |v, cx| {
+            v.access.client = None;
+            v.start_demo(w, cx);
+        });
+        w.render_frame(cx);
+        assert!(!cx.has_active_drag());
+        assert!(w.try_find("schedule-preview").is_none());
+        w.dispatch_event(
+            MouseUpEvent {
+                button,
+                position,
+                click_count: 1,
+                ..Default::default()
+            }
+            .to_platform_input(),
+            cx,
+        );
+    });
+    assert!(f.server.lock().unwrap().writes.is_empty());
+}

@@ -75,13 +75,16 @@ struct Panel {
 }
 
 fn status_dot<D>(issue: &Issue<D>, colors: Palette, adjacent: bool) -> Div {
+    status_color_dot(issue.state_color, colors, adjacent)
+}
+
+fn status_color_dot(color: Option<u32>, colors: Palette, adjacent: bool) -> Div {
     let background = if adjacent {
         colors.adjacent
     } else {
         colors.surface
     };
-    let mut fill = issue
-        .state_color
+    let mut fill = color
         .filter(|rgb| *rgb <= 0xffffff)
         .map(rgb)
         .unwrap_or(colors.muted);
@@ -170,7 +173,7 @@ impl Grid {
         key: String,
         colors: Palette,
         cx: &mut Context<MonthView>,
-    ) -> impl IntoElement + ParentElement + use<> {
+    ) -> impl IntoElement + ParentElement + StatefulInteractiveElement + Styled + use<> {
         let handle = &self.focus[&key];
         let current = self.month.is_some_and(|m| m.contains(date));
         let selected = issue
@@ -484,7 +487,13 @@ impl MonthView {
                     focused = Some(index);
                 }
                 keys.insert(key.clone());
-                let row = self.grid.issue_row(date, issue, hidden, key, colors, cx);
+                let row = self
+                    .grid
+                    .issue_row(date, issue, hidden, key, colors, cx)
+                    .when_some(
+                        issue.filter(|i| !self.grid.pending_states.contains_key(&i.id)),
+                        |row, i| self.schedule.draggable(row, i, Some(date), None, colors),
+                    );
                 // Returning focus after a pointer click must not open a keyboard hint.
                 let hint =
                     issue.filter(|_| window.last_input_was_keyboard() && handle.is_focused(window));

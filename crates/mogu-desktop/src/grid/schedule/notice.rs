@@ -6,7 +6,7 @@ impl MonthView {
         colors: Palette,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if self.grid.panel.is_some() || self.board.identity().is_none() {
+        if cx.has_active_drag() || self.grid.panel.is_some() || self.board.identity().is_none() {
             return None;
         }
         let notice = self.schedule_notice(colors, cx)?;
@@ -25,9 +25,9 @@ impl MonthView {
 
     pub(in crate::grid) fn schedule_notice_height(&self) -> Pixels {
         let s = &self.schedule;
-        if !s.saving && s.feedback.is_none() {
+        if s.saving.is_none() && s.feedback.is_none() {
             px(0.)
-        } else if !s.saving && s.undo.is_some() && matches!(s.feedback, Some(Err(_))) {
+        } else if s.saving.is_none() && s.undo.is_some() && matches!(s.feedback, Some(Err(_))) {
             px(60.)
         } else {
             px(36.)
@@ -40,13 +40,16 @@ impl MonthView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let s = &self.schedule;
-        let target = s.undo.as_ref().filter(|_| !s.saving).map(|i| {
-            (
-                i.identifier.clone(),
-                crate::date_label(i.due_date, &locale()),
-            )
+        let target = s.undo.as_ref().filter(|_| s.saving.is_none()).map(|undo| {
+            let current = undo.issue.due_date;
+            let dates = if let Some(previous) = undo.previous {
+                move_label(previous, current)
+            } else {
+                crate::date_label(current, &locale())
+            };
+            (undo.issue.identifier.clone(), dates)
         });
-        let message = if s.saving {
+        let message = if s.saving.is_some() {
             tr("마감일 저장 중…", "Saving due date…").to_owned()
         } else {
             match s.feedback? {
@@ -54,7 +57,7 @@ impl MonthView {
                     if let Some((id, date)) = &target {
                         format!("{id} · {date}")
                     } else {
-                        tr("마감일 지정을 취소했어요", "Due date removed").into()
+                        tr("마감일 변경을 취소했어요", "Due date change undone").into()
                     }
                 }
                 Err(EditError::Conflict) => tr(
@@ -75,7 +78,7 @@ impl MonthView {
                 Err(EditError::Rejected(e)) => explanation(Failure::Linear(e)),
             }
         };
-        let failed = matches!(s.feedback, Some(Err(_))) && !s.saving;
+        let failed = matches!(s.feedback, Some(Err(_))) && s.saving.is_none();
         let height = self.schedule_notice_height();
         let label = tr("실행 취소", "Undo");
         let hint = message.clone();
@@ -123,7 +126,7 @@ impl MonthView {
                                             .flex_1()
                                             .min_w_0()
                                             .child(div().min_w_0().truncate().child(id))
-                                            .child(div().flex_none().child(date)),
+                                            .child(div().min_w_0().truncate().child(date)),
                                     )
                                     .child(
                                         control(
@@ -150,7 +153,7 @@ impl MonthView {
                             )
                         }),
                 )
-                .when(!s.saving, |row| {
+                .when(s.saving.is_none(), |row| {
                     row.child(
                         control(
                             "schedule-dismiss",

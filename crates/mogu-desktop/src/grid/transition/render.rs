@@ -53,7 +53,10 @@ impl Transition {
                     .child(label),
             );
         let field = div().flex_none().flex().flex_col().gap(px(6.));
-        if (view.demo && view.access.client.is_none()) || missing {
+        if (view.demo && view.access.client.is_none())
+            || missing
+            || view.schedule.saving_date(&issue.id)
+        {
             return field
                 .child(row.child(face.flex_1().min_w_0()))
                 .when(missing, |s| {

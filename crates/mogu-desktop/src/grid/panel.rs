@@ -185,8 +185,12 @@ impl MonthView {
             if !project.is_empty() {
                 hint.push_str(&format!(" · {project}"));
             }
-            control(SharedString::from(key), hint.clone(), &handle, colors)
-                .flex_none()
+            let row = control(SharedString::from(key), hint.clone(), &handle, colors);
+            let row = row.when(!self.grid.pending_states.contains_key(&i.id), |row| {
+                self.schedule
+                    .draggable(row, i, Some(i.due_date), Some(handle), colors)
+            });
+            row.flex_none()
                 .flex()
                 .items_center()
                 .gap(px(10.))

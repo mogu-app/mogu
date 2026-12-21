@@ -1,5 +1,5 @@
 use super::*;
-use std::{cell::Cell, rc::Rc};
+use std::cell::Cell;
 
 const ROW_HEIGHT: Pixels = px(58.);
 
@@ -18,7 +18,12 @@ struct Target {
 #[derive(Clone)]
 pub(in crate::grid) struct DragIssue {
     id: String,
-    source: EntityId,
+    team: String,
+    identifier: String,
+    title: String,
+    color: Option<u32>,
+    from: Option<Date>,
+    session: std::rc::Weak<()>,
     target: Rc<Cell<Option<Target>>>,
 }
 
@@ -28,10 +33,50 @@ impl DragIssue {
     }
 }
 
+impl Schedule {
+    pub(in crate::grid) fn draggable<T: StatefulInteractiveElement + Styled, D>(
+        &self,
+        row: T,
+        issue: &Issue<D>,
+        from: Option<Date>,
+        focus: Option<FocusHandle>,
+        colors: Palette,
+    ) -> T {
+        if self.saving.is_some() {
+            return row;
+        }
+        let drag = DragIssue {
+            id: issue.id.clone(),
+            team: issue.team.id.clone(),
+            identifier: issue.identifier.clone(),
+            title: issue.title.replace(['\r', '\n'], " "),
+            color: issue.state_color,
+            from,
+            session: Rc::downgrade(&self.drag_session),
+            target: Rc::default(),
+        };
+        let client = self.client.clone();
+        row.cursor(CursorStyle::OpenHand)
+            .on_drag(drag, move |drag, offset, w, cx| {
+                if let Some(focus) = &focus {
+                    w.focus(focus, cx);
+                }
+                cx.new(|_| Preview {
+                    drag: drag.clone(),
+                    offset,
+                    editable: client
+                        .as_ref()
+                        .is_none_or(|client| client.upgrade().is_some_and(|c| c.can_edit())),
+                    colors,
+                })
+            })
+    }
+}
+
 struct Preview {
     drag: DragIssue,
     offset: Point<Pixels>,
-    issue: UndatedIssue,
+    editable: bool,
     colors: Palette,
 }
 
@@ -42,9 +87,13 @@ impl Render for Preview {
         // GPUI anchors at the original grip. Keep the smaller card in the
         // window even after grabbing the far edge of a widened panel.
         let left = (cursor.x + px(12.))
-            .min(window.viewport_size().width - px(220.))
+            .min(window.viewport_size().width - px(260.))
             .max(px(0.));
-        let top = (cursor.y - px(78.)).max(px(0.));
+        let top = if cursor.y < px(108.) {
+            cursor.y + px(14.)
+        } else {
+            cursor.y - px(108.)
+        };
         let target = self
             .drag
             .target
@@ -61,7 +110,7 @@ impl Render for Preview {
             .flex_col()
             .gap(px(4.))
             .p(px(10.))
-            .w(px(212.))
+            .w(px(252.))
             .rounded(px(10.))
             .border_1()
             .border_color(c.divider)
@@ -73,8 +122,16 @@ impl Render for Preview {
                     .flex()
                     .items_center()
                     .gap(px(6.))
-                    .child(status_dot(&self.issue, c, false))
-                    .child(div().min_w_0().truncate().child(self.issue.title.clone())),
+                    .child(status_color_dot(self.drag.color, c, false))
+                    .when(self.drag.from.is_some(), |s| {
+                        s.child(
+                            div()
+                                .truncate()
+                                .max_w(px(86.))
+                                .child(self.drag.identifier.clone()),
+                        )
+                    })
+                    .child(div().min_w_0().truncate().child(self.drag.title.clone())),
             )
             .child(
                 Type::Caption
@@ -83,12 +140,22 @@ impl Render for Preview {
                     .justify_between()
                     .items_center()
                     .text_color(c.muted)
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .child(self.issue.identifier.clone()),
-                    )
+                    .when_some(self.drag.from, |s, from| {
+                        s.child(
+                            div()
+                                .flex_none()
+                                .child(from.format("%Y. %m. %d.").to_string()),
+                        )
+                        .child("→")
+                    })
+                    .when(self.drag.from.is_none(), |s| {
+                        s.child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .child(self.drag.identifier.clone()),
+                        )
+                    })
                     .when_some(target, |s, Target { date: day, .. }| {
                         s.child(
                             div()
@@ -100,7 +167,22 @@ impl Render for Preview {
                                 .px(px(6.))
                                 .bg(c.accent.fill)
                                 .text_color(c.accent.foreground)
-                                .child(crate::date_label(day, &locale())),
+                                .child(day.format("%Y. %m. %d.").to_string()),
+                        )
+                    }),
+            )
+            .child(
+                Type::Caption
+                    .apply(div())
+                    .text_color(c.muted)
+                    .child(if !self.editable {
+                        tr("편집 권한이 필요해요", "Edit access required")
+                    } else if target.is_some_and(|t| Some(t.date) == self.drag.from) {
+                        tr("현재 마감일", "Current due date")
+                    } else {
+                        tr(
+                            "Linear의 공유 마감일이 바뀝니다",
+                            "Changes the shared due date in Linear",
                         )
                     }),
             )
@@ -129,12 +211,40 @@ impl MonthView {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self
-            .schedule
-            .search
-            .as_ref()
-            .is_some_and(|s| s.entity_id() == drag.source)
-            && self.can_schedule()
+        if !drag
+            .session
+            .ptr_eq(&Rc::downgrade(&self.schedule.drag_session))
+            || !self.calendar.month.range().contains(day)
+        {
+            return;
+        }
+        if let Some(from) = drag.from {
+            if from == day {
+                return;
+            }
+            let Some(issue) = self.board.visible_issue(&drag.id) else {
+                return;
+            };
+            if issue.team.id != drag.team || issue.due_date != from {
+                if self
+                    .schedule
+                    .undo
+                    .as_ref()
+                    .is_some_and(|last| last.issue.id == drag.id)
+                {
+                    self.schedule.undo = None;
+                }
+                self.schedule.feedback = Some(Err(EditError::Conflict));
+                cx.notify();
+                return;
+            }
+            self.save_due(Change::Move(issue.clone(), day), false, w, cx);
+        } else if self.can_schedule()
+            && self
+                .schedule
+                .rows
+                .iter()
+                .any(|i| i.id == drag.id && i.team.id == drag.team)
         {
             self.assign(&drag.id, day, w, cx);
         }
@@ -436,7 +546,7 @@ impl MonthView {
         let row = &self.schedule.rows[rows[n]];
         let day = self.grid.panel.as_ref().unwrap().date;
         let editable = self.can_schedule();
-        let saving = self.schedule.saving;
+        let saving = self.schedule.saving.is_some();
         let focused = focus.is_focused(w);
         let meta = row.project.as_ref().map_or_else(
             || row.identifier.clone(),
@@ -462,24 +572,8 @@ impl MonthView {
             .aria_label(info.clone())
             .tooltip(move |w, cx| Tooltip::new(info.clone()).build(w, cx))
             .when(editable && !saving, |s| {
-                let drag = DragIssue {
-                    id: row.id.clone(),
-                    source: self.schedule.search.as_ref().unwrap().entity_id(),
-                    target: Rc::default(),
-                };
-                let issue = row.clone();
-                s.cursor(CursorStyle::OpenHand).child(grip(colors)).on_drag(
-                    drag,
-                    move |drag, offset, w, cx| {
-                        w.focus(&handle, cx);
-                        cx.new(|_| Preview {
-                            drag: drag.clone(),
-                            offset,
-                            issue: issue.clone(),
-                            colors,
-                        })
-                    },
-                )
+                self.schedule
+                    .draggable(s.child(grip(colors)), row, None, Some(handle), colors)
             })
             .child(status_dot(row, colors, false).mb(px(18.)))
             .child(

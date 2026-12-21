@@ -418,7 +418,7 @@ fn switching_sessions_discards_old_search_results_and_pending_save(cx: &mut Test
         let original = f.view.read(cx).schedule.search.clone().unwrap();
         f.view.update(cx, |v, cx| {
             v.assign("APP-18", day(21), w, cx);
-            assert!(v.schedule.saving);
+            assert!(v.schedule.saving_date("APP-18"));
             v.access.client = None;
             v.start_demo(w, cx);
             v.enter_day(day(22), crate::grid::PanelEntry::Day, None, w, cx);
@@ -430,7 +430,7 @@ fn switching_sessions_discards_old_search_results_and_pending_save(cx: &mut Test
     });
     f.run(cx, |w, cx| {
         let v = f.view.read(cx);
-        assert!(v.schedule.undo.is_none() && !v.schedule.saving);
+        assert!(v.schedule.undo.is_none() && v.schedule.saving.is_none());
         assert!(v.board.on_day(day(21)).is_empty());
         assert!(w.try_find("schedule-notice").is_none());
         assert!(w.try_find("undated-APP-21").is_some());
@@ -499,7 +499,7 @@ fn second_failure_names_the_previous_undo_target(cx: &mut TestAppContext) {
             assert!(label.contains("APP-18") && label.contains("2026. 12. 21.(월)"));
             assert!(w.find("schedule-target").bounds().right() <= button.bounds().left());
             w.click("schedule-target", cx);
-            assert!(!f.view.read(cx).schedule.saving);
+            assert!(f.view.read(cx).schedule.saving.is_none());
         });
     }
     assert_eq!(f.server.lock().unwrap().writes.len(), 1);
@@ -536,7 +536,7 @@ fn refresh_during_save_waits_and_reads_the_updated_queue_once(cx: &mut TestAppCo
             v.assign("APP-18", day(21), w, cx);
             v.schedule.invalidate();
             v.sync_schedule(w, cx);
-            assert!(v.schedule.saving);
+            assert!(v.schedule.saving_date("APP-18"));
             assert_eq!(f.server.lock().unwrap().reads, 1);
         });
     });
@@ -636,7 +636,7 @@ fn schedule_notice_preserves_grid_and_undo_after_close(cx: &mut TestAppContext) 
         assert!(w.try_find("day-panel").is_none());
         let closed = w.find("calendar-scroll").bounds();
         w.click("schedule-target", cx);
-        assert!(!f.view.read(cx).schedule.saving);
+        assert!(f.view.read(cx).schedule.saving.is_none());
         assert!(w.try_find("day-panel").is_none());
         w.click("schedule-undo", cx);
         assert_eq!(w.find("calendar-scroll").bounds(), closed);

@@ -161,7 +161,8 @@ impl MonthView {
         else {
             return;
         };
-        if self.grid.pending_states.contains_key(&issue.id)
+        if self.schedule.saving_date(&issue.id)
+            || self.grid.pending_states.contains_key(&issue.id)
             || issue
                 .state_id
                 .as_deref()
@@ -235,7 +236,8 @@ impl MonthView {
         let Some(panel) = &mut self.grid.panel else {
             return;
         };
-        if self.grid.pending_states.contains_key(&change.expected.id)
+        if self.schedule.saving_date(&change.expected.id)
+            || self.grid.pending_states.contains_key(&change.expected.id)
             || panel.detail.as_ref() != Some(&change.expected.id)
         {
             return;
