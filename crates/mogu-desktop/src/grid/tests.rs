@@ -585,10 +585,9 @@ fn team_status_is_readable_in_grid_list_and_detail(cx: &mut TestAppContext) {
                 assert!(w.find(key).label().unwrap().ends_with(custom));
                 check_dot(w, key, color);
                 let bounds = w.find(key).bounds().scale(scale);
-                assert!(
-                    !w.painted_quads().iter().any(|q| q.bounds == bounds
-                        && q.background.as_solid().is_some_and(|bg| bg.a > 0.))
-                );
+                assert!(w.painted_quads().iter().any(|q| q.bounds == bounds
+                    && q.background.as_solid() == Some(colors.card.into())
+                    && q.corner_radii.top_left == px(6.).scale(scale)));
             }
             w.press("tab", cx);
             assert_eq!(w.find("issue-API-1").focused(), Some(true));
@@ -1191,4 +1190,31 @@ fn compact_count_returns_focus_to_its_date_when_full_rows_reappear(cx: &mut Test
         assert_eq!(w.find(day().num_days_from_ce()).focused(), Some(true));
     })
     .unwrap();
+}
+
+#[test]
+fn saturday_is_blue_except_on_holidays_and_independent_of_the_accent() {
+    use crate::{Accent, Mode, theme::contrast};
+    use gpui_kit::WindowAppearance;
+    let saturday = Date::from_ymd_opt(2026, 12, 19).unwrap();
+    let sunday = saturday.succ_opt().unwrap();
+    for mode in [Mode::Dark, Mode::Light] {
+        for accent in [Accent::Custom(0x4263eb), Accent::Monochrome] {
+            let p = mode.resolve(WindowAppearance::Light, accent);
+            assert_eq!(super::date_ink(saturday, true, false, p), p.saturday);
+            assert_eq!(
+                super::date_ink(saturday, false, false, p),
+                p.adjacent_saturday
+            );
+            assert_eq!(super::date_ink(saturday, true, true, p), p.holiday);
+            assert_eq!(
+                super::date_ink(saturday, false, true, p),
+                p.adjacent_holiday
+            );
+            assert_eq!(super::date_ink(sunday, true, false, p), p.holiday);
+            for ink in [p.text, p.muted, p.adjacent_text] {
+                assert!(contrast(ink, p.card) >= 4.5);
+            }
+        }
+    }
 }

@@ -337,7 +337,7 @@ impl Draft {
                             .h(px(36.))
                             .cursor_pointer()
                             .rounded(px(6.))
-                            .hover(|s| s.bg(c.subtle))
+                            .when(menu.cursor != i, |s| s.hover(|s| s.bg(c.subtle)))
                             .when(menu.cursor == i, |s| {
                                 s.bg(c.accent.fill).text_color(c.accent.foreground)
                             })

@@ -312,15 +312,40 @@ impl RenderOnce for FilterSummary {
         let width = window.viewport_size().width;
         // At 980 the scope moves back onto the navigation row.
         let narrow = width < px(760.) || (px(980.)..px(1160.)).contains(&width);
-        let mut row = div().flex().items_center().gap(px(4.));
-        if narrow {
-            row = row.child(format!("{} · {}", tr("필터", "Filters"), self.count));
+        let label = if narrow {
+            tr("필터", "Filters").to_owned()
         } else {
-            row = row.child(div().max_w(px(144.)).truncate().child(self.first));
-            if self.count > 1 {
-                row = row.child(format!("+{}", self.count - 1));
-            }
-        }
+            self.first
+        };
+        let count = if narrow || self.count == 1 {
+            self.count.to_string()
+        } else {
+            format!("+{}", self.count - 1)
+        };
+        let accent = self.hint.colors.accent;
+        let row = div()
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .child(div().max_w(px(128.)).truncate().child(label))
+            .child(
+                Type::Caption
+                    .apply(div())
+                    .id("filter-count")
+                    .test_support()
+                    .aria_label(count.clone())
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .h(px(20.))
+                    .min_w(px(20.))
+                    .px(px(4.))
+                    .rounded_full()
+                    .bg(accent.fill)
+                    .text_color(accent.foreground)
+                    .child(count),
+            );
         self.hint.attach(row, window)
     }
 }
@@ -406,6 +431,7 @@ impl MonthView {
         ];
         let expanded = self.filters.expanded == Some(self.board.epoch());
         let count = self.extra_filter_count();
+        let (tint, ink) = colors.active_filter();
         let title = tr("필터", "Filters");
         let mut details = title.to_owned();
         let mut first = None;
@@ -489,8 +515,13 @@ impl MonthView {
                 })
                 .rounded(px(GAP))
                 .aria_expanded(expanded)
-                .when(expanded, |s| s.bg(colors.subtle))
-                .hover(|s| s.bg(colors.subtle))
+                .when(count > 0, |s| {
+                    s.bg(tint).hover(|s| s.border_color(colors.accent.stroke))
+                })
+                .when(count == 0, |s| {
+                    s.when(expanded, |s| s.bg(colors.subtle))
+                        .hover(|s| s.bg(colors.subtle))
+                })
                 .on_click(cx.listener(move |view, _, window, cx| {
                     if expanded {
                         view.fold_filters(window, cx);
@@ -508,7 +539,9 @@ impl MonthView {
                         .h(px(BUTTON))
                         .px(px(6.))
                         .gap(px(6.))
-                        .text_color(if count > 0 || expanded {
+                        .text_color(if count > 0 {
+                            ink
+                        } else if expanded {
                             colors.text
                         } else {
                             colors.muted

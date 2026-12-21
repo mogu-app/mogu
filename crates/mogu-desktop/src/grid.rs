@@ -88,14 +88,10 @@ fn status_dot<D>(issue: &Issue<D>, colors: Palette, adjacent: bool) -> Div {
     if adjacent {
         fill = background.blend(Rgba { a: 0.65, ..fill });
     }
-    div()
-        .size(px(8.))
-        .flex_none()
-        .rounded_full()
-        .bg(fill)
-        .when(theme::contrast(fill, background) < 3., |dot| {
-            dot.border_1().border_color(colors.muted)
-        })
+    div().size(px(8.)).flex_none().rounded_full().bg(fill).when(
+        theme::contrast(fill, background) < 3. || theme::contrast(fill, colors.card) < 3.,
+        |dot| dot.border_1().border_color(colors.muted),
+    )
 }
 
 // Present fewer fields as the seven equal columns narrow. Input, focus and
@@ -208,7 +204,8 @@ impl Grid {
             } else {
                 colors.adjacent_text
             })
-            .hover(|s| s.bg(colors.subtle))
+            .when(issue.is_some(), |s| s.bg(colors.card))
+            .hover(|s| s.bg(colors.surface).border_color(colors.divider))
             .focus_visible(|s| s.border_color(colors.focus))
             .when(selected, |s| {
                 s.font_weight(FontWeight::BOLD).child(
@@ -256,12 +253,13 @@ impl Grid {
 }
 
 fn date_ink(date: Date, current: bool, holiday: bool, colors: Palette) -> Rgba {
-    let red = date.weekday().num_days_from_sunday() == 0 || holiday;
-    match (current, red) {
-        (true, false) => colors.text,
-        (true, true) => colors.holiday,
-        (false, false) => colors.adjacent_text,
-        (false, true) => colors.adjacent_holiday,
+    match (date.weekday().num_days_from_sunday(), holiday, current) {
+        (0, _, true) | (_, true, true) => colors.holiday,
+        (0, _, false) | (_, true, false) => colors.adjacent_holiday,
+        (6, _, true) => colors.saturday,
+        (6, _, false) => colors.adjacent_saturday,
+        (_, _, true) => colors.text,
+        (_, _, false) => colors.adjacent_text,
     }
 }
 
@@ -603,6 +601,7 @@ impl MonthView {
                         .when(column.titles(), |s| s.pl(px(14.)))
                         .when(!column.titles(), |s| s.text_center())
                         .when(i == 0, |s| s.text_color(colors.holiday))
+                        .when(i == 6, |s| s.text_color(colors.saturday))
                         .child(name)
                 }),
             );
@@ -832,7 +831,7 @@ impl MonthView {
         })
         // Hover replaces the tint so the two backgrounds never stack behind text.
         .when(current && selected && !cx.has_active_drag(), |s| {
-            s.bg(colors.accent.fill.alpha(0.06))
+            s.bg(colors.day_tint(true))
         })
         .when(!current, |s| s.bg(colors.adjacent))
         .hover(|s| {
@@ -845,7 +844,7 @@ impl MonthView {
         .drag_over::<schedule::DragIssue>(move |style, _, _, _| {
             style
                 .border_color(colors.accent.stroke)
-                .bg(colors.accent.fill.alpha(0.12))
+                .bg(colors.day_tint(current))
         })
         .flex_1()
         .h_full()

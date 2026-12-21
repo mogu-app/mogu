@@ -37,6 +37,9 @@ pub struct Palette {
     pub text: Rgba,
     pub muted: Rgba,
     pub holiday: Rgba,
+    pub saturday: Rgba,
+    pub adjacent_saturday: Rgba,
+    pub card: Rgba,
     pub adjacent: Rgba,
     pub adjacent_text: Rgba,
     pub adjacent_holiday: Rgba,
@@ -48,21 +51,60 @@ pub struct Palette {
     pub accent: Highlight,
 }
 
+// Mix toward the theme's text ink, keeping the original hue as far as possible.
+// The bounded steps also allow pure black and white to be selected as fills.
+fn visible_ink<const N: usize>(
+    color: Rgba,
+    text: Rgba,
+    backgrounds: [Rgba; N],
+    minimum: f32,
+) -> Rgba {
+    let luminances = backgrounds.map(luminance);
+    for step in 0..20 {
+        let ink = color.blend(text.alpha(step as f32 / 20.));
+        let light = luminance(ink);
+        if luminances.iter().all(|&bg| ratio(light, bg) >= minimum) {
+            return ink;
+        }
+    }
+    text
+}
+
+const DAY_TINT: f32 = 0.06;
+
+impl Palette {
+    /// Keep both ordinary and drop-target dates readable, including holidays.
+    pub fn day_tint(self, current: bool) -> Rgba {
+        if current {
+            self.surface.blend(self.accent.fill.alpha(DAY_TINT))
+        } else {
+            self.adjacent
+        }
+    }
+
+    pub fn active_filter(self) -> (Rgba, Rgba) {
+        let amount = if luminance(self.surface) > 0.5 {
+            0.09
+        } else {
+            0.20
+        };
+        let tint = self.surface.blend(self.accent.fill.alpha(amount));
+        let ink = visible_ink(self.accent.stroke, self.text, [tint, self.divider], 4.5);
+        (tint, ink)
+    }
+}
+
 impl Highlight {
-    fn custom(fill: Rgba, surface: Rgba, text: Rgba) -> Self {
-        let foreground = if contrast(fill, rgb(0xffffff)) >= 4.5 {
+    fn custom<const N: usize>(fill: Rgba, text: Rgba, backgrounds: [Rgba; N]) -> Self {
+        let foreground = if contrast(fill, rgb(0xffffff)) >= contrast(fill, rgb(0)) {
             rgb(0xffffff)
         } else {
             rgb(0)
         };
-        let mut stroke = fill;
-        while contrast(stroke, surface) < 3.0 {
-            stroke = stroke.blend(text.alpha(0.1));
-        }
         Self {
             fill,
             foreground,
-            stroke,
+            stroke: visible_ink(fill, text, backgrounds, 3.),
         }
     }
 
@@ -101,8 +143,21 @@ impl Mode {
         };
         let text = color(0x222322, 0xf7f7f5);
         let surface = color(0xffffff, 0x1b1c1e);
+        let subtle = color(0xf5f5f3, 0x292a2d);
+        let adjacent = color(0xf6f7f5, 0x232427);
+        let card = color(0xf2f4f5, 0x2b2d31);
         let highlight = match accent {
-            Accent::Custom(_) => Highlight::custom(rgb(fill), surface, text),
+            Accent::Custom(_) => Highlight::custom(
+                rgb(fill),
+                text,
+                [
+                    surface,
+                    subtle,
+                    adjacent,
+                    card,
+                    surface.blend(rgb(fill).alpha(DAY_TINT)),
+                ],
+            ),
             _ => Highlight {
                 fill: rgb(fill),
                 foreground: rgb(if fill == 0 { 0xffffff } else { 0x161616 }),
@@ -111,11 +166,14 @@ impl Mode {
         };
         Palette {
             surface,
-            subtle: color(0xf5f5f3, 0x292a2d),
+            subtle,
             text,
             muted: color(0x676966, 0xb6b7ba),
             holiday: color(0xc5343c, 0xff9397),
-            adjacent: color(0xf6f7f5, 0x232427),
+            saturday: color(0x3969b2, 0x8cb9ff),
+            adjacent_saturday: color(0x536a8b, 0x98aecf),
+            card,
+            adjacent,
             adjacent_text: color(0x6d6f6c, 0xa4a5a8),
             adjacent_holiday: color(0x995e5e, 0xce9999),
             divider: color(0xe9eae7, 0x36373a),
@@ -188,6 +246,9 @@ fn luminance(rgb: Rgba) -> f32 {
     0.2126 * linear(rgb.r) + 0.7152 * linear(rgb.g) + 0.0722 * linear(rgb.b)
 }
 pub(super) fn contrast(a: Rgba, b: Rgba) -> f32 {
-    let (a, b) = (luminance(a), luminance(b));
+    ratio(luminance(a), luminance(b))
+}
+
+fn ratio(a: f32, b: f32) -> f32 {
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }

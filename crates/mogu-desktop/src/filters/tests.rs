@@ -314,6 +314,7 @@ fn selected_row_keeps_focus_and_accent_across_themes(cx: &mut TestAppContext) {
                 Accent::Lime,
                 Accent::Lavender,
                 Accent::Monochrome,
+                Accent::Custom(0x4263eb),
             ] {
                 view.update(cx, |v, cx| {
                     v.mode = mode;
@@ -570,4 +571,39 @@ fn keyboard_refresh_hint_disappears_on_mouse_input(cx: &mut TestAppContext) {
         assert!(w.try_find("refresh-details").is_none());
     })
     .unwrap();
+}
+
+#[gpui_kit::test]
+fn active_filter_count_uses_the_picked_color_and_ignores_mine(cx: &mut TestAppContext) {
+    use crate::{Accent, Mode};
+    use gpui_kit::rgb;
+    let (handle, view) = collapsed(cx);
+    for (width, mode) in [(640., Mode::Light), (1280., Mode::Dark)] {
+        cx.simulate_window_resize(handle, size(px(width), px(640.)));
+        cx.update_window(handle, |_, w, cx| {
+            view.update(cx, |v, cx| {
+                v.mode = mode;
+                v.accent = Accent::Custom(0x4263eb);
+                cx.notify();
+            });
+            w.render_frame(cx);
+            assert!(w.try_find("filter-count").is_none());
+            w.click("filter-toggle", cx);
+            w.click("filter-team", cx);
+            w.click(option(0), cx);
+            w.press("escape", cx);
+            w.click("filter-toggle", cx);
+            let badge = w.find("filter-count");
+            assert_eq!(badge.label(), Some("1"));
+            let bounds = badge.bounds().scale(w.scale_factor());
+            assert!(w.painted_quads().iter().any(
+                |q| q.bounds == bounds && q.background.as_solid() == Some(rgb(0x4263eb).into())
+            ));
+            w.click("filter-toggle", cx);
+            w.click("filter-reset", cx);
+            w.click("filter-toggle", cx);
+            assert!(w.try_find("filter-count").is_none());
+        })
+        .unwrap();
+    }
 }
