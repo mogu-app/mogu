@@ -4,6 +4,7 @@ use gpui_kit::{
     AnyWindowHandle, AppContext, Entity, TestAppContext, Window, WindowOptions, px, size,
 };
 use mogu_calendar::Datelike;
+use mogu_linear::{LinearClient, OAuthAccess};
 use mogu_platform::Preferences;
 use std::sync::{Arc, Mutex};
 
@@ -28,6 +29,20 @@ fn open(
         })
         .unwrap()
     })
+}
+
+// Kit's locale is process-global. Keep English out of parallel Korean UI tests.
+fn isolated_locale(test: &str) -> bool {
+    if std::env::var_os("MOGU_LOCALE_TEST").is_some() {
+        return true;
+    }
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .env("MOGU_LOCALE_TEST", "1")
+        .arg(test)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    false
 }
 
 fn check_rows(window: &Window) {
@@ -91,6 +106,61 @@ fn long_connection_stays_beside_disconnect_in_small_window(cx: &mut TestAppConte
             area
         );
         assert!(leave.bounds().right() <= area.right());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn english_read_only_actions_fit_and_receive_focus(cx: &mut TestAppContext) {
+    if !isolated_locale("english_read_only_actions_fit_and_receive_focus") {
+        return;
+    }
+    let mut prefs = Preferences::default();
+    prefs.language = "en".into();
+    let (handle, view) = open(cx, prefs, false);
+    cx.simulate_window_resize(handle, size(px(640.), px(440.)));
+    cx.update_window(handle, |_, w, _| w.activate_window())
+        .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, w, cx| {
+        view.update(cx, |view, cx| {
+            let mut identity = crate::demo::identity();
+            identity.workspace.name = "Long workspace name ".repeat(16);
+            identity.viewer.name = "LongAccountName".repeat(16);
+            let epoch = view.board.begin_session();
+            view.board.attach(epoch, identity, None);
+            view.access.client = Some(Arc::new(LinearClient::offline_oauth(
+                OAuthAccess::ReadOnly,
+                |_| panic!("navigating settings should not send requests"),
+            )));
+            view.access.show_test_calendar();
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click("account", cx);
+        for (key, id) in [
+            ("shift-tab", "disconnect"),
+            ("shift-tab", "enable-edit"),
+            ("tab", "disconnect"),
+        ] {
+            w.press(key, cx);
+            w.render_frame(cx);
+            assert_eq!(w.find(id).focused(), Some(true));
+            let area = w.find("settings-scroll").bounds();
+            let account = w.find("settings-identity").bounds();
+            let edit = w.find("enable-edit");
+            let disconnect = w.find("disconnect");
+            assert_eq!(edit.label(), Some("Enable editing"));
+            assert_eq!(disconnect.label(), Some("Disconnect"));
+            assert!(account.right() <= edit.bounds().left());
+            assert!(edit.bounds().right() <= disconnect.bounds().left());
+            assert_eq!(edit.bounds().top(), disconnect.bounds().top());
+            for bounds in [account, edit.bounds(), disconnect.bounds()] {
+                assert!(bounds.size.width > px(0.));
+                assert!(bounds.left() >= area.left() && bounds.right() <= area.right());
+                assert!(bounds.top() >= area.top() && bounds.bottom() <= area.bottom());
+            }
+        }
     })
     .unwrap();
 }
@@ -166,14 +236,7 @@ fn demo_choices_preserve_calendar_and_snapshot(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn language_and_appearance_survive_restart(cx: &mut TestAppContext) {
-    // Kit's locale is process-global. Keep English out of parallel Korean UI tests.
-    if std::env::var_os("MOGU_LOCALE_TEST").is_none() {
-        let status = std::process::Command::new(std::env::current_exe().unwrap())
-            .env("MOGU_LOCALE_TEST", "1")
-            .arg("language_and_appearance_survive_restart")
-            .status()
-            .unwrap();
-        assert!(status.success());
+    if !isolated_locale("language_and_appearance_survive_restart") {
         return;
     }
     let saved = Arc::new(Mutex::new(Preferences::default()));
