@@ -1,6 +1,6 @@
 # Mogu와 Linear 연결하기
 
-[Mogu v0.0.3 공식 설치본](https://github.com/mogu-app/mogu/releases/tag/v0.0.3)에는 Linear 연결에 필요한 공개 Client ID가 포함되어 있습니다. Mogu 데스크톱 앱에서 연결하세요. 웹 데모는 가상 데이터를 사용합니다.
+[Mogu v0.0.4 공식 설치본](https://github.com/mogu-app/mogu/releases/tag/v0.0.4)에는 Linear 연결에 필요한 공개 Client ID가 포함되어 있습니다. Mogu 데스크톱 앱에서 연결하세요. 웹 데모는 가상 데이터를 사용합니다.
 
 ## 브라우저로 연결
 
@@ -13,7 +13,7 @@
 | 권한 | Mogu에서 사용하는 기능 |
 | --- | --- |
 | `read` | 계정과 워크스페이스 확인, 마감 이슈와 미지정 이슈 조회, 팀별 선택 항목 조회 |
-| `issues:create` | 새 이슈 생성, 상태 변경, 마감일 지정 및 실행 취소 |
+| `issues:create` | 새 이슈 생성, 상태 변경, 마감일 지정·이동 및 실행 취소 |
 
 [Linear의 편집 권한](https://linear.app/developers/oauth-2-0-authentication)은 일반 이슈 수정, 첨부 생성, 파일·이미지 업로드, 구독과 구독 해제도 허용합니다. Mogu는 위 표의 작업에만 편집 권한을 사용합니다. 권한을 승인하는 것만으로 이슈가 바뀌지 않습니다.
 
@@ -25,7 +25,7 @@
 
 ### 이미 조회 전용으로 연결한 경우
 
-기존 연결의 권한은 자동으로 바뀌지 않습니다. 편집하려면 **환경설정 → 편집 권한 요청**을 누르고 같은 계정과 워크스페이스에서 브라우저 승인을 마치세요. 날짜 칸의 **+**, 미지정 목록의 **편집 권한 요청**, 상세의 **상태** 옆에 표시된 이름을 눌러서도 승인을 시작할 수 있습니다. 거절하면 기존 조회는 유지됩니다. 승인 후 달력에서 원하는 작업을 다시 실행하세요.
+기존 연결의 권한은 자동으로 바뀌지 않습니다. 편집하려면 **환경설정 → 편집 권한 요청**을 누르고 같은 계정과 워크스페이스에서 브라우저 승인을 마치세요. 날짜 칸의 `+`, 미지정 목록의 **편집 권한 요청**, 상세의 **상태** 옆에 표시된 이름을 눌러서도 승인을 시작할 수 있습니다. 거절하면 기존 조회는 유지됩니다. 승인 후 달력에서 원하는 작업을 다시 실행하세요.
 
 ## 개인 키로 조회
 
@@ -38,19 +38,19 @@
 날짜를 열면 **마감일 미지정** 목록에 보관되지 않은 이슈가 표시됩니다. 달력과 같은 필터가 적용됩니다. 팀·담당자·프로젝트 필터와 별도로 제목, 이슈 번호, 프로젝트 이름을 검색할 수 있습니다.
 
 - 날짜 칸으로 이슈를 끌어 놓으면 해당 날짜가 Linear에 저장됩니다. 놓기 전에 Esc를 누르거나 달력 밖에 놓으면 취소됩니다.
-- 선택한 날짜에 바로 지정하려면 행 오른쪽의 `+` 버튼을 누르세요. 키보드로는 Tab과 방향키로 이동하고 Enter로 지정합니다.
+- 선택한 날짜에 바로 지정하려면 행 오른쪽의 `+`에 마우스를 올리고 표시되는 날짜를 눌러 주세요. 키보드로는 Tab과 방향키로 이동하고 Enter로 지정합니다.
 - 두 목록 사이의 선을 끌거나 방향키로 높이를 조절하세요. 두 번 클릭하거나 Enter를 누르면 처음 높이로 돌아갑니다.
-- **실행 취소**는 마지막으로 지정한 한 건을 미지정으로 돌립니다. 다른 사람이 이미 마감일을 변경했다면 덮어쓰지 않습니다. v0.0.3에서 이미 날짜가 있는 이슈를 옮기려면 Linear에서 수정하세요.
+- 미지정 이슈에 날짜를 지정한 직후 **실행 취소**를 누르면 다시 미지정 목록에 나타납니다. 다른 사람이 이미 마감일을 변경했다면 덮어쓰지 않습니다.
 
-### 개발 빌드에서 마감일 옮기기
+### 마감일 옮기기
 
-달력 카드나 오른쪽 날짜 목록의 이슈를 다른 날짜 칸으로 끌어 놓으세요. 클릭하면 상세가 열립니다. 이동하면 Linear에 공유된 마감일이 바뀌며, **실행 취소**를 누르면 이동 전 날짜로 돌아갑니다. 같은 날에 놓거나 달력 밖에 놓거나 Esc를 누르면 저장하지 않습니다.
+달력 카드나 오른쪽 날짜 목록의 이슈를 다른 날짜 칸으로 끌어 놓으세요. 클릭하면 상세가 열립니다. 이동하면 Linear에 공유된 마감일이 바뀌며, **실행 취소**를 누르면 이동 전 날짜로 돌아갑니다. 같은 날이나 달력 밖에 놓으면 저장하지 않습니다. 드래그 중 Esc를 눌러도 취소할 수 있습니다.
 
 ## 별도 OAuth 앱을 사용하는 경우
 
 기기에 저장한 Client ID가 있으면 설치본의 기본값보다 먼저 사용합니다. **Client ID 설정**이 보이면 워크스페이스 관리자에게 Mogu용 OAuth 앱의 공개 **Client ID**를 받아 입력하세요. 앱 비밀값이나 개인 키는 Client ID 입력란에 넣지 마세요.
 
-v0.0.3은 영문자와 숫자로 구성된 1~24자의 ID 또는 32자리 16진수 ID를 지원합니다. `secret`이 포함된 값은 대소문자와 관계없이 거부합니다. ID 전체를 입력하세요. 이전 v0.0.2 설치본은 기본 ID가 없고 최대 24자만 지원하며, 조회를 먼저 승인한 뒤 편집이 필요할 때 추가로 승인합니다.
+v0.0.4는 영문자와 숫자로 구성된 1~24자의 ID 또는 32자리 16진수 ID를 지원합니다. `secret`이 포함된 값은 대소문자와 관계없이 거부합니다. ID 전체를 입력하세요. 이전 v0.0.2 설치본은 기본 ID가 없고 최대 24자만 지원하며, 조회를 먼저 승인한 뒤 편집이 필요할 때 추가로 승인합니다.
 
 ### 관리자가 앱을 처음 등록할 때
 
@@ -73,10 +73,10 @@ v0.0.3은 영문자와 숫자로 구성된 1~24자의 ID 또는 32자리 16진�
 
 ## English
 
-The official **Mogu v0.0.3** installers include a public OAuth Client ID. Select **Connect Linear** to approve viewing and editing together (`read,issues:create`). This applies to both your first connection and **Add workspace**. Expand **Permissions** to review the scope. If you cancel or decline, Mogu won’t retry with read access alone. For a read-only connection, select **Advanced → Personal key** on the first screen. Mogu never writes with a personal key.
+The official **Mogu v0.0.4** installers include a public OAuth Client ID. Select **Connect Linear** to approve viewing and editing together (`read,issues:create`). This applies to both your first connection and **Add workspace**. Expand **Permissions** to review the scope. If you cancel or decline, Mogu won’t retry with read access alone. For a read-only connection, select **Advanced → Personal key** on the first screen. Mogu never writes with a personal key.
 
 Existing read-only connections keep their permissions. To edit, select **Settings → Enable editing** and approve access in your browser for the same account and workspace. If you decline, you can still view your calendar. After approval, repeat the action in the calendar.
 
-Linear's `issues:create` scope also permits general issue updates, attachments, uploads and subscription changes. Mogu uses write access only to create issues, change status, assign due dates and undo the last assignment. Open a day to search issues without a due date, then drag an issue onto the calendar or use its date button. If a save is unconfirmed, refresh before trying again. Disconnect in Settings and check Linear if you also need to revoke the grant or delete the personal key.
+Linear's `issues:create` scope also permits general issue updates, attachments, uploads and subscription changes. Mogu uses write access only to create issues, change status, set or move due dates, and undo the last due date change. Drag an issue from the calendar or day list to a new date. To schedule an issue without a due date, drag it onto the calendar or select a day and press the date button marked `+` next to the issue. If a save is unconfirmed, refresh before trying again. Disconnect in Settings and check Linear if you also need to revoke the grant or delete the personal key.
 
-If you see **Set up Client ID**, enter your workspace's full public OAuth app ID. A saved ID takes precedence over the default. Version 0.0.3 supports 32-digit hexadecimal IDs as well as alphanumeric IDs up to 24 characters long. IDs containing `secret` in any letter case are rejected. Register the exact loopback redirect URI above for an authorization code flow with PKCE. Keep secrets out of the ID field.
+If you see **Set up Client ID**, enter your workspace's full public OAuth app ID. A saved ID takes precedence over the default. Version 0.0.4 supports 32-digit hexadecimal IDs as well as alphanumeric IDs up to 24 characters long. IDs containing `secret` in any letter case are rejected. Register the exact loopback redirect URI above for an authorization code flow with PKCE. Keep secrets out of the ID field.

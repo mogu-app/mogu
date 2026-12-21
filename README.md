@@ -12,9 +12,9 @@
 
 <p align="center">
   <a href="https://mogu-one.vercel.app/">웹 데모</a>
-  · <a href="https://github.com/mogu-app/mogu/releases/download/v0.0.3/Mogu-0.0.3-macos-arm64.dmg">macOS 다운로드 (Apple Silicon)</a>
-  · <a href="https://github.com/mogu-app/mogu/releases/download/v0.0.3/Mogu-0.0.3-windows-x64.msi">Windows 다운로드 (x64)</a>
-  · <a href="https://github.com/mogu-app/mogu/releases/tag/v0.0.3">Mogu v0.0.3 릴리즈 노트</a>
+  · <a href="https://github.com/mogu-app/mogu/releases/download/v0.0.4/Mogu-0.0.4-macos-arm64.dmg">macOS 다운로드 (Apple Silicon)</a>
+  · <a href="https://github.com/mogu-app/mogu/releases/download/v0.0.4/Mogu-0.0.4-windows-x64.msi">Windows 다운로드 (x64)</a>
+  · <a href="https://github.com/mogu-app/mogu/releases/tag/v0.0.4">Mogu v0.0.4 릴리즈 노트</a>
 </p>
 
 <picture>
@@ -22,15 +22,15 @@
   <img src="docs/images/month-light.png" alt="Mogu 월간 달력 예시. 12월 24일에 마감되는 이슈 네 건 중 두 건과 나머지 두 건을 여는 더 보기 버튼이 보입니다." width="100%">
 </picture>
 
-## Mogu v0.0.3 설치하기
+## Mogu v0.0.4 설치하기
 
 | 운영체제 | 설치 방법 | SHA-256 |
 | --- | --- | --- |
-| macOS · Apple Silicon | DMG를 열고 **Mogu**를 **응용 프로그램** 폴더로 옮깁니다. | [DMG 체크섬](https://github.com/mogu-app/mogu/releases/download/v0.0.3/Mogu-0.0.3-macos-arm64.dmg.sha256) |
-| Windows · x64 | MSI를 실행해 설치한 뒤 시작 메뉴에서 **Mogu**를 엽니다. | [MSI 체크섬](https://github.com/mogu-app/mogu/releases/download/v0.0.3/Mogu-0.0.3-windows-x64.msi.sha256) |
+| macOS · Apple Silicon | DMG를 열고 **Mogu**를 **응용 프로그램** 폴더로 옮깁니다. | [DMG 체크섬](https://github.com/mogu-app/mogu/releases/download/v0.0.4/Mogu-0.0.4-macos-arm64.dmg.sha256) |
+| Windows · x64 | MSI를 실행해 설치한 뒤 시작 메뉴에서 **Mogu**를 엽니다. | [MSI 체크섬](https://github.com/mogu-app/mogu/releases/download/v0.0.4/Mogu-0.0.4-windows-x64.msi.sha256) |
 
 > [!NOTE]
-> Mogu v0.0.3은 GitHub 사전 릴리즈입니다. macOS 앱은 Apple 공증을 받지 않았고 Windows 설치 파일에는 배포자 서명이 없어 실행 시 보안 경고가 나타날 수 있습니다.
+> Mogu v0.0.4는 알파 버전입니다. macOS 앱은 Apple 공증을 받지 않았고 Windows 설치 파일에는 배포자 서명이 없어 실행 시 보안 경고가 나타날 수 있습니다.
 
 ## Linear 연결하기
 
@@ -46,12 +46,12 @@
 
 - **월 이동**은 이전·다음 버튼이나 마우스 휠, 트랙패드로 할 수 있습니다.
 - 처음에는 **내 이슈**가 보입니다. **전체 이슈**로 담당자 제한을 풀거나 **필터**에서 팀·담당자·프로젝트를 조합하세요. 필터는 워크스페이스와 사용자별로 기억합니다.
-- 날짜를 누르면 오른쪽에 그날의 이슈와 **마감일 미지정** 목록이 열립니다. 패널 왼쪽 경계를 끌어 너비를 바꿔도 일요일부터 토요일까지 모두 보입니다.
-- 미지정 이슈를 날짜 칸에 끌어 놓으면 마감일이 Linear에 저장됩니다. 목록의 `+` 버튼을 누르면 선택한 날짜로 지정됩니다. **실행 취소**로 마지막 한 건을 미지정으로 돌릴 수 있습니다.
-- **새 이슈**는 날짜 칸이나 날짜 패널의 **+** 버튼을 눌러 팀과 제목을 입력하고 **Linear에 만들기**로 저장하세요. **세부 정보**에서 설명과 프로젝트도 추가할 수 있습니다.
-- 이슈 앞의 점은 팀에서 설정한 상태 색입니다. 상세의 **상태** 옆에서 현재 상태 이름을 누르면 다른 상태를 선택할 수 있습니다. v0.0.3에서 마감일을 옮기려면 **Linear에서 열기**를 이용하세요.
-- **개발 빌드**에서는 달력 카드나 오른쪽 날짜 목록의 이슈를 다른 날짜 칸으로 끌어 놓으면 Linear의 공유 마감일이 바뀝니다. **실행 취소**를 누르면 직전 마감일로 돌아갑니다.
-- **환경설정**에서 한국어와 영어, 테마와 강조색을 바꾸거나 현재 연결을 해제할 수 있습니다.
+- 날짜를 누르면 오른쪽에 그날의 이슈와 **마감일 미지정** 목록이 열립니다. 오른쪽 위 패널 버튼으로 오늘의 목록을 바로 열 수 있습니다. 패널 왼쪽 경계를 끌어 너비를 바꿔도 일요일부터 토요일까지 모두 보입니다.
+- 미지정 이슈를 날짜 칸에 끌어 놓으면 마감일이 Linear에 저장됩니다. 목록의 `+` 위에 마우스를 올리면 선택한 날짜가 표시됩니다. 이 버튼을 눌러도 마감일을 지정할 수 있습니다. **실행 취소**로 마지막 한 건을 미지정으로 돌릴 수 있습니다.
+- **새 이슈**는 날짜 칸이나 날짜 패널의 `+` 버튼을 눌러 팀과 제목을 입력하고 **Linear에 만들기**로 저장하세요. **세부 정보**에서 설명과 프로젝트도 추가할 수 있습니다.
+- 이슈 앞의 점은 팀에서 설정한 상태 색입니다. 상세의 **상태** 옆에서 현재 상태 이름을 누르면 다른 상태를 선택할 수 있습니다.
+- 달력 카드나 오른쪽 날짜 목록의 이슈를 다른 날짜 칸으로 끌어 놓으면 Linear의 공유 마감일이 바뀝니다. **실행 취소**를 누르면 직전 마감일로 돌아갑니다.
+- 왼쪽 위 Mogu 로고를 누르면 **환경설정**이 열립니다. 언어와 테마를 바꾸고, 색상 선택기나 HEX 코드로 강조색을 지정하고, Linear 연결을 관리할 수 있습니다.
 
 달력에는 완료·취소 여부와 관계없이 마감일이 있는 이슈를 표시합니다. 보관된 이슈는 제외합니다.
 
