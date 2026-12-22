@@ -12,9 +12,9 @@
 
 <p align="center">
   <a href="https://mogu-one.vercel.app/">웹 데모</a>
-  · <a href="https://github.com/mogu-app/mogu/releases/download/v0.0.4/Mogu-0.0.4-macos-arm64.dmg">macOS 다운로드 (Apple Silicon)</a>
-  · <a href="https://github.com/mogu-app/mogu/releases/download/v0.0.4/Mogu-0.0.4-windows-x64.msi">Windows 다운로드 (x64)</a>
-  · <a href="https://github.com/mogu-app/mogu/releases/tag/v0.0.4">Mogu v0.0.4 릴리즈 노트</a>
+  · <a href="https://github.com/mogu-app/mogu/releases/download/v0.0.5/Mogu-0.0.5-macos-arm64.dmg">macOS 다운로드 (Apple Silicon)</a>
+  · <a href="https://github.com/mogu-app/mogu/releases/download/v0.0.5/Mogu-0.0.5-windows-x64.msi">Windows 다운로드 (x64)</a>
+  · <a href="https://github.com/mogu-app/mogu/releases/tag/v0.0.5">Mogu v0.0.5 릴리즈 노트</a>
 </p>
 
 <picture>
@@ -22,15 +22,19 @@
   <img src="docs/images/month-light.png" alt="Mogu 월간 달력 예시. 12월 24일에 마감되는 이슈 네 건 중 두 건과 나머지 두 건을 여는 더 보기 버튼이 보입니다." width="100%">
 </picture>
 
-## Mogu v0.0.4 설치하기
+## Mogu v0.0.5 설치하기
 
 | 운영체제 | 설치 방법 | SHA-256 |
 | --- | --- | --- |
-| macOS · Apple Silicon | DMG를 열고 **Mogu**를 **응용 프로그램** 폴더로 옮깁니다. | [DMG 체크섬](https://github.com/mogu-app/mogu/releases/download/v0.0.4/Mogu-0.0.4-macos-arm64.dmg.sha256) |
-| Windows · x64 | MSI를 실행해 설치한 뒤 시작 메뉴에서 **Mogu**를 엽니다. | [MSI 체크섬](https://github.com/mogu-app/mogu/releases/download/v0.0.4/Mogu-0.0.4-windows-x64.msi.sha256) |
+| macOS · Apple Silicon | DMG를 열고 **Mogu**를 **응용 프로그램** 폴더로 옮깁니다. | [DMG 체크섬](https://github.com/mogu-app/mogu/releases/download/v0.0.5/Mogu-0.0.5-macos-arm64.dmg.sha256) |
+| Windows · x64 | MSI를 실행해 설치한 뒤 시작 메뉴에서 **Mogu**를 엽니다. | [MSI 체크섬](https://github.com/mogu-app/mogu/releases/download/v0.0.5/Mogu-0.0.5-windows-x64.msi.sha256) |
 
 > [!NOTE]
-> Mogu v0.0.4는 알파 버전입니다. macOS 앱은 Apple 공증을 받지 않았고 Windows 설치 파일에는 배포자 서명이 없어 실행 시 보안 경고가 나타날 수 있습니다.
+> Mogu v0.0.5는 알파 버전입니다. macOS 앱은 Apple 공증을 받지 않았고 Windows 설치 파일에는 배포자 서명이 없어 실행 시 보안 경고가 나타날 수 있습니다.
+
+## 업데이트하기
+
+v0.0.4 이하를 사용 중이라면 위 설치 파일로 한 번 업데이트하세요. v0.0.5부터는 앱을 열면 새 버전을 확인하고 자동으로 내려받습니다. 준비가 끝나면 **업데이트 및 재시작**을 누르세요. 직접 확인하려면 왼쪽 위 Mogu 로고를 눌러 **환경설정 → 업데이트 확인**을 선택하세요.
 
 ## Linear 연결하기
 
