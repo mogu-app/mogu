@@ -19,6 +19,8 @@
   · <a href="https://github.com/mogu-app/mogu/releases/tag/v0.0.5">v0.0.5 release notes</a>
 </p>
 
+> **v0.0.5 alpha** · The macOS app is not notarized and the Windows installer has no publisher signature. If your work device blocks installation, contact your administrator.
+
 <a href="https://mogu-one.vercel.app/?lang=en#demo">
   <picture>
     <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="docs/images/month-dark-en.png">
@@ -38,8 +40,6 @@
 - **macOS (Apple Silicon)** [(Download)](https://github.com/mogu-app/mogu/releases/download/v0.0.5/Mogu-0.0.5-macos-arm64.dmg) — Open the DMG and drag Mogu to **Applications**.
 - **Windows (x64)** [(Download)](https://github.com/mogu-app/mogu/releases/download/v0.0.5/Mogu-0.0.5-windows-x64.msi) — Run the MSI and open Mogu from the **Start** menu.
 
-> **v0.0.5 is an alpha release.** The macOS app is not notarized by Apple, and the Windows installer has no publisher signature. Your system may display a warning or block installation.
-
 ## Connect Linear
 
 1. Open Mogu and select **Connect Linear**.
@@ -49,7 +49,7 @@
 ## Explore the calendar
 
 - **Change months** with your mouse wheel, trackpad or the arrows next to the month.
-- **See a day’s issues** by selecting a date. Drag the left edge of the side panel to resize it. The panel button in the upper right opens today’s list.
+- **See a day’s issues** by selecting a date. Drag the left edge of the side panel to resize it. Use the top-right button to close the panel. Reopen it to see today’s issues.
 - **Filter** by team, assignee and project. Mogu remembers your filters for each account and workspace.
 
 The calendar includes completed and canceled issues with due dates. Archived issues stay hidden.
@@ -69,11 +69,13 @@ The calendar includes completed and canceled issues with due dates. Archived iss
 - **Workspaces** — Select the workspace name above the calendar to switch workspaces or add another one.
 - **Access** — For an existing read-only connection, choose **Settings → Enable editing** to request edit access. For read-only access with a personal API key, choose **Advanced → Personal key** on the connection screen.
 
-Mogu stores credentials in macOS Keychain or Windows Credential Manager. See [Linear permissions and how to disconnect](docs/LINEAR.md) (Korean).
+Mogu stores credentials in macOS Keychain or Windows Credential Manager. See [Linear permissions and how to disconnect](docs/LINEAR.md#english).
 
 ## Updates
 
-If you use v0.0.4 or earlier, install v0.0.5 manually once. Starting with v0.0.5, Mogu checks for updates on launch and downloads them automatically. Select **Restart to update** when the download is ready.
+If you use v0.0.4 or earlier, install v0.0.5 manually once. To enable updates, run Mogu from **Applications** on macOS or from the default MSI installation folder on Windows.
+
+Starting with v0.0.5, Mogu checks for updates on launch and downloads them automatically. Select **Restart to update** when the download is ready.
 
 To check manually, select the Mogu logo in the upper left and choose **Settings → Check for updates**.
 
