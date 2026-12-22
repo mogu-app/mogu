@@ -1,4 +1,4 @@
-<p align="center"><a href="README.md"><strong>Read in English</strong></a> · 한국어</p>
+<p align="center"><strong>한국어</strong> | <a href="README.md">English</a></p>
 
 <h1 align="center">
   <picture>
