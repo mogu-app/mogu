@@ -569,6 +569,9 @@ impl MonthView {
                 )
             })
             .child(links)
+            .when(form && !advanced && !personal, |s| {
+                s.children(self.update_shortcut(colors, cx))
+            })
             .when(
                 form && (self.local.prefs.workspace_slots.len() > 1
                     || self.local.prefs.pending_slot.is_some()),

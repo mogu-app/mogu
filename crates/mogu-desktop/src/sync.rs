@@ -137,13 +137,15 @@ impl MonthView {
             return;
         };
         let revision = self.local.revision;
+        let hold = self.updates.defer_restart();
         cx.spawn(async move |view, cx| {
             let success = result.await.unwrap_or(false);
+            drop(hold);
             let _ = view.update(cx, |view, cx| {
                 if revision == view.local.revision {
                     view.local.warning = !success;
-                    cx.notify();
                 }
+                cx.notify();
             });
         })
         .detach();

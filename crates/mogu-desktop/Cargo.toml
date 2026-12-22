@@ -10,6 +10,8 @@ path = "src/main.rs"
 
 [dependencies]
 gpui-kit.workspace = true
+gpui-updater = { package = "gpui-updater-pre", version = "=0.4.4" }
+ureq = { version = "3.6", default-features = false, features = ["rustls", "json"] }
 mogu-calendar.workspace = true
 mogu-core.workspace = true
 mogu-linear.workspace = true

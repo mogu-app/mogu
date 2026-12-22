@@ -238,8 +238,10 @@ impl MonthView {
         draft.request = Arc::new(());
         let request = draft.request.clone();
         let pending = cx.background_spawn(async move { work(&client) });
+        let hold = self.updates.defer_restart();
         cx.spawn_in(window, async move |view, cx| {
             let result = pending.await;
+            drop(hold);
             let _ = view.update_in(cx, |view, window, cx| {
                 view.sync_composer();
                 if view.board.epoch() == epoch

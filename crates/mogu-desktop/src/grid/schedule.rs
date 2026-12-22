@@ -334,9 +334,12 @@ impl MonthView {
                 Change::Clear(row) => client.clear_due_date(&row).map(Saved::Cleared),
             }
         });
+        let hold = self.updates.defer_restart();
         cx.spawn_in(window, async move |view, cx| {
             let result = pending.await;
+            drop(hold);
             let _ = view.update_in(cx, |view, window, cx| {
+                cx.notify();
                 if view.board.epoch() == epoch
                     && view.schedule.epoch == epoch
                     && view
