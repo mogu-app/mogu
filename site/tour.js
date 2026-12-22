@@ -85,7 +85,9 @@
   function play(requested = false) {
     const row = prepare();
     if (requested && demo.getBoundingClientRect().bottom > innerHeight) {
-      demo.scrollIntoView({block: "start", behavior: "instant"});
+      // On phones the list stacks below the grid. Keep the active action in view.
+      const align = part === 3 || innerWidth >= 680 ? "start" : "end";
+      demo.scrollIntoView({block: align, behavior: "instant"});
     }
     film.hidden = false;
     const targetDay = part ? 18 : 16;
@@ -111,10 +113,13 @@
       after(1060, () => {
         tap(pick);
         item.classList.add("lifting");
-        card.replaceChildren(dot(row), element("small", row.id), element("span", row.title[lang]));
+        previewDrag(card, row, null);
         card.hidden = false;
       });
-      after(2080, () => cell.classList.add("target"));
+      after(2080, () => {
+        cell.classList.add("target");
+        previewDrag(card, row, targetDay);
+      });
       after(2670, () => {
         card.hidden = true;
         tap(destination);
@@ -158,10 +163,7 @@
       if (elapsed >= 3460) return stop();
       if (part < 2 && elapsed > 1060) {
         position = moveTo(pick, destination, 1300, 1150, 40);
-        if (!card.hidden) {
-          const left = Math.max(6, Math.min(position[0] - card.offsetWidth / 2, film.clientWidth - card.offsetWidth - 6));
-          card.style.transform = "translate(" + left + "px," + (position[1] - card.offsetHeight - 9) + "px)";
-        }
+        if (!card.hidden) positionDrag(card, ...position, film.clientWidth);
       } else if (option && !popup.hidden) {
         position = moveTo(field, point(option), 2120, 510);
       } else if (field && !option) {
