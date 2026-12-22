@@ -1,0 +1,70 @@
+html:has(#composer[open]) { overflow: hidden; }
+#composer {
+  position: fixed; inset: auto; margin: 0; padding: 12px 18px;
+  border: 1px solid var(--line); border-radius: 14px; color: var(--ink); background: white;
+  font-size: 14px; box-shadow: 0 12px 40px #1313131f, 0 3px 8px #1313130a;
+  container-type: inline-size; overscroll-behavior: contain; max-height: 100%;
+}
+#composer::backdrop { background: transparent; }
+#composer.expanded { border-radius: 0; }
+.compose-form { display: flex; flex-direction: column; height: 100%; }
+.compose-head, .compose-head span, .compose-date, .compose-date span, .compose-actions,
+.compose-fields label > span:last-of-type, .compose-fields { display: flex; align-items: center; }
+.compose-head { flex: none; gap: 14px; }
+.compose-head strong { white-space: nowrap; }
+.compose-head span, .compose-date span { gap: 7px; }
+.expanded .compose-head span { margin-left: auto; color: var(--gray); }
+#composer button { padding: 0 8px; height: 36px; gap: 6px; font-weight: 550; border-radius: 8px; }
+#composer #compose-close { margin-left: auto; }
+#composer.expanded #compose-close { margin-left: 0; }
+#composer svg { width: 16px; height: 16px; }
+.compose-body { min-height: 90px; overflow-y: auto; padding-block: 10px; display: grid; gap: 12px; flex: 1; align-content: start; }
+#composer input, #composer textarea { width: 100%; outline: none; border: 0; padding: 0; margin: 0; color: inherit; background: none; }
+#composer :is(input, textarea):focus-visible { box-shadow: inset 0 -1px var(--gray); }
+#composer input { min-height: 38px; font-size: 20px; font-weight: bold; }
+#composer textarea { height: 92px; resize: none; font: inherit; }
+#composer :is(input, textarea)::placeholder { color: var(--gray); opacity: .8; }
+.compose-fields { gap: 6px; align-items: start; }
+.compose-fields label { min-width: 0; flex: 1; }
+.compose-fields label > span:last-of-type { position: relative; min-width: 0; gap: 5px; }
+.compose-fields select {
+  appearance: none; height: 38px; width: 100%; border-radius: 8px; padding: 0 23px 0 25px;
+  font-size: 13px; text-overflow: ellipsis;
+}
+.compose-fields svg { pointer-events: none; }
+.compose-fields label svg { position: absolute; left: 5px; }
+.compose-fields label svg:last-child { left: auto; right: 4px; }
+.compose-fields label:has(:disabled) { color: var(--gray); }
+.compose-fields select:hover:enabled { background: #f5f5f3; }
+.compose-fields small { display: block; color: var(--gray); padding-left: 5px; }
+.compose-error { color: #a43d32; font-size: 13px; }
+.compose-actions { gap: 10px; flex: none; padding-top: 10px; border-top: 1px solid var(--line); }
+#composer :is(#compose-submit, #compose-keep) {
+  background: #ffd84d; color: #161616; border: 1px solid #886700; padding-inline: 12px;
+}
+#composer #compose-submit { margin-left: auto; }
+#composer button:disabled { opacity: .55; }
+.compose-confirm { padding-top: 16px; }
+.compose-confirm .compose-actions { margin-top: 16px; border: 0; }
+
+#composer:not(.expanded) :is(textarea, .compose-fields label:last-child, .compose-fields label > span:first-child),
+#composer.expanded #compose-details { display: none; }
+.expanded .compose-fields { display: grid; border-top: 1px solid var(--line); padding-top: 12px; }
+.expanded .compose-fields label, .compose-date {
+  display: grid; grid-template-columns: 94px 1fr; align-items: center; width: 100%; min-height: 38px;
+}
+.expanded .compose-fields small { grid-column: 2; }
+.expanded .compose-fields label > span:first-child, .compose-date span:first-child { color: var(--gray); }
+.compose-date span:last-child { padding-left: 5px; }
+@container (max-width: 350px) {
+  .compose-head { gap: 6px; }
+  .compose-head span { font-size: 12px; }
+  .compose-fields { display: grid; gap: 0; }
+  .compose-fields label { width: 100%; }
+  .compose-actions { gap: 2px; }
+  #composer button { font-size: 13px; }
+  .expanded .compose-fields label, .compose-date { grid-template-columns: 76px 1fr; }
+}
+#composer.compact .compose-body { gap: 4px; padding-block: 2px; }
+#composer.compact .compose-fields { gap: 0; padding-top: 2px; }
+#composer.compact textarea { height: 46px; }

@@ -1,6 +1,6 @@
 # Mogu와 Linear 연결하기
 
-[Mogu v0.0.5 공식 설치본](https://github.com/mogu-app/mogu/releases/tag/v0.0.5)에는 Linear 연결에 필요한 공개 Client ID가 포함되어 있습니다. Mogu 데스크톱 앱에서 연결하세요. 웹 데모는 가상 데이터를 사용합니다.
+[Mogu v0.0.6 공식 설치본](https://github.com/mogu-app/mogu/releases/tag/v0.0.6)에는 Linear 연결에 필요한 공개 Client ID가 포함되어 있습니다. Mogu 데스크톱 앱에서 연결하세요. 웹 데모는 가상 데이터를 사용합니다.
 
 ## 브라우저로 연결
 
@@ -50,7 +50,7 @@
 
 기기에 저장한 Client ID가 있으면 설치본의 기본값보다 먼저 사용합니다. **Client ID 설정**이 보이면 워크스페이스 관리자에게 Mogu용 OAuth 앱의 공개 **Client ID**를 받아 입력하세요. 앱 비밀값이나 개인 키는 Client ID 입력란에 넣지 마세요.
 
-v0.0.5는 영문자와 숫자로 구성된 1~24자의 ID 또는 32자리 16진수 ID를 지원합니다. `secret`이 포함된 값은 대소문자와 관계없이 거부합니다. ID 전체를 입력하세요. 이전 v0.0.2 설치본은 기본 ID가 없고 최대 24자만 지원하며, 조회를 먼저 승인한 뒤 편집이 필요할 때 추가로 승인합니다.
+v0.0.6은 영문자와 숫자로 구성된 1~24자의 ID 또는 32자리 16진수 ID를 지원합니다. `secret`이 포함된 값은 대소문자와 관계없이 거부합니다. ID 전체를 입력하세요. 이전 v0.0.2 설치본은 기본 ID가 없고 최대 24자만 지원하며, 조회를 먼저 승인한 뒤 편집이 필요할 때 추가로 승인합니다.
 
 ### 관리자가 앱을 처음 등록할 때
 
@@ -73,10 +73,10 @@ v0.0.5는 영문자와 숫자로 구성된 1~24자의 ID 또는 32자리 16진�
 
 ## English
 
-The official **Mogu v0.0.5** installers include a public OAuth Client ID. Select **Connect Linear** to approve viewing and editing together (`read,issues:create`). This applies to both your first connection and **Add workspace**. Expand **Permissions** to review the scope. If you cancel or decline, Mogu won’t retry with read access alone. For a read-only connection, select **Advanced → Personal key** on the first screen. Mogu never writes with a personal key.
+The official **Mogu v0.0.6** installers include a public OAuth Client ID. Select **Connect Linear** to approve viewing and editing together (`read,issues:create`). This applies to both your first connection and **Add workspace**. Expand **Permissions** to review the scope. If you cancel or decline, Mogu won’t retry with read access alone. For a read-only connection, select **Advanced → Personal key** on the first screen. Mogu never writes with a personal key.
 
 Existing read-only connections keep their permissions. To edit, select **Settings → Enable editing** and approve access in your browser for the same account and workspace. If you decline, you can still view your calendar. After approval, repeat the action in the calendar.
 
 Linear's `issues:create` scope also permits general issue updates, attachments, uploads and subscription changes. Mogu uses write access only to create issues, change status, set or move due dates, and undo the last due date change. Drag an issue from the calendar or day list to a new date. To schedule an issue without a due date, drag it onto the calendar or select a day and press the date button marked `+` next to the issue. If a save is unconfirmed, refresh before trying again. Disconnect in Settings and check Linear if you also need to revoke the grant or delete the personal key.
 
-If you see **Set up Client ID**, enter your workspace's full public OAuth app ID. A saved ID takes precedence over the default. Version 0.0.5 supports 32-digit hexadecimal IDs as well as alphanumeric IDs up to 24 characters long. IDs containing `secret` in any letter case are rejected. Register the exact loopback redirect URI above for an authorization code flow with PKCE. Keep secrets out of the ID field.
+If you see **Set up Client ID**, enter your workspace's full public OAuth app ID. A saved ID takes precedence over the default. Version 0.0.6 supports 32-digit hexadecimal IDs as well as alphanumeric IDs up to 24 characters long. IDs containing `secret` in any letter case are rejected. Register the exact loopback redirect URI above for an authorization code flow with PKCE. Keep secrets out of the ID field.

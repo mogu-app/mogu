@@ -1,10 +1,49 @@
-"""Exercise Vercel's ignore command in a temporary Git history."""
+"""Check localized README previews and Vercel deployment rules."""
+from html.parser import HTMLParser
 import json
 import os
 from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+
+
+class ReadmeLinks(HTMLParser):
+    def __init__(self, path):
+        super().__init__()
+        self.links, self.gifs, self.stills = set(), set(), {}
+        self.feed(path.read_text(encoding="utf-8"))
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if tag == "a" and "href" in attrs:
+            self.links.add(attrs["href"])
+        elif tag == "img" and attrs.get("src", "").endswith(".gif"):
+            self.gifs.add(attrs["src"])
+        elif tag == "source" and "prefers-reduced-motion: reduce" in attrs.get("media", ""):
+            theme = "dark" if "prefers-color-scheme: dark" in attrs["media"] else "light"
+            self.stills[theme] = attrs["srcset"]
+
+
+class ReadmeTests(unittest.TestCase):
+    def test_localized_previews(self):
+        root = Path(__file__).resolve().parents[1]
+        for lang, name, other, gif, suffix in (
+            ("en", "README.md", "README.ko.md", "schedule.gif", "-en"),
+            ("ko", "README.ko.md", "README.md", "schedule-ko.gif", ""),
+        ):
+            with self.subTest(readme=name):
+                page = ReadmeLinks(root / name)
+                self.assertIn(other, page.links)
+                demos = {url for url in page.links if url.endswith("#demo")}
+                self.assertEqual(demos, {f"https://mogu-one.vercel.app/?lang={lang}#demo"})
+                self.assertEqual(page.gifs, {f"docs/images/{gif}"})
+                for theme in ("light", "dark"):
+                    image = f"docs/images/month-{theme}{suffix}.png"
+                    self.assertEqual(page.stills.get(theme), image)
+                    self.assertIn(image, page.links)
+                for image in page.gifs.union(page.stills.values()):
+                    self.assertTrue((root / image).is_file(), image)
 
 
 @unittest.skipUnless(os.name == "posix", "Vercel runs the ignore command in a POSIX shell")
