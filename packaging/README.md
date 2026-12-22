@@ -10,14 +10,14 @@
 
 [Release alpha](../.github/workflows/main-release.yml)는 `main`에 릴리즈 PR을 스쿼시 병합할 때마다 푸시된 커밋을 대상으로 실행된다. 정규 출시와 핫픽스에 같은 절차를 적용한다. 버전은 병합 전에 올린다. [개발과 출시](../docs/WORKFLOW.md)에서 브랜치와 PR 규칙을 확인한다.
 
-1. 두 OS의 Rust CI가 성공하면 **Package alpha**에서 공개키를 확인하고 같은 키를 두 OS의 컴파일과 게시 단계에 전달한다. 새 러너에서 설치와 실행을 검증한다.
+1. 릴리즈 PR에서 두 OS의 Rust CI를 통과하고 병합하면 **Package alpha**가 바로 시작된다. 공개키를 확인하고 같은 키를 두 OS의 컴파일과 게시 단계에 전달한다. 새 러너에서 설치와 실행을 검증한다.
 2. 게시 작업에서만 저장소 쓰기 권한을 사용한다. 검증된 DMG·MSI와 각각의 SHA-256 파일을 받고 이름, 파일 수와 체크섬을 다시 대조한다. 서명 단계만 개인 키를 받아 두 설치본에 `.minisig`를 추가한다.
 3. 게시 단계는 공개키로 서명과 신뢰된 주석 `version:X.Y.Z`를 검증한다. 파일 손상·키 불일치·서명 누락은 태그 생성 전에 중단한다. 기존 릴리즈와 초안을 확인하고 푸시된 SHA에 새 버전 태그를 만든 뒤 GitHub 사전 릴리즈로 게시한다.
 4. 게시 후 [GitHub 릴리즈 API](https://docs.github.com/en/rest/releases/releases#get-a-release-by-tag-name)에서 여섯 파일의 이름, 업로드 상태와 SHA-256을 다시 대조한다. 앱이 설치본의 SHA-256을 확인할 때 쓰는 값은 API의 `digest`다. 완료 후 태그가 가리키는 커밋을 확인한다. 각 설치본의 서명에 포함된 버전이 태그와 일치하는지 확인한다. 게시가 실패하면 먼저 실행 로그, 해당 태그와 초안 유무를 확인한다. 태그와 초안이 모두 없으면 원래 **Release alpha** 실행을 다시 시도한다. 태그가 생겼거나 초안이 남았다면 자동 재시도는 중단된다. 같은 SHA의 검증된 산출물을 확인한 뒤 해당 버전의 게시를 수동으로 마무리한다. 다른 커밋의 태그나 기존 릴리즈는 변경하지 않는다.
 
 ## 수동 설치 검사
 
-1. `tools/smoke.py`와 앱의 `--smoke-test` 지원(#23)을 통합하고 main의 Rust CI 결과를 확인한다. 루트 Cargo.toml의 `workspace.package.version`은 데스크톱이 상속한다. MSI가 구분할 수 있도록 게시할 때마다 세 숫자 중 하나를 올린다(최대 255.255.65535).
+1. 해당 릴리즈 PR에서 두 OS의 Rust CI 결과를 확인한다. 루트 Cargo.toml의 `workspace.package.version`은 데스크톱이 상속한다. MSI가 구분할 수 있도록 게시할 때마다 세 숫자 중 하나를 올린다(최대 255.255.65535).
 2. GitHub Actions → **Package alpha** → **Run workflow**에서 main을 고르고 해당 커밋의 소문자 40자리 SHA를 입력한다. [수동 실행 이벤트](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_dispatch)의 ref와 SHA가 일치해야 빌드를 시작한다. 빌드 중 main이 바뀌어도 checkout은 실행 시점의 커밋을 사용한다.
 3. 두 빌드와 두 새 러너의 설치 검사가 모두 통과한 실행에서만 `verified-<sha>`를 받는다(3일). `transfer-*`는 빌드에서 검증 러너로 보내는 임시 파일이다(1일). 중간 파일 만료 시 전체를 다시 실행한다. 컴파일 캐시, 계정, 설정, 로그와 서명 키는 전달하지 않는다.
 4. 압축을 풀고 macOS에서 `shasum -a 256 -c *.sha256`으로 두 파일을 대조한다. Windows에서는 `Get-FileHash -Algorithm SHA256 *.msi,*.dmg` 결과를 각 파일의 `.sha256`과 대조한다. 수동으로 실행한 **Package alpha**는 업데이트 서명, 태그와 릴리즈를 만들지 않는다. 수동 빌드에서만 공개키를 생략할 수 있고 이 경우 자동 업데이트가 비활성화된다.

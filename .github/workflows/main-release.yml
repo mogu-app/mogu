@@ -8,12 +8,8 @@ permissions:
   contents: read
 
 jobs:
-  check:
-    if: github.event.after == github.sha
-    uses: ./.github/workflows/ci.yml
-
   package:
-    needs: check
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.after == github.sha
     uses: ./.github/workflows/package.yml
     with:
       sha: ${{ github.sha }}
