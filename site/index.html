@@ -10,6 +10,7 @@
   <link rel="icon" href="mogu-symbol-black.svg">
   <link rel="stylesheet" href="style.css">
   <script src="demo.js" defer></script>
+  <script src="tour.js" defer></script>
 </head>
 <body>
   <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
@@ -20,6 +21,7 @@
     <symbol id="cross" viewBox="0 0 24 24"><path d="M5 5l14 14M19 5 5 19"/></symbol>
     <symbol id="plus" viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></symbol>
     <symbol id="glass" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></symbol>
+    <symbol id="stop" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor"/></symbol>
     <symbol id="reset" viewBox="0 0 24 24"><path d="M3 4v6h6M3.6 9a9 9 0 1 1 0 6"/></symbol>
   </svg>
   <header>
@@ -31,18 +33,25 @@
   </header>
   <main>
     <div class="hero">
+      <div class="grid-art" aria-hidden="true"><div></div></div>
       <h1><span data-en="Linear issues,">Linear 이슈를</span> <span class="mark"><span data-en="on a calendar">달력으로</span><svg viewBox="0 0 300 25" preserveAspectRatio="none" aria-hidden="true"><path d="M5 16Q115 -3 288 6Q301 9 297 16Q293 21 278 19Q140 11 12 25Q-3 26 5 16Z"/></svg></span></h1>
-      <p data-en="See deadlines across projects and drag issues to reschedule them.">여러 프로젝트의 마감일을 한눈에 보고, 이슈를 끌어 날짜를 정하세요.</p>
+      <p data-en="See deadlines across projects. Drag an issue onto a date.">여러 프로젝트의 마감일을 한눈에 보고, 이슈를 끌어 날짜를 정하세요.</p>
       <div class="actions">
-        <a class="primary" href="#download"><svg aria-hidden="true"><use href="#down"/></svg><span data-en="Download Mogu">Mogu 다운로드</span></a>
-        <a href="#demo"><span data-en="Try the demo">직접 써보기</span><svg aria-hidden="true"><use href="#chevron"/></svg></a>
+        <a class="primary" href="#demo"><span data-en="Try the demo">직접 써보기</span><svg aria-hidden="true"><use href="#chevron"/></svg></a>
+        <a href="#download"><svg aria-hidden="true"><use href="#down"/></svg><span data-en="Download Mogu">Mogu 다운로드</span></a>
       </div>
     </div>
     <div class="stage">
-      <svg class="ribbon" aria-hidden="true" viewBox="0 0 1600 660" preserveAspectRatio="none">
-        <path d="M-100 382C125 95 318 -10 367 141S-51 584 340 563S1085 25 1400 140S1550 564 1375 490S1515 198 1710 142"/>
-      </svg>
-      <section id="demo" aria-labelledby="month" aria-describedby="hint" tabindex="-1">
+      <div id="guide">
+        <div class="chapters" role="group" aria-label="데모">
+          <button data-part="0"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18m-9 3v5m-2.5-2.5h5"/></svg><span data-en="Schedule">마감일 지정</span></button>
+          <button data-part="1"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8h17l-4-4M21 16H4l4 4"/></svg><span data-en="Reschedule">날짜 이동</span></button>
+          <button data-part="2"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg><span data-en="Status">상태 변경</span></button>
+          <button data-part="3"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M6 12h12M9 18h6"/></svg><span data-en="Team filter">팀 필터</span></button>
+        </div>
+        <button id="watch"><svg aria-hidden="true"><use href="#reset"/></svg><span>다시 보기</span></button>
+      </div>
+      <section id="demo" aria-labelledby="month" aria-describedby="caption" tabindex="-1">
         <div class="toolbar">
           <div class="month">
             <img src="mogu-symbol-black.svg" width="26" alt="">
@@ -65,12 +74,18 @@
             <div id="content"></div>
           </aside>
         </div>
-        <div id="notice" hidden><span role="status"></span><button id="undo" data-en="Undo">실행 취소</button><button id="dismiss"><svg aria-hidden="true"><use href="#cross"/></svg></button></div>
+        <div class="film" aria-hidden="true" hidden>
+          <div class="popup" hidden></div>
+          <div class="floating" hidden></div>
+          <div class="pulse" hidden></div>
+          <svg class="cursor" viewBox="0 0 24 30"><path d="M2 1.5 L21.5 17.8 12.6 18.1 17.2 27 12.5 29 8.1 20.1 2 26Z"/></svg>
+        </div>
       </section>
       <noscript>데모에는 JavaScript가 필요합니다. Enable JavaScript for the demo.</noscript>
       <div id="hint">
-        <span data-en="Sample issues only. Pick a date, then drag an issue or press + to set its due date.">가상 이슈로 체험해 보세요. 날짜를 고른 뒤 미지정 이슈를 끌거나 +를 누르면 마감일이 정해져요.</span>
-        <button id="restart"><svg aria-hidden="true"><use href="#reset"/></svg><span data-en="Reset demo">데모 초기화</span></button>
+        <div id="notice" hidden><span role="status"></span><button id="undo" data-en="Undo">실행 취소</button><button id="dismiss"><svg aria-hidden="true"><use href="#cross"/></svg></button></div>
+        <span id="caption"></span>
+        <button id="restart"><svg aria-hidden="true"><use href="#reset"/></svg><span data-en="Reset">초기화</span></button>
       </div>
     </div>
     <section id="download" tabindex="-1" aria-labelledby="get">
@@ -109,7 +124,7 @@
       </details>
       <details>
         <summary data-en="Where are my credentials stored?">인증 정보는 어디에 저장되나요?</summary>
-        <p data-en="Mogu stores credentials in macOS Keychain or Windows Credential Manager. This demo runs in your browser with fictional data and never connects to Linear. Reload to discard your changes.">인증 정보는 macOS 키체인이나 Windows 자격 증명 관리자에 보관해요. 이 웹 데모는 가상 데이터로만 동작하고 Linear에 연결하지 않아요. 새로고침하면 데모에서 바꾼 내용이 사라져요.</p>
+        <p data-en="Mogu stores credentials in macOS Keychain or Windows Credential Manager.">인증 정보는 macOS 키체인이나 Windows 자격 증명 관리자에 보관해요.</p>
       </details>
     </section>
   </main>
