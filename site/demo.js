@@ -41,7 +41,7 @@ const sample = [
   [42, "APP-26", 0, "", "새해 테마", "New theme"],
   [50, "WEB-27", 0, "Bo", "활동 기록", "Activity log"],
   [57, "WEB-28", 0, "", "계정 설정", "Account settings"],
-  [null, "APP-28", 2, "", "초대 메일 검수", "Review invitation"],
+  [null, "APP-28", 1, "", "초대 메일", "Invite email"],
   [null, "WEB-31", 1, "", "가이드 이미지 교체", "Update guide images"],
   [null, "DES-32", 0, "", "빈 화면 문구", "Empty state copy"],
   [null, "APP-33", 0, "", "알림 소리 추가", "Notification sound"],
@@ -60,7 +60,7 @@ const calendar = $("#calendar");
 const panel = $("aside");
 const team = $("#team");
 const space = $("#space");
-let lang = 0;
+let lang = new URLSearchParams(location.search).get("lang") === "en" ? 1 : 0;
 let offset, issues, filters, selection, search, lastAssignment, dragging;
 const t = (ko, en) => lang ? en : ko;
 const date = day => new Date(2026, 11, day);
@@ -93,7 +93,7 @@ function dot(issue) {
 
 function issueButton(issue, list) {
   const button = element("button", "", "issue");
-  button.dataset.issue = issue.id;
+  enableDrag(button, issue);
   button.append(dot(issue), element("small", issue.id), element("span", issue.title[lang]));
   if (list) button.append(icon("left"));
   button.title = [issue.id, issue.title[lang], states[issue.state][lang], owner(issue)].join(" · ");
@@ -102,8 +102,13 @@ function issueButton(issue, list) {
   return button;
 }
 
+function dueOn(day) {
+  return issues.filter(issue => issue.day === day && visible(issue))
+    .sort((a, b) => a.id.localeCompare(b.id, "en", {numeric: true}));
+}
+
 function dayCell(day, adjacent) {
-  const rows = issues.filter(issue => issue.day === day && visible(issue));
+  const rows = dueOn(day);
   const cell = element("div", "", adjacent ? "cell adjacent" : "cell");
   cell.dataset.day = day;
   const button = element("button", "", "date");
@@ -200,7 +205,7 @@ function renderPanel() {
 
   heading.append(element("small", format(day, {weekday: "long"})));
   const list = element("div", "", "due");
-  const rows = issues.filter(row => row.day === day && visible(row));
+  const rows = dueOn(day);
   for (const row of rows) list.append(issueButton(row, true));
   if (!rows.length) list.append(element("p", t("이날 마감인 이슈가 없어요.", "No issues due.")));
   const title = element("h4", t("마감일 미지정", "No due date"));
@@ -232,29 +237,81 @@ function renderUnscheduled() {
     const label = row.id + " · " + teams[row.team][lang];
     if (!(label + " " + row.title[lang]).toLowerCase().includes(search.trim().toLowerCase())) continue;
     const button = element("button", "", "undated");
-    button.dataset.issue = row.id;
-    button.draggable = true;
+    enableDrag(button, row);
     const summary = element("span", row.title[lang]);
     summary.append(element("small", label));
     button.append(element("b", "", "grip"), dot(row), summary, icon("plus"));
-    button.title = t("마감일 지정 · ", "Set due date · ") + fullDate(selection.day);
-    button.ariaLabel = row.title[lang] + " " + label + " · " + button.title;
+    button.ariaLabel = row.title[lang] + " " + label + t(" · 마감일 지정 ", " · Set due date ") + fullDate(selection.day);
     button.onclick = () => assign(row, selection.day);
-    button.ondragstart = event => {
-      dragging = row;
-      event.dataTransfer.effectAllowed = "move";
-      event.dataTransfer.setData("text/plain", row.id);
-    };
     results.append(button);
   }
   if (!results.childElementCount) results.append(element("p", all.length
     ? t("검색 결과가 없어요.", "No matches.") : t("미지정 이슈가 없어요.", "All issues scheduled.")));
 }
 
+function enableDrag(button, issue) {
+  button.dataset.issue = issue.id;
+  button.draggable = true;
+  button.ondragstart = event => {
+    dragging = issue;
+    event.dataTransfer.effectAllowed = "move";
+    event.dataTransfer.setData("text/plain", issue.id);
+  };
+}
+
 function clearDrag() {
   dragging = null;
   $(".target")?.classList.remove("target");
 }
+// Touch browsers do not consistently support HTML drag events. Leave the
+// unscheduled list scrollable except for its handle, and keep a tap on + intact.
+const demo = $("#demo");
+let touch;
+function endTouch() {
+  touch?.card?.remove();
+  touch = null;
+  clearDrag();
+}
+demo.addEventListener("pointerdown", event => {
+  if (event.pointerType !== "touch" || !event.isPrimary) return;
+  const button = event.target.closest(".issue, .undated");
+  if (!button || (button.matches(".undated") && !event.target.closest(".grip"))) return;
+  touch = {id: event.pointerId, x: event.clientX, y: event.clientY, button};
+});
+demo.addEventListener("pointermove", event => {
+  if (touch?.id !== event.pointerId) return;
+  const {clientX: x, clientY: y} = event;
+  if (!touch.card) {
+    if (Math.hypot(x - touch.x, y - touch.y) < 7) return;
+    const row = issues.find(issue => issue.id === touch.button.dataset.issue);
+    touch.button.setPointerCapture(event.pointerId);
+    dragging = row;
+    touch.card = element("div", "", "floating touch-card");
+    touch.card.append(dot(row), element("small", row.id), element("span", row.title[lang]));
+    demo.append(touch.card);
+  }
+  const left = Math.max(4, Math.min(x - touch.card.offsetWidth / 2, innerWidth - touch.card.offsetWidth - 4));
+  touch.card.style.transform = "translate(" + left + "px," + (y - 60) + "px)";
+  $(".target")?.classList.remove("target");
+  document.elementFromPoint(x, y)?.closest(".cell")?.classList.add("target");
+});
+demo.addEventListener("pointerup", event => {
+  if (touch?.id !== event.pointerId) return;
+  if (touch.card) {
+    // A synthetic click after a drop must not open the issue or schedule it twice.
+    const {button} = touch;
+    const suppress = click => click.stopImmediatePropagation();
+    button.addEventListener("click", suppress, {once: true, capture: true});
+    setTimeout(() => button.removeEventListener("click", suppress, true), 400);
+    const cell = document.elementFromPoint(event.clientX, event.clientY)?.closest(".cell");
+    if (cell && dragging) assign(dragging, Number(cell.dataset.day));
+  }
+  endTouch();
+});
+demo.addEventListener("pointercancel", event => {
+  if (event.pointerId === touch?.id) endTouch();
+});
+
 document.addEventListener("dragend", clearDrag);
 calendar.ondragover = event => {
   const cell = event.target.closest(".cell");
@@ -274,32 +331,40 @@ calendar.ondrop = event => {
   assign(dragging, Number(cell.dataset.day));
 };
 
-function assign(issue, day) {
+function assign(issue, day, preview = false) {
   clearDrag();
+  if (issue.day === day) return;
+  lastAssignment = {issue, previous: issue.day};
+  if (selection?.issue === issue) selection.issue = null;
   issue.day = day;
-  lastAssignment = issue;
   render();
-  $("#undo").focus({preventScroll:true});
-  $("#notice").scrollIntoView({block: "nearest"});
+  if (!preview) {
+    $("#undo").focus({preventScroll: true});
+    $("#notice").scrollIntoView({block: "nearest"});
+  }
 }
+
 function renderNotice() {
-  $("#notice").hidden = !lastAssignment;
-  $("#notice span").textContent = lastAssignment ? lastAssignment.id + " · " +
-    format(lastAssignment.day, {month:"short", day:"numeric"}) + t(" 마감", " due") : "";
+  const issue = lastAssignment?.issue;
+  $("#notice").hidden = !issue;
+  $("#notice span").textContent = issue ? issue.id + " · " +
+    format(issue.day, {month:"short", day:"numeric"}) + t(" 마감", " due") : "";
 }
+
 function dismiss() {
   lastAssignment = null;
   renderNotice();
-  $("#today").focus();
+  $("#today").focus({preventScroll: true});
 }
 $("#undo").onclick = () => {
-  const row = lastAssignment;
-  row.day = null;
-  if (selection?.issue === row) selection.issue = null;
+  if (!lastAssignment) return;
+  const {issue, previous} = lastAssignment;
+  issue.day = previous;
+  if (selection?.issue === issue) selection.issue = null;
   lastAssignment = null;
   render();
-  const restored = $(".results [data-issue='" + row.id + "']");
-  (restored || $("#search") || $("#today")).focus();
+  const restored = $('[data-issue="' + issue.id + '"]');
+  (restored?.offsetWidth ? restored : $("#search") || $("#today")).focus({preventScroll: true});
 };
 $("#dismiss").onclick = dismiss;
 
@@ -320,7 +385,7 @@ function closePanel() {
 $("#close").onclick = closePanel;
 $("#demo").addEventListener("keydown", event => {
   if (event.isComposing || event.key !== "Escape" || event.target.matches("select")) return;
-  if (dragging) clearDrag();
+  if (dragging) endTouch();
   else if (event.target === $("#search") && search) return;
   else if (selection?.issue) backToList();
   else if (selection) closePanel();
@@ -361,20 +426,20 @@ team.onchange = () => apply(filter().mine, team.value);
 space.onchange = () => {
   selection = lastAssignment = null;
   search = "";
-  clearDrag();
+  endTouch();
   render();
 };
-function reset() {
+function reset(day = 16, setup) {
   offset = space.selectedIndex = 0;
   filters = Array.from(space.options, () => ({mine:true, team:""}));
   issues = sample.map(row => ({...row}));
-  selection = {day:17};
+  setup?.(issues);
+  selection = {day};
   lastAssignment = null;
   search = "";
-  clearDrag();
+  endTouch();
   render();
 }
-$("#restart").onclick = reset;
 
 function localize() {
   document.documentElement.lang = t("ko", "en");
@@ -385,6 +450,7 @@ function localize() {
   document.title = "Mogu — " + $("h1").textContent.trim();
   $("#language span").textContent = t("English", "한국어");
   $("#language span").lang = t("en", "ko");
+  $(".chapters").ariaLabel = t("기능별 시연", "Feature demos");
   $("#prev").ariaLabel = t("이전 달", "Previous month");
   $("#next").ariaLabel = t("다음 달", "Next month");
   $("#close").ariaLabel = t("닫기", "Close");
@@ -400,4 +466,4 @@ $("#language").onclick = () => {
   render();
 };
 localize();
-reset();
+reset(16);
