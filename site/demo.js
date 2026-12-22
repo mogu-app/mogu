@@ -105,7 +105,7 @@ function dot(issue) {
 function issueButton(issue, list) {
   const button = element("button", "", "issue");
   enableDrag(button, issue);
-  if (list) button.append(dot(issue), summary(issue), icon("left"));
+  if (list) appendIssueRow(button, issue, "left");
   else button.append(dot(issue), element("small", issue.id), element("span", issue.title[lang]));
   button.title = [issue.id, issue.title[lang], states[issue.state][lang], owner(issue)].join(" · ");
   if (issue === selection?.issue) button.setAttribute("aria-current", "true");
@@ -254,6 +254,14 @@ function trackDrag(x, y, cell) {
 function enableDrag(button, issue) {
   button.dataset.issue = issue.id;
   button.draggable = true;
+  button.onpointerdown = event => {
+    if (!event.isPrimary) return;
+    // Hybrid devices still need native mouse dragging. Touch uses the entire
+    // calendar card but only the grip in either scrollable list.
+    button.draggable = event.pointerType !== "touch";
+    if (button.draggable || !event.target.closest(".cards, .grip")) return;
+    touch = {id: event.pointerId, x: event.clientX, y: event.clientY, button, issue};
+  };
   button.ondragstart = event => {
     dragging = issue;
     const blank = element("canvas");
@@ -270,28 +278,19 @@ function clearDrag() {
   pointerCard = null;
   $(".target")?.classList.remove("target");
 }
-// Touch browsers do not consistently support HTML drag events. Leave the
-// unscheduled list scrollable except for its handle, and keep a tap on + intact.
 const demo = $("#demo");
 let touch;
 function endTouch() {
   touch = null;
   clearDrag();
 }
-demo.addEventListener("pointerdown", event => {
-  if (event.pointerType !== "touch" || !event.isPrimary) return;
-  const button = event.target.closest(".issue, .undated");
-  if (!button || (button.matches(".undated") && !event.target.closest(".grip"))) return;
-  touch = {id: event.pointerId, x: event.clientX, y: event.clientY, button};
-});
 demo.addEventListener("pointermove", event => {
   if (touch?.id !== event.pointerId) return;
   const {clientX: x, clientY: y} = event;
   if (!dragging) {
     if (Math.hypot(x - touch.x, y - touch.y) < 7) return;
-    const row = issues.find(issue => issue.id === touch.button.dataset.issue);
     touch.button.setPointerCapture(event.pointerId);
-    dragging = row;
+    dragging = touch.issue;
   }
   trackDrag(x, y, document.elementFromPoint(x, y)?.closest(".cell"));
 });

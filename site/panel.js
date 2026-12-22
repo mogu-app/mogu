@@ -17,11 +17,11 @@ function action(name, symbol, run) {
   return button;
 }
 
-function summary(issue) {
+function appendIssueRow(button, issue, symbol) {
   const title = element("span", "", "summary");
   const meta = [issue.id, issue.project?.[lang], !filter().mine && owner(issue)].filter(Boolean);
   title.append(element("span", issue.title[lang]), element("small", meta.join(" · ")));
-  return title;
+  button.append(element("b", "", "grip"), dot(issue), title, icon(symbol));
 }
 
 function renderPanel() {
@@ -160,7 +160,7 @@ function renderUnscheduled() {
     if (!label.toLowerCase().includes(search.trim().toLowerCase())) continue;
     const button = element("button", "", "undated");
     enableDrag(button, row);
-    button.append(element("b", "", "grip"), dot(row), summary(row), icon("plus"));
+    appendIssueRow(button, row, "plus");
     button.ariaLabel = label + t(" · 마감일 지정 ", " · Set due date ") + fullDate(selection.day);
     button.onclick = () => assign(row, selection.day);
     results.append(button);

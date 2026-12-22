@@ -217,7 +217,7 @@
   #demo #sidebar svg, #demo #refresh svg { width: 16px; }
 }
 @media (any-pointer: coarse) {
-  .issue, .grip { touch-action: none; -webkit-user-drag: none; user-select: none; }
+  .cards .issue, .grip { touch-action: none; user-select: none; }
   .grip {
     display: block; flex: none; width: 24px; height: 32px; padding: 8px;
     background: radial-gradient(circle, #a8aba5 1px, transparent 1.2px) 0 0 / 4px 4px;
