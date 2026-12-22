@@ -396,7 +396,8 @@ function closePanel() {
 }
 
 $("#demo").addEventListener("keydown", event => {
-  if ($("#composer") || event.isComposing || event.key !== "Escape" || event.target.matches("select")) return;
+  if (event.key !== "Escape" || event.repeat || event.isComposing) return;
+  if ($("#composer") || event.target.matches("select")) return;
   if (dragging) endTouch();
   else if (event.target === $("#search") && search) return;
   else if (selection?.issue && selection.viaList) backToList();
@@ -458,10 +459,12 @@ function reset(day = 16, setup) {
 function localize() {
   document.documentElement.lang = t("ko", "en");
   for (const node of document.querySelectorAll("[data-en]")) {
-    node.dataset.ko ??= node.textContent;
-    node.textContent = node.dataset[t("ko", "en")];
+    const field = node.tagName === "META" ? "content" : "textContent";
+    node.dataset.ko ??= node[field];
+    node[field] = node.dataset[t("ko", "en")];
   }
   document.title = "Mogu — " + $("h1").textContent.trim();
+  $("#permissions").hash = t("", "english");
   $("#language span").textContent = t("English", "한국어");
   $("#language span").lang = t("en", "ko");
   $(".chapters").ariaLabel = t("기능별 시연", "Feature demos");
@@ -479,6 +482,11 @@ $("#language").onclick = () => {
   lang = 1 - lang;
   localize();
   render();
+  if (location.protocol === "https:" || location.protocol === "http:") {
+    const url = new URL(location.href);
+    url.searchParams.set("lang", document.documentElement.lang);
+    history.replaceState(history.state, "", url);
+  }
 };
 
 $("#refresh").onclick = () => {
