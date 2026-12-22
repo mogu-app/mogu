@@ -138,7 +138,7 @@ function openComposer(day, origin) {
 
   function cancel() {
     if (confirm.hidden && !title.value && !description.value && !team.value) return finish();
-    if (confirm.hidden) resume = document.activeElement;
+    if (confirm.hidden) resume = form.contains(document.activeElement) ? document.activeElement : title;
     confirm.hidden = !confirm.hidden;
     form.hidden = !confirm.hidden;
     dialog.setAttribute("aria-labelledby", confirm.hidden ? heading.id : question.id);
@@ -146,6 +146,7 @@ function openComposer(day, origin) {
   }
 
   function finish() {
+    dialog.onclose = null;
     window.removeEventListener("resize", position);
     dialog.close();
     dialog.remove();
@@ -178,11 +179,25 @@ function openComposer(day, origin) {
     dialog.style.left = (expanded ? area.right - width : left) + "px";
   }
 
-  dialog.onkeydown = event => event.stopPropagation();
+  dialog.onkeydown = event => {
+    event.stopPropagation();
+    if (event.key !== "Escape") return;
+    // A second native dialog cancel can be non-cancelable in Chrome.
+    event.preventDefault();
+    if (event.repeat || event.isComposing) return;
+    if (event.target.matches("select:where(:open)")) {
+      event.target.blur();
+      event.target.focus();
+      return;
+    }
+    cancel();
+  };
   dialog.oncancel = event => {
+    if (!event.cancelable) return;
     event.preventDefault();
     cancel();
   };
+  dialog.onclose = finish;
   demo.append(dialog);
   dialog.showModal();
   position();
