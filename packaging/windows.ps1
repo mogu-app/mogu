@@ -114,6 +114,46 @@ Add-Type -Name Installer -Namespace Mogu -MemberDefinition @'
     [System.Runtime.InteropServices.DllImport("msi.dll", CharSet=System.Runtime.InteropServices.CharSet.Unicode)]
     public static extern uint MsiEnumRelatedProducts(string code, uint reserved, uint index,
         System.Text.StringBuilder product);
+
+    [System.Runtime.InteropServices.DllImport("msi.dll", CharSet=System.Runtime.InteropServices.CharSet.Unicode)]
+    private static extern uint MsiOpenDatabase(string path, System.IntPtr mode, out uint database);
+    [System.Runtime.InteropServices.DllImport("msi.dll", CharSet=System.Runtime.InteropServices.CharSet.Unicode)]
+    private static extern uint MsiDatabaseOpenView(uint database, string query, out uint view);
+    [System.Runtime.InteropServices.DllImport("msi.dll")]
+    private static extern uint MsiViewExecute(uint view, uint parameters);
+    [System.Runtime.InteropServices.DllImport("msi.dll")]
+    private static extern uint MsiViewFetch(uint view, out uint record);
+    [System.Runtime.InteropServices.DllImport("msi.dll")]
+    private static extern int MsiRecordGetInteger(uint record, uint field);
+    [System.Runtime.InteropServices.DllImport("msi.dll")]
+    private static extern uint MsiCloseHandle(uint handle);
+
+    private static int Sequence(uint database, string action) {
+        uint view, record;
+        string query = "SELECT `Sequence` FROM `InstallExecuteSequence` WHERE `Action` = '" + action + "'";
+        if (MsiDatabaseOpenView(database, query, out view) != 0)
+            throw new System.InvalidOperationException("Cannot read InstallExecuteSequence.");
+        try {
+            if (MsiViewExecute(view, 0) != 0 || MsiViewFetch(view, out record) != 0)
+                throw new System.InvalidOperationException("Missing MSI action " + action);
+            try { return MsiRecordGetInteger(record, 1); }
+            finally { MsiCloseHandle(record); }
+        } finally { MsiCloseHandle(view); }
+    }
+
+    public static void CheckUpgradeSequence(string path) {
+        uint database;
+        // MSIDBOPEN_READONLY. Inspect the linked package without executing any action.
+        if (MsiOpenDatabase(path, System.IntPtr.Zero, out database) != 0)
+            throw new System.InvalidOperationException("Cannot open the MSI database.");
+        try {
+            int begin = Sequence(database, "InstallInitialize");
+            int remove = Sequence(database, "RemoveExistingProducts");
+            int install = Sequence(database, "InstallFiles");
+            if (!(0 < begin && begin < remove && remove < install))
+                throw new System.InvalidOperationException("Expected InstallInitialize < RemoveExistingProducts < InstallFiles.");
+        } finally { MsiCloseHandle(database); }
+    }
 '@
 [xml]$source = Get-Content -LiteralPath "$PSScriptRoot\Mogu.wxs" -Raw
 $upgrade = ([Guid]$source.Wix.Product.UpgradeCode).ToString('B').ToUpperInvariant()
@@ -121,6 +161,8 @@ $product = [System.Text.StringBuilder]::new(39)
 if ([Mogu.Installer]::MsiEnumRelatedProducts($upgrade, 0, 0, $product) -ne 259) {
     throw "Cannot confirm the absence of existing Mogu installations"
 }
+[Mogu.Installer]::CheckUpgradeSequence($Msi)
+Write-MoguProgress 'Upgrade removal scheduled inside the MSI transaction'
 Invoke-MoguInstaller '/i'
 try {
     if (-not (Test-Path -LiteralPath $shortcut -PathType Leaf) -or
