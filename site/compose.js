@@ -112,6 +112,7 @@ function openComposer(day, origin) {
   team.onchange = () => {
     if (assignee.disabled && filter().mine) assignee.value = "self";
     assignee.disabled = status.disabled = project.disabled = submit.disabled = false;
+    // Assignees are shared, but each team has its own status IDs (even for identical names) and project.
     for (const select of [status, project]) {
       const row = select.closest("label");
       row.querySelector("small")?.remove();
@@ -150,12 +151,17 @@ function openComposer(day, origin) {
     dialog.remove();
     const target = origin?.offsetWidth ? origin : $('[data-day="' + day + '"] .date') || $("#today");
     target.focus({preventScroll: true});
+    target.scrollIntoView({block: "nearest", behavior: "instant"});
   }
 
   // Match the native 440px popover and 400px right drawer within the visible calendar.
   const demo = $("#demo");
   function position() {
-    const area = demo.getBoundingClientRect();
+    let area = demo.getBoundingClientRect();
+    if (Math.min(area.bottom, innerHeight) - Math.max(area.top, 0) < Math.min(innerHeight, 360)) {
+      demo.scrollIntoView({block: "center", behavior: "instant"});
+      area = demo.getBoundingClientRect();
+    }
     const anchor = origin.getBoundingClientRect();
     const expanded = dialog.classList.contains("expanded");
     const top = Math.max(area.top, 0);
@@ -165,6 +171,7 @@ function openComposer(day, origin) {
     const x = anchor.x + anchor.width / 2;
     const left = x + width + 36 < area.right ? x + 28 : Math.max(area.left + 8, x - width - 28);
     const y = anchor.y + (anchor.height - height) / 2;
+    dialog.classList.toggle("compact", bottom - top < 540);
     dialog.style.width = width + "px";
     dialog.style.height = height + "px";
     dialog.style.top = (expanded ? top : Math.max(top + 8, Math.min(bottom - height - 8, y))) + "px";
@@ -176,10 +183,6 @@ function openComposer(day, origin) {
     event.preventDefault();
     cancel();
   };
-  const visible = demo.getBoundingClientRect();
-  if (Math.min(visible.bottom, innerHeight) - Math.max(visible.top, 0) < Math.min(innerHeight, 360)) {
-    demo.scrollIntoView({block: "center", behavior: "instant"});
-  }
   demo.append(dialog);
   dialog.showModal();
   position();

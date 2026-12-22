@@ -3,7 +3,7 @@ html:has(#composer[open]) { overflow: hidden; }
   position: fixed; inset: auto; margin: 0; padding: 12px 18px;
   border: 1px solid var(--line); border-radius: 14px; color: var(--ink); background: white;
   font-size: 14px; box-shadow: 0 12px 40px #1313131f, 0 3px 8px #1313130a;
-  container-type: size; overscroll-behavior: contain;
+  container-type: inline-size; overscroll-behavior: contain; max-height: 100%;
 }
 #composer::backdrop { background: transparent; }
 #composer.expanded { border-radius: 0; }
@@ -18,7 +18,7 @@ html:has(#composer[open]) { overflow: hidden; }
 #composer #compose-close { margin-left: auto; }
 #composer.expanded #compose-close { margin-left: 0; }
 #composer svg { width: 16px; height: 16px; }
-.compose-body { min-height: 0; overflow-y: auto; padding-block: 10px; display: grid; gap: 12px; flex: 1; align-content: start; }
+.compose-body { min-height: 90px; overflow-y: auto; padding-block: 10px; display: grid; gap: 12px; flex: 1; align-content: start; }
 #composer input, #composer textarea { width: 100%; outline: none; border: 0; padding: 0; margin: 0; color: inherit; background: none; }
 #composer :is(input, textarea):focus-visible { box-shadow: inset 0 -1px var(--gray); }
 #composer input { min-height: 38px; font-size: 20px; font-weight: bold; }
@@ -65,8 +65,6 @@ html:has(#composer[open]) { overflow: hidden; }
   #composer button { font-size: 13px; }
   .expanded .compose-fields label, .compose-date { grid-template-columns: 76px 1fr; }
 }
-@container (max-height: 475px) {
-  .expanded .compose-body { gap: 4px; padding-block: 2px; }
-  .expanded .compose-fields { gap: 0; padding-top: 2px; }
-  #composer.expanded textarea { height: 46px; }
-}
+#composer.compact .compose-body { gap: 4px; padding-block: 2px; }
+#composer.compact .compose-fields { gap: 0; padding-top: 2px; }
+#composer.compact textarea { height: 46px; }
