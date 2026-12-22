@@ -1,4 +1,4 @@
-<p align="right"><a href="README.md">English</a> · <strong>한국어</strong></p>
+<p align="center"><a href="README.md"><strong>Read in English</strong></a> · 한국어</p>
 
 <h1 align="center">
   <picture>
@@ -22,7 +22,7 @@
   <picture>
     <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="docs/images/month-dark.png">
     <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/month-light.png">
-    <img src="docs/images/schedule.gif" alt="마감일 미지정 목록의 초대 메일 이슈를 12월 16일로 끌어 놓는 모습. 달력을 누르면 웹 데모가 열립니다." width="100%">
+    <img src="docs/images/schedule-ko.gif" alt="Mogu 월간 달력. 웹 데모를 열어 마감일 미지정 목록의 초대 메일 이슈를 12월 16일로 끌어 놓아 보세요." width="100%">
   </picture>
 </a>
 

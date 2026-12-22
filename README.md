@@ -1,4 +1,4 @@
-<p align="right"><strong>English</strong> · <a href="README.ko.md">한국어</a></p>
+<p align="center">English · <a href="README.ko.md"><strong>한국어로 읽기</strong></a></p>
 
 <h1 align="center">
   <picture>
@@ -20,16 +20,16 @@
 
 <a href="https://mogu-one.vercel.app/?lang=en#demo">
   <picture>
-    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="docs/images/month-dark.png">
-    <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/month-light.png">
-    <img src="docs/images/schedule.gif" alt="Drag the Invite email issue from No due date to December 16. Select the calendar to try the web demo." width="100%">
+    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="docs/images/month-dark-en.png">
+    <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/month-light-en.png">
+    <img src="docs/images/schedule.gif" alt="Mogu monthly calendar. Open the web demo to drag the Invite email issue from No due date to December 16." width="100%">
   </picture>
 </a>
 
 <p align="center">
   <strong><a href="https://mogu-one.vercel.app/?lang=en#demo">Try the web demo</a></strong>
-  · <a href="docs/images/month-light.png">Light mode</a>
-  · <a href="docs/images/month-dark.png">Dark mode</a>
+  · <a href="docs/images/month-light-en.png">Light mode</a>
+  · <a href="docs/images/month-dark-en.png">Dark mode</a>
 </p>
 
 ## Install Mogu
