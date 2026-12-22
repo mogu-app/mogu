@@ -14,12 +14,12 @@
 <p align="center"><strong>한국어</strong> | <a href="README.md">English</a></p>
 
 <p align="center">
-  <a href="https://github.com/mogu-app/mogu/releases/download/v0.0.5/Mogu-0.0.5-macos-arm64.dmg">macOS 다운로드 (Apple Silicon)</a>
-  · <a href="https://github.com/mogu-app/mogu/releases/download/v0.0.5/Mogu-0.0.5-windows-x64.msi">Windows 다운로드 (x64)</a>
-  · <a href="https://github.com/mogu-app/mogu/releases/tag/v0.0.5">v0.0.5 릴리즈 노트</a>
+  <a href="https://github.com/mogu-app/mogu/releases/download/v0.0.6/Mogu-0.0.6-macos-arm64.dmg">macOS 다운로드 (Apple Silicon)</a>
+  · <a href="https://github.com/mogu-app/mogu/releases/download/v0.0.6/Mogu-0.0.6-windows-x64.msi">Windows 다운로드 (x64)</a>
+  · <a href="https://github.com/mogu-app/mogu/releases/tag/v0.0.6">v0.0.6 릴리즈 노트</a>
 </p>
 
-> **v0.0.5 알파** · macOS 공증과 Windows 배포자 서명이 없습니다. 회사 기기에서 설치가 차단되면 관리자에게 문의하세요.
+> **v0.0.6 알파** · macOS 공증과 Windows 배포자 서명이 없습니다. 회사 기기에서 설치가 차단되면 관리자에게 문의하세요.
 
 <a href="https://mogu-one.vercel.app/?lang=ko#demo">
   <picture>
@@ -37,8 +37,8 @@
 
 ## 설치하기
 
-- **macOS (Apple Silicon)** [(다운로드)](https://github.com/mogu-app/mogu/releases/download/v0.0.5/Mogu-0.0.5-macos-arm64.dmg) — DMG를 열고 Mogu를 **응용 프로그램** 폴더로 옮기세요.
-- **Windows (x64)** [(다운로드)](https://github.com/mogu-app/mogu/releases/download/v0.0.5/Mogu-0.0.5-windows-x64.msi) — MSI를 실행해 설치한 뒤 시작 메뉴에서 Mogu를 여세요.
+- **macOS (Apple Silicon)** [(다운로드)](https://github.com/mogu-app/mogu/releases/download/v0.0.6/Mogu-0.0.6-macos-arm64.dmg) — DMG를 열고 Mogu를 **응용 프로그램** 폴더로 옮기세요.
+- **Windows (x64)** [(다운로드)](https://github.com/mogu-app/mogu/releases/download/v0.0.6/Mogu-0.0.6-windows-x64.msi) — MSI를 실행해 설치한 뒤 시작 메뉴에서 Mogu를 여세요.
 
 ## Linear 연결하기
 
@@ -73,7 +73,7 @@
 
 ## 업데이트하기
 
-v0.0.4 이하에서는 v0.0.5를 한 번 직접 설치하세요. 업데이트 기능을 사용하려면 Mac에서는 **응용 프로그램** 폴더에서, Windows에서는 MSI로 설치한 기본 위치에서 Mogu를 실행하세요.
+v0.0.4 이하에서는 최신 버전을 한 번 직접 설치하세요. 업데이트 기능을 사용하려면 Mac에서는 **응용 프로그램** 폴더에서, Windows에서는 MSI로 설치한 기본 위치에서 Mogu를 실행하세요.
 
 v0.0.5부터는 앱을 열 때 새 버전을 확인하고 자동으로 내려받습니다. 준비가 끝나면 **업데이트 및 재시작**을 누르세요.
 

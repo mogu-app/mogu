@@ -14,12 +14,12 @@
 <p align="center"><a href="README.ko.md">한국어</a> | <strong>English</strong></p>
 
 <p align="center">
-  <a href="https://github.com/mogu-app/mogu/releases/download/v0.0.5/Mogu-0.0.5-macos-arm64.dmg">Download for macOS (Apple Silicon)</a>
-  · <a href="https://github.com/mogu-app/mogu/releases/download/v0.0.5/Mogu-0.0.5-windows-x64.msi">Download for Windows (x64)</a>
-  · <a href="https://github.com/mogu-app/mogu/releases/tag/v0.0.5">v0.0.5 release notes</a>
+  <a href="https://github.com/mogu-app/mogu/releases/download/v0.0.6/Mogu-0.0.6-macos-arm64.dmg">Download for macOS (Apple Silicon)</a>
+  · <a href="https://github.com/mogu-app/mogu/releases/download/v0.0.6/Mogu-0.0.6-windows-x64.msi">Download for Windows (x64)</a>
+  · <a href="https://github.com/mogu-app/mogu/releases/tag/v0.0.6">v0.0.6 release notes</a>
 </p>
 
-> **v0.0.5 alpha** · The macOS app is not notarized and the Windows installer has no publisher signature. If your work device blocks installation, contact your administrator.
+> **v0.0.6 alpha** · The macOS app is not notarized and the Windows installer has no publisher signature. If your work device blocks installation, contact your administrator.
 
 <a href="https://mogu-one.vercel.app/?lang=en#demo">
   <picture>
@@ -37,8 +37,8 @@
 
 ## Install Mogu
 
-- **macOS (Apple Silicon)** [(Download)](https://github.com/mogu-app/mogu/releases/download/v0.0.5/Mogu-0.0.5-macos-arm64.dmg) — Open the DMG and drag Mogu to **Applications**.
-- **Windows (x64)** [(Download)](https://github.com/mogu-app/mogu/releases/download/v0.0.5/Mogu-0.0.5-windows-x64.msi) — Run the MSI and open Mogu from the **Start** menu.
+- **macOS (Apple Silicon)** [(Download)](https://github.com/mogu-app/mogu/releases/download/v0.0.6/Mogu-0.0.6-macos-arm64.dmg) — Open the DMG and drag Mogu to **Applications**.
+- **Windows (x64)** [(Download)](https://github.com/mogu-app/mogu/releases/download/v0.0.6/Mogu-0.0.6-windows-x64.msi) — Run the MSI and open Mogu from the **Start** menu.
 
 ## Connect Linear
 
@@ -73,7 +73,7 @@ Mogu stores credentials in macOS Keychain or Windows Credential Manager. See [Li
 
 ## Updates
 
-If you use v0.0.4 or earlier, install v0.0.5 manually once. To enable updates, run Mogu from **Applications** on macOS or from the default MSI installation folder on Windows.
+If you use v0.0.4 or earlier, install the latest version manually once. To enable updates, run Mogu from **Applications** on macOS or from the default MSI installation folder on Windows.
 
 Starting with v0.0.5, Mogu checks for updates on launch and downloads them automatically. Select **Restart to update** when the download is ready.
 
