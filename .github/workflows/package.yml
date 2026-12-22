@@ -6,6 +6,10 @@ on:
       sha:
         required: true
         type: string
+    outputs:
+      update_public_key:
+        description: Public key embedded in both installers
+        value: ${{ jobs.guard.outputs.update_public_key }}
   workflow_dispatch:
     inputs:
       sha:
@@ -22,6 +26,8 @@ env:
 
 jobs:
   guard:
+    outputs:
+      update_public_key: ${{ steps.key.outputs.value }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -31,10 +37,26 @@ jobs:
         run: |
           [[ "$GITHUB_REF" == refs/heads/main ]]
           [[ "$REQUESTED" =~ ^[0-9a-f]{40}$ && "$REQUESTED" == "$GITHUB_SHA" ]]
+      - name: Pin the update verification key for this build and publication
+        id: key
+        env:
+          UPDATE_PUBLIC_KEY: ${{ vars.MOGU_UPDATE_PUBLIC_KEY }}
+        run: |
+          # A raw minisign Ed25519 public key is 42 bytes beginning with "Ed".
+          export LC_ALL=C
+          if [[ "$GITHUB_EVENT_NAME" == push || -n "$UPDATE_PUBLIC_KEY" ]]; then
+            if [[ ! "$UPDATE_PUBLIC_KEY" =~ ^RW[QRST][A-Za-z0-9+/]{53}$ ]]; then
+              echo "::error::Expected MOGU_UPDATE_PUBLIC_KEY (one public Ed25519 key line)"
+              exit 1
+            fi
+          fi
+          echo "value=$UPDATE_PUBLIC_KEY" >> "$GITHUB_OUTPUT"
 
   build:
     needs: guard
     uses: ./.github/workflows/build-alpha.yml
+    with:
+      update_public_key: ${{ needs.guard.outputs.update_public_key }}
     # Pass the public repository variable as a masked input to the build runner.
     secrets:
       MOGU_LINEAR_CLIENT_ID: ${{ vars.MOGU_LINEAR_CLIENT_ID }}

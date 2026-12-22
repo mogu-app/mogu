@@ -12,6 +12,7 @@ mod grid;
 mod mac_menu;
 mod sync;
 mod theme;
+mod updates;
 
 use access::tr;
 use gpui_kit::component::{Icon, IconName, Theme, locale, set_locale, tooltip::Tooltip};
@@ -29,6 +30,7 @@ struct MonthView {
     request_lifetime: Option<std::sync::Arc<()>>,
     access: access::Access,
     local: sync::LocalSettings,
+    updates: updates::Updates,
     filters: filters::FilterBar,
     compose: compose::Composer,
     grid: grid::Grid,
@@ -153,6 +155,7 @@ impl MonthView {
             request_lifetime: None,
             access: access::Access::new(window, cx),
             local: sync::LocalSettings::default(),
+            updates: updates::Updates::new(cx),
             filters: filters::FilterBar::new(cx),
             compose: compose::Composer::default(),
             grid: grid::Grid::default(),
@@ -245,7 +248,10 @@ impl Render for MonthView {
         }
         let language = locale();
         let (title, label) = month_heading(self.calendar.month.first(), &language);
-        let compact = window.viewport_size().width < px(980.);
+        let mut update = self.update_shortcut(colors, cx);
+        let compact =
+            window.viewport_size().width < px(if update.is_some() { 1180. } else { 980. });
+        let second_row = compact && self.board.identity().is_some();
         let toolbar = div()
             .flex()
             .items_center()
@@ -279,6 +285,7 @@ impl Render for MonthView {
             .when(!self.demo && self.board.identity().is_some(), |s| {
                 s.child(self.workspace_control(colors, cx))
             })
+            .when(!second_row, |s| s.children(update.take()))
             .child(self.sidebar_control(colors, cx));
 
         let calendar = Type::Body.apply(div().font(theme::system_font()));
@@ -315,7 +322,10 @@ impl Render for MonthView {
                             .px(px(20.))
                             .pb(px(6.))
                             .flex_none()
-                            .child(self.scope_bar(colors, cx)),
+                            .items_center()
+                            .justify_between()
+                            .child(self.scope_bar(colors, cx))
+                            .children(update),
                     )
                 })
                 .child(self.filter_bar(window, colors, cx))
@@ -409,7 +419,10 @@ fn main() {
                 cx.new(|cx| {
                     let mut view = MonthView::new(today(), window, cx);
                     match launch {
-                        Launch::Normal => view.restore(window, cx),
+                        Launch::Normal => {
+                            view.start_updates(window, cx);
+                            view.restore(window, cx);
+                        }
                         Launch::Preview => view.start_demo(window, cx),
                         Launch::Smoke { .. } => view.launch = launch,
                     }

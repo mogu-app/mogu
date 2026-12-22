@@ -3,7 +3,8 @@
   <Product Id="*" Name="Mogu" Manufacturer="Mogu" Language="1033"
            Version="$(var.Version)" UpgradeCode="83CC7328-EF4C-402E-AB9E-3B1538BD14EF">
     <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine" />
-    <MajorUpgrade DowngradeErrorMessage="A newer version of Mogu is already installed." />
+    <MajorUpgrade Schedule="afterInstallInitialize"
+                  DowngradeErrorMessage="A newer version of Mogu is already installed." />
     <MediaTemplate EmbedCab="yes" />
     <Icon Id="Mogu.ico" SourceFile="$(var.Icon)" />
     <Property Id="ARPPRODUCTICON" Value="Mogu.ico" />

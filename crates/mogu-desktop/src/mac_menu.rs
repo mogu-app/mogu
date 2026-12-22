@@ -19,14 +19,22 @@ gpui_kit::actions!(
 );
 
 pub(super) fn init(cx: &mut App) {
-    cx.on_action(|_: &Quit, cx| cx.quit())
-        .on_action(|_: &Hide, cx| cx.hide())
-        .on_action(|_: &HideOthers, cx| cx.hide_other_apps())
-        .on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
-    on_window::<CloseWindow>(cx, Window::remove_window);
-    on_window::<Minimize>(cx, |window| window.minimize_window());
-    on_window::<Zoom>(cx, |window| window.zoom_window());
-    on_window::<ToggleFullScreen>(cx, |window| window.toggle_fullscreen());
+    cx.on_action(|_: &Quit, cx| {
+        if !crate::updates::defer_close(cx) {
+            cx.quit();
+        }
+    })
+    .on_action(|_: &Hide, cx| cx.hide())
+    .on_action(|_: &HideOthers, cx| cx.hide_other_apps())
+    .on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
+    on_window::<CloseWindow>(cx, |window, cx| {
+        if !crate::updates::defer_close(cx) {
+            window.remove_window();
+        }
+    });
+    on_window::<Minimize>(cx, |window, _| window.minimize_window());
+    on_window::<Zoom>(cx, |window, _| window.zoom_window());
+    on_window::<ToggleFullScreen>(cx, |window, _| window.toggle_fullscreen());
 
     cx.bind_keys([
         KeyBinding::new("cmd-q", Quit, None),
@@ -40,13 +48,13 @@ pub(super) fn init(cx: &mut App) {
     set_menus(cx);
 }
 
-fn on_window<A: Action>(cx: &mut App, run: fn(&mut Window)) {
+fn on_window<A: Action>(cx: &mut App, run: fn(&mut Window, &mut App)) {
     cx.on_action(move |_: &A, cx| {
         if let Some(handle) = cx.active_window() {
             // Key dispatch still borrows this window. Act on that same window
             // once GPUI returns it, even if the focused element has changed.
             cx.defer(move |cx| {
-                let _ = handle.update(cx, |_, window, _| run(window));
+                let _ = handle.update(cx, |_, window, cx| run(window, cx));
             });
         }
     });

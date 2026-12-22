@@ -1,8 +1,12 @@
 # Mogu 기술 설계
 
-v0.0.4 기준 · [화면 계약](../specs/SCREENS.md) · [시각 규격](../../DESIGN.md) · [검증 예제](contracts.rs)
+v0.0.5 기준 · [화면 계약](../specs/SCREENS.md) · [시각 규격](../../DESIGN.md) · [검증 예제](contracts.rs)
 
 데스크톱 앱이 Linear에서 달력에 보이는 주를 조회하고 월간 그리드를 직접 그린다. 마감일이 없는 이슈는 날짜 패널에서 별도로 읽는다. 필터는 두 목록의 결과에 기기에서 적용한다. 이슈 생성·상태 변경·마감일 지정 및 이동과 직전 마감일 변경 취소는 편집 권한이 있는 연결에서 사용자가 직접 실행한다.
+
+## 앱 업데이트
+
+공식 설치본을 실행하면 `mogu-desktop`의 [업데이트 모듈](../../crates/mogu-desktop/src/updates.rs)이 공개 GitHub 릴리즈를 확인한다. [파일 선택](../../crates/mogu-desktop/src/updates/source.rs)은 운영체제, CPU와 버전을 기준으로 한다. 다운로드와 서명 검증, 설치는 `gpui-updater-pre`가 담당한다. 이 과정에서 Linear 인증 정보나 이슈를 전송하지 않는다. [앱 업데이트 명세](../specs/AUTO_UPDATE.md)에 운영체제별 적용 시점과 재시작 조건을 정리했다.
 
 ## 개발 빌드 실행
 
@@ -97,7 +101,7 @@ GPUI Kit 하나를 UI 진입점으로 쓴다. [Kit 0.12.0 기능 목록](https:/
 
 ## OS와 정책 경계
 
-| 입력 또는 상황 | v0.0.4 동작 |
+| 입력 또는 상황 | v0.0.5 동작 |
 | --- | --- |
 | 키와 설정 | 인증 정보는 macOS Keychain과 Windows Credential Manager에 보관한다. [기기 설정](../../crates/mogu-platform/src/preferences.rs)에는 버전·언어·모양, 선택적 공개 Client ID, 연결 번호와 계정 ID 쌍, 활성·승인 대기 번호, 계정별 필터를 둔다. 오류 보고에는 실제 이슈·키·인증 헤더·응답 본문을 남기지 않는다. |
 | 원본 열기 | 선택한 이슈의 HTTPS 원본 URL을 검증하고 OS에 전달한다. 실패 시 선택을 유지한다. |

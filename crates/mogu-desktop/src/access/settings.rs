@@ -33,6 +33,7 @@ pub(super) struct Settings {
     languages: [FocusHandle; 2],
     edit: FocusHandle,
     pub(super) disconnect: FocusHandle,
+    update: FocusHandle,
     scroll: ScrollHandle,
 }
 
@@ -49,7 +50,7 @@ impl Settings {
             let handle = cx.focus_handle().tab_stop(true);
             let scroll = scroll.clone();
             cx.on_focus(&handle, window, move |_, _, cx| {
-                if section == 4 {
+                if section >= 4 {
                     scroll.scroll_to_bottom();
                 } else {
                     scroll.scroll_to_item(section);
@@ -67,6 +68,7 @@ impl Settings {
             languages: std::array::from_fn(|_| focus(3)),
             edit: focus(4),
             disconnect: focus(4),
+            update: focus(5),
             scroll,
         }
     }
@@ -126,6 +128,18 @@ fn choice_face(
             }),
     }
     .child(label)
+}
+
+impl Access {
+    pub(crate) fn allows_restart(&self) -> bool {
+        let idle = match self.step {
+            Step::Connected => true,
+            Step::Settings => self.settings.picker.draft.is_none(),
+            Step::Form => !self.browser.advanced && !self.browser.personal,
+            _ => false,
+        };
+        idle && !self.workspaces.changing()
+    }
 }
 
 impl MonthView {
@@ -330,7 +344,18 @@ impl MonthView {
                 .border_t_1()
                 .border_color(colors.divider)
                 .child(self.settings_connection(colors, cx)),
-            );
+            )
+            .when(self.updates.enabled(), |body| {
+                body.child(
+                    div()
+                        .flex_none()
+                        .mt(px(GAP))
+                        .py(px(12.))
+                        .border_t_1()
+                        .border_color(colors.divider)
+                        .child(self.update_row(&settings.update, colors, cx)),
+                )
+            });
         let warning = tr(
             "기기 설정을 읽거나 저장하지 못했습니다.",
             "Couldn’t read or save settings.",

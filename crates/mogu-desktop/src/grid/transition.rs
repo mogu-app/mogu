@@ -271,9 +271,12 @@ impl MonthView {
                 change,
             )
         });
+        let hold = self.updates.defer_restart();
         cx.spawn_in(window, async move |view, cx| {
             let (result, change) = pending.await;
+            drop(hold);
             let _ = view.update_in(cx, |view, window, cx| {
+                cx.notify();
                 if epoch != view.board.epoch()
                     || !view
                         .grid
@@ -284,7 +287,6 @@ impl MonthView {
                     return;
                 }
                 view.grid.pending_states.remove(&change.expected.id);
-                cx.notify();
                 // A submitted write can finish after navigation. Re-read the current
                 // range, but attach feedback only to the initiating panel.
                 let refresh = !matches!(result, Err(EditError::Rejected(_)));

@@ -180,6 +180,7 @@ fn expand_preserves_fields_and_submits_once(cx: &mut TestAppContext) {
     let app = Session::new(cx);
     app.start(cx);
     app.run(cx, |v, w, cx| {
+        assert!(!v.read(cx).restart_allowed(cx));
         let draft = v.read(cx).compose.draft.as_ref().unwrap();
         assert_eq!(draft.assignee.as_deref(), Some("me"));
         w.click(("compose-field", 1usize), cx);

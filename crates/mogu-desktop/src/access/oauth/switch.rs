@@ -44,6 +44,10 @@ impl Workspaces {
         self.slot = next;
     }
 
+    pub(in crate::access) fn changing(&self) -> bool {
+        self.open || self.busy || self.selecting.is_some()
+    }
+
     pub(in crate::access) fn showing(&self) -> bool {
         self.open
     }

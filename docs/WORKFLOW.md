@@ -64,9 +64,9 @@ python3 tools/agent.py pr status 123
 python3 tools/agent.py pr merge 123 --reviewed <검토한-전체-SHA>
 ```
 
-1. PR 제목은 `Mogu vX.Y.Z`다. [Release policy](../.github/workflows/release-pr.yml)가 출처, 최신 `main` 포함 여부, 버전 증가와 핫픽스 이력을 검사한다. 구현자 외 검토자가 최신 커밋을 확인한다.
+1. PR 제목은 `Mogu vX.Y.Z`다. [Release policy](../.github/workflows/release-pr.yml)가 출처, 최신 `main` 포함 여부, 버전 증가, 핫픽스 이력과 업데이트 검증용 공개키 형식을 검사한다. PR에서는 서명용 개인키를 읽지 않는다. 구현자 외 검토자가 최신 커밋을 확인한다.
 2. `pr merge`는 리뷰 요청, 두 OS의 Rust CI와 릴리즈 검사, 원격 브랜치 SHA, 앱 버전, 태그와 초안 중복을 확인한다. 스쿼시 병합하면 [Release alpha](../.github/workflows/main-release.yml)가 즉시 시작된다. 직접 푸시나 여러 커밋의 일괄 반영은 금지한다.
-3. 같은 `main` SHA에서 두 OS의 CI와 설치 검사를 통과하면 해당 버전의 GitHub 사전 릴리즈를 게시한다. 태그 대상과 DMG·MSI 및 두 체크섬을 확인한다. 실패 시 [복구 절차](../packaging/README.md)를 따른다.
+3. 같은 `main` SHA에서 두 OS의 CI와 설치 검사를 통과하면 해당 버전의 GitHub 사전 릴리즈를 게시한다. 태그 대상과 DMG·MSI, 각 설치본의 체크섬과 업데이트 서명까지 여섯 파일을 확인한다. 실패 시 [복구 절차](../packaging/README.md)를 따른다.
 4. 매번 `main` 워크트리에서 `git pull --ff-only origin main`을 실행하고 `develop`에서 `git merge --no-edit origin/main`으로 병합한 뒤 다시 검사한다. 핫픽스가 다음 버전에 포함되는지 확인하고 버전 충돌을 해결한다. 다음 개발 브랜치 게시와 출시는 최신 `main` 반영 후에만 가능하다.
 
 ## 워크트리 정리
