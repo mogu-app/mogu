@@ -1,5 +1,3 @@
-<p align="center"><a href="README.ko.md">한국어</a> | <strong>English</strong></p>
-
 <h1 align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="logo/svg/mogu-logo-horizontal-white.svg">
@@ -7,10 +5,13 @@
   </picture>
 </h1>
 
+<p align="center"><em>Monthly Grid for U</em></p>
+
 <p align="center">
-  <strong>Mo</strong>nthly <strong>G</strong>rid for <strong>U</strong><br>
   See Linear due dates across projects in one native calendar for macOS and Windows.
 </p>
+
+<p align="center"><a href="README.ko.md">한국어</a> | <strong>English</strong></p>
 
 <p align="center">
   <a href="https://github.com/mogu-app/mogu/releases/download/v0.0.5/Mogu-0.0.5-macos-arm64.dmg">Download for macOS (Apple Silicon)</a>
@@ -34,8 +35,8 @@
 
 ## Install Mogu
 
-- **macOS (Apple Silicon)** — Open the DMG and drag Mogu to **Applications**. [DMG SHA-256](https://github.com/mogu-app/mogu/releases/download/v0.0.5/Mogu-0.0.5-macos-arm64.dmg.sha256)
-- **Windows (x64)** — Run the MSI and open Mogu from the **Start** menu. [MSI SHA-256](https://github.com/mogu-app/mogu/releases/download/v0.0.5/Mogu-0.0.5-windows-x64.msi.sha256)
+- **macOS (Apple Silicon)** [(Download)](https://github.com/mogu-app/mogu/releases/download/v0.0.5/Mogu-0.0.5-macos-arm64.dmg) — Open the DMG and drag Mogu to **Applications**.
+- **Windows (x64)** [(Download)](https://github.com/mogu-app/mogu/releases/download/v0.0.5/Mogu-0.0.5-windows-x64.msi) — Run the MSI and open Mogu from the **Start** menu.
 
 > **v0.0.5 is an alpha release.** The macOS app is not notarized by Apple, and the Windows installer has no publisher signature. Your system may display a warning or block installation.
 

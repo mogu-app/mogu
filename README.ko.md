@@ -1,5 +1,3 @@
-<p align="center"><strong>한국어</strong> | <a href="README.md">English</a></p>
-
 <h1 align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="logo/svg/mogu-logo-horizontal-white.svg">
@@ -7,10 +5,13 @@
   </picture>
 </h1>
 
+<p align="center"><em>Monthly Grid for U</em></p>
+
 <p align="center">
-  <strong>Mo</strong>nthly <strong>G</strong>rid for <strong>U</strong><br>
   Mogu(모구)는 여러 프로젝트의 Linear 이슈를 마감일별로 모아 보는 macOS·Windows용 네이티브 캘린더입니다.
 </p>
+
+<p align="center"><strong>한국어</strong> | <a href="README.md">English</a></p>
 
 <p align="center">
   <a href="https://github.com/mogu-app/mogu/releases/download/v0.0.5/Mogu-0.0.5-macos-arm64.dmg">macOS 다운로드 (Apple Silicon)</a>
@@ -34,8 +35,8 @@
 
 ## 설치하기
 
-- **macOS (Apple Silicon)** — DMG를 열고 Mogu를 **응용 프로그램** 폴더로 옮기세요. [DMG SHA-256](https://github.com/mogu-app/mogu/releases/download/v0.0.5/Mogu-0.0.5-macos-arm64.dmg.sha256)
-- **Windows (x64)** — MSI를 실행해 설치한 뒤 시작 메뉴에서 Mogu를 여세요. [MSI SHA-256](https://github.com/mogu-app/mogu/releases/download/v0.0.5/Mogu-0.0.5-windows-x64.msi.sha256)
+- **macOS (Apple Silicon)** [(다운로드)](https://github.com/mogu-app/mogu/releases/download/v0.0.5/Mogu-0.0.5-macos-arm64.dmg) — DMG를 열고 Mogu를 **응용 프로그램** 폴더로 옮기세요.
+- **Windows (x64)** [(다운로드)](https://github.com/mogu-app/mogu/releases/download/v0.0.5/Mogu-0.0.5-windows-x64.msi) — MSI를 실행해 설치한 뒤 시작 메뉴에서 Mogu를 여세요.
 
 > **v0.0.5는 알파 버전입니다.** macOS 앱은 Apple 공증을 받지 않았고 Windows 설치 파일에는 배포자 서명이 없어 보안 경고가 나타나거나 설치가 차단될 수 있습니다.
 
