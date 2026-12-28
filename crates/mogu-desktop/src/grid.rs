@@ -21,6 +21,8 @@ const SIDEBAR: &str = "panel-sidebar";
 pub(super) struct Grid {
     scroll: ScrollHandle,
     wheel: wheel::Wheel,
+    #[cfg(test)]
+    unphased_wheel: bool,
     slide: Option<motion::Slide>,
     column: Column,
     month: Option<mogu_calendar::Month>,

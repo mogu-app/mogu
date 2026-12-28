@@ -40,6 +40,10 @@ impl Wheel {
 
         let down = match event.delta {
             ScrollDelta::Lines(delta) => {
+                // An empty sample between fractional deltas does not end a burst.
+                if delta.x == 0. && delta.y == 0. {
+                    return None;
+                }
                 if delta.y == 0. || delta.x.abs() > delta.y.abs() {
                     *self = Self::Idle;
                     return None;
@@ -133,10 +137,25 @@ impl MonthView {
             cx.stop_propagation();
             return;
         }
+        // Normalize only for month navigation. The scrollable parent still
+        // needs the original pixel delta when the calendar exceeds the window.
+        #[cfg(test)]
+        let is_wheel = || self.grid.unphased_wheel;
+        #[cfg(not(test))]
+        let is_wheel = mogu_platform::is_unphased_wheel;
+        let mut input = event.clone();
+        if let ScrollDelta::Pixels(delta) = event.delta
+            && event.touch_phase == TouchPhase::Moved
+            && event.source == ScrollSource::Pointer
+            && is_wheel()
+        {
+            let line = window.line_height().max(px(1.));
+            input.delta = ScrollDelta::Lines(delta.map(|amount| amount / line));
+        }
         let action =
             self.grid
                 .wheel
-                .input(event, &self.grid.scroll, cx.background_executor().now());
+                .input(&input, &self.grid.scroll, cx.background_executor().now());
         if matches!(
             self.grid.wheel,
             Wheel::Consumed
