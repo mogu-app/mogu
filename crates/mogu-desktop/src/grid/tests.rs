@@ -935,6 +935,62 @@ fn wheel_round_trip_rejects_old_results_and_restores_keyboard_focus(cx: &mut Tes
     .unwrap();
 }
 
+fn precision_wheel(w: &mut Window, cx: &mut App, view: &Entity<MonthView>, x: f32, y: f32) {
+    view.update(cx, |v, _| v.grid.unphased_wheel = true);
+    w.scroll(
+        "calendar-scroll",
+        ScrollDelta::Pixels(point(px(x), px(y))),
+        cx,
+    );
+    view.update(cx, |v, _| v.grid.unphased_wheel = false);
+}
+
+#[gpui_kit::test]
+fn unphased_precision_wheel_turns_months_without_a_trackpad_start(cx: &mut TestAppContext) {
+    let (handle, view) = open(cx);
+    cx.update_window(handle, |_, w, cx| {
+        let december = view.read(cx).calendar.month;
+        let january = december.next().unwrap();
+        precision_wheel(w, cx, &view, 40., -2.);
+        assert_eq!(view.read(cx).calendar.month, december);
+        for y in [-10., 0., -10., -10., -10.] {
+            precision_wheel(w, cx, &view, 0., y);
+        }
+        assert_eq!(view.read(cx).calendar.month, january);
+        precision_wheel(w, cx, &view, 0., 40.);
+        assert_eq!(view.read(cx).calendar.month, december);
+        trackpad(w, cx, TouchPhase::Moved, -80.);
+        assert_eq!(view.read(cx).calendar.month, december);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn precision_wheel_scrolls_the_grid_in_pixels_before_turning_months(cx: &mut TestAppContext) {
+    let (handle, view) = open(cx);
+    cx.simulate_window_resize(handle, size(px(800.), px(400.)));
+    let december = cx
+        .update_window(handle, |_, w, cx| {
+            w.render_frame(cx);
+            let december = view.read(cx).calendar.month;
+            let scroll = view.read(cx).grid.scroll.clone();
+            precision_wheel(w, cx, &view, 0., -10.);
+            assert_eq!(scroll.offset().y, px(-10.));
+            precision_wheel(w, cx, &view, 0., -500.);
+            assert_eq!(scroll.offset().y, -scroll.max_offset().y);
+            precision_wheel(w, cx, &view, 0., -40.);
+            assert_eq!(view.read(cx).calendar.month, december);
+            december
+        })
+        .unwrap();
+    cx.executor().advance_clock(Duration::from_millis(200));
+    cx.update_window(handle, |_, w, cx| {
+        precision_wheel(w, cx, &view, 0., -40.);
+        assert_eq!(view.read(cx).calendar.month, december.next().unwrap());
+    })
+    .unwrap();
+}
+
 #[gpui_kit::test]
 fn trackpad_scrolls_to_edge_then_changes_month_once(cx: &mut TestAppContext) {
     use TouchPhase::*;

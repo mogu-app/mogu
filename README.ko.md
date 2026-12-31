@@ -14,12 +14,12 @@
 <p align="center"><strong>한국어</strong> | <a href="README.md">English</a></p>
 
 <p align="center">
-  <a href="https://github.com/mogu-app/mogu/releases/download/v0.0.6/Mogu-0.0.6-macos-arm64.dmg">macOS 다운로드 (Apple Silicon)</a>
-  · <a href="https://github.com/mogu-app/mogu/releases/download/v0.0.6/Mogu-0.0.6-windows-x64.msi">Windows 다운로드 (x64)</a>
-  · <a href="https://github.com/mogu-app/mogu/releases/tag/v0.0.6">v0.0.6 릴리즈 노트</a>
+  <a href="https://github.com/mogu-app/mogu/releases/download/v0.0.7/Mogu-0.0.7-macos-arm64.dmg">macOS 다운로드 (Apple Silicon)</a>
+  · <a href="https://github.com/mogu-app/mogu/releases/download/v0.0.7/Mogu-0.0.7-windows-x64.msi">Windows 다운로드 (x64)</a>
+  · <a href="https://github.com/mogu-app/mogu/releases/tag/v0.0.7">v0.0.7 릴리즈 노트</a>
 </p>
 
-> **v0.0.6 알파** · macOS 공증과 Windows 배포자 서명이 없습니다. 회사 기기에서 설치가 차단되면 관리자에게 문의하세요.
+> **v0.0.7 알파** · macOS 공증과 Windows 배포자 서명이 없습니다. 회사 기기에서 설치가 차단되면 관리자에게 문의하세요.
 
 <a href="https://mogu-one.vercel.app/?lang=ko#demo">
   <picture>
@@ -37,8 +37,8 @@
 
 ## 설치하기
 
-- **macOS (Apple Silicon)** [(다운로드)](https://github.com/mogu-app/mogu/releases/download/v0.0.6/Mogu-0.0.6-macos-arm64.dmg) — DMG를 열고 Mogu를 **응용 프로그램** 폴더로 옮기세요.
-- **Windows (x64)** [(다운로드)](https://github.com/mogu-app/mogu/releases/download/v0.0.6/Mogu-0.0.6-windows-x64.msi) — MSI를 실행해 설치한 뒤 시작 메뉴에서 Mogu를 여세요.
+- **macOS (Apple Silicon)** [(다운로드)](https://github.com/mogu-app/mogu/releases/download/v0.0.7/Mogu-0.0.7-macos-arm64.dmg) — DMG를 열고 Mogu를 **응용 프로그램** 폴더로 옮기세요.
+- **Windows (x64)** [(다운로드)](https://github.com/mogu-app/mogu/releases/download/v0.0.7/Mogu-0.0.7-windows-x64.msi) — MSI를 실행해 설치한 뒤 시작 메뉴에서 Mogu를 여세요.
 
 ## Linear 연결하기
 
